@@ -37,7 +37,7 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:'work/m1-lock.png'})
+await p.screenshot({path:path.join(output,'m2-lock.png')})
 await button('解锁工作区').click()
 
 const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m2-'+file+'.png')})}
