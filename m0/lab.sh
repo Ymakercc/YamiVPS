@@ -46,21 +46,28 @@ for name in view files; do
     [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
     printf 'restrict %s\n' "$pub" >etc/$name.pub
 done
-printf '只读样本\n' >home/files/sample.txt
+mkdir home/files/shared
+printf '只读样本\n' >home/files/shared/sample.txt
 # Make Unix permissions writable for this synthetic account so -R is actually tested.
-chown -R 20102:20102 home/files
+chown -R 20102:20102 home/files/shared
 cat >bin/query <<'END'
 #!/bin/sh
 set -eu
 case "$SSH_ORIGINAL_COMMAND" in
     health) printf 'ok-只读\n' ;;
-    session)
+    session|stream)
         export PATH=/bin LC_ALL=C.UTF-8 TERM=xterm
-        if ! tmux -L lab has-session -t check 2>/dev/null; then
-            tmux -L lab -f /dev/null new-session -d -s check 'echo RESTORE_OK; sleep 160'
-        fi
-        tmux -L lab display-message -p -t check '#{pid}:#{session_id}:#{session_created}'
-        tmux -L lab capture-pane -p -t check ;;
+        tmux -L lab has-session -t '=check' 2>/dev/null || exit 78
+        read -r boot </proc/sys/kernel/random/boot_id
+        printf '%s:' "$boot"
+        # With one tmux client, choose a pane by its unique ID and recheck
+        # the identity after capture. No SSH query creates a missing session.
+        pane=$(tmux -L lab display-message -p -t '=check:' '#{pane_id}')
+        fmt='#{pid}:#{session_id}:#{session_created}:#{pane_id}:#{@instance}'
+        tmux -L lab display-message -p -t "$pane" "$fmt"
+        tmux -L lab capture-pane -p -t "$pane"
+        tmux -L lab display-message -p -t "$pane" "$fmt"
+        if [ "$SSH_ORIGINAL_COMMAND" = stream ]; then sleep 90; fi ;;
     *) exit 77 ;;
 esac
 END
@@ -85,7 +92,8 @@ Subsystem sftp internal-sftp
 Match User view
     ForceCommand /bin/query
 Match User files
-    ForceCommand internal-sftp -R -d /home/files
+    ChrootDirectory /home/files
+    ForceCommand internal-sftp -R -d /shared
 END
 chroot /tmp /usr/sbin/sshd -t
 cut -d' ' -f1,2 etc/host.pub
@@ -94,7 +102,24 @@ chroot /tmp /usr/sbin/sshd -D -e &
 server=$!
 sleep .4
 kill -0 "$server"
+# Only the parent fixture (not the SSH account's query interface) controls lifetime.
+control() {
+    HOME=/home/view LC_ALL=C.UTF-8 TERM=xterm chroot --userspec=20101:20101 /tmp /bin/tmux -L lab -f /dev/null "$@"
+}
+create_sample() {
+    control new-session -d -s check 'echo RESTORE_OK; sleep 160'
+    control set-option -t check @instance "$(cat /proc/sys/kernel/random/uuid)"
+}
+control new-session -d -s keeper 'sleep 160'
+create_sample
 echo READY
-read -r -t 150 _ || true
+while read -r -t 150 action; do
+    case "$action" in
+        replace) control kill-session -t '=check'; create_sample ;;
+        drop) control kill-session -t '=check' ;;
+        *) break ;;
+    esac
+    echo ACK
+done
 kill "$server" || true
 wait "$server" || true

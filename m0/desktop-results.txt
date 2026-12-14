@@ -1,0 +1,44 @@
+M0.3 desktop integration, sanitized
+Focus & 2x cancel passes = 10
+ConPTY UTF8 and resize OK
+M0 host: guards ready
+window-owner true <nil>
+xterm UTF8 OK
+ConPTY UTF8 and resize OK
+M0 host: guards ready
+M0: restoring focus on the hidden test window
+M0: skipped disabled focus
+M0: enabled focus restored
+M0: enabled focus restored
+M0: focus callback returned
+window-owner true <nil>
+xterm UTF8 OK
+M0: two simulated cancels; locked UI and retry button remain active
+ConPTY UTF8 and resize OK
+M0 host: guards ready
+window-owner true <nil>
+xterm UTF8 OK
+M0: registered WTS, lock/unlock and suspend/resume message tests passed
+ConPTY UTF8 and resize OK
+M0 host: guards ready
+window-owner true <nil>
+xterm UTF8 OK
+M0 host: popup blocked
+M0 host: navigation cancelled
+M0 host: download cancelled
+M0 host: navigation cancelled
+M0: frame, script, connect blocked; original UI available
+ConPTY UTF8 and resize OK
+M0 host: guards ready
+window-owner true <nil>
+xterm UTF8 OK
+M0 host: navigation cancelled
+M0: host returned local 403
+M0: original window active; no loopback request
+System agent integration
+=== RUN   TestIsolatedSSH/WindowsAgent
+    ssh_windows_test.go:208: system agent: synthetic public key accepted; other identity refused
+    agent_windows_test.go:51: temporary key removed; authentication now refused
+    --- PASS: TestIsolatedSSH/WindowsAgent (0.35s)
+PASS
+System agent stopped and disabled.

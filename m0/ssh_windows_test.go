@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,10 +63,14 @@ func TestIsolatedSSH(t *testing.T) {
 	ag := &auditAgent{Agent: agent.NewKeyring()}
 	pubs := map[string]string{}
 	fps := map[string]string{}
+	var labPrivate ed25519.PrivateKey
 	for _, name := range []string{"decoy", "view", "files"} {
 		pk, sk, err := ed25519.GenerateKey(rand.Reader)
 		check(t, err)
 		check(t, ag.Add(agent.AddedKey{PrivateKey: sk}))
+		if name == "view" {
+			labPrivate = sk
+		}
 		key, err := ssh.NewPublicKey(pk)
 		check(t, err)
 		pubs[name] = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
@@ -198,6 +203,22 @@ func TestIsolatedSSH(t *testing.T) {
 	t.Log("explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact")
 	reject("view", "view", "unsupported", 77)
 	t.Log("unlisted command refused by server")
+	if os.Getenv("YAMI_WINDOWS_AGENT_LAB") == "isolated-key" {
+		t.Run("WindowsAgent", func(t *testing.T) {
+			testOSAgent(t, labPrivate, func(identity string) *exec.Cmd {
+				cmd := run("view", identity, "health")
+				// Default Windows pipe only. Never inherit an ambient agent.
+				filtered := cmd.Env[:0]
+				for _, x := range cmd.Env {
+					if !strings.HasPrefix(x, "SSH_AUTH_SOCK=") {
+						filtered = append(filtered, x)
+					}
+				}
+				cmd.Env = filtered
+				return cmd
+			})
+		})
+	}
 	t.Run("ReadOnlySFTP", func(t *testing.T) {
 		proc := run("files", "files", "sftp")
 		in, e := proc.StdinPipe()
@@ -209,6 +230,12 @@ func TestIsolatedSSH(t *testing.T) {
 		c, e := sftp.NewClientPipe(out, in)
 		check(t, e)
 		defer c.Close()
+		if _, e = c.Stat("/etc/passwd"); e == nil {
+			t.Fatal("escaped SFTP root")
+		}
+		if _, e = c.Stat("../../etc/passwd"); e == nil {
+			t.Fatal("relative escape")
+		}
 		ls, e := c.ReadDir(".")
 		check(t, e)
 		if len(ls) != 1 || ls[0].Name() != "sample.txt" {
@@ -233,11 +260,67 @@ func TestIsolatedSSH(t *testing.T) {
 		}
 	})
 	t.Run("ReconnectTmux", func(t *testing.T) {
-		a := query(t, "session")
-		b := query(t, "session")
-		if !strings.Contains(a, "RESTORE_OK") || a != b {
-			t.Fatalf("session drift %q %q", a, b)
+		type snapshot struct{ hostKey, endpoint, account, boot, tmux string }
+		read := func(raw string) snapshot {
+			t.Helper()
+			head, body, ok := strings.Cut(raw, "\n")
+			boot, identity, split := strings.Cut(head, ":")
+			if !ok || !split || !regexp.MustCompile("^[0-9a-f-]{36}$").MatchString(boot) ||
+				!regexp.MustCompile("^[0-9]+:[$][0-9]+:[0-9]+:%[0-9]+:[0-9a-f-]{36}$").MatchString(identity) ||
+				!strings.HasSuffix(body, "\n"+identity) || !strings.HasPrefix(body, "RESTORE_OK\n") {
+				t.Fatal("untrusted or inconsistent snapshot")
+			}
+			return snapshot{host, "127.0.0.1:" + port, "view", boot, identity}
 		}
+		canResume := func(a, b snapshot) bool {
+			return a == b && a.hostKey != "" && a.boot != "" && a.tmux != "" && a.account == "view"
+		}
+		control := func(action string) {
+			_, e := fmt.Fprintln(input, action)
+			check(t, e)
+			if !scan.Scan() || scan.Text() != "ACK" {
+				t.Fatal("fixture control failed")
+			}
+		}
+		original := read(query(t, "session"))
+		live := run("view", "view", "stream")
+		stream, e := live.StdoutPipe()
+		check(t, e)
+		check(t, live.Start())
+		_, e = bufio.NewReader(stream).ReadString('\n')
+		killErr := live.Process.Kill()
+		waitErr := live.Wait()
+		check(t, e)
+		check(t, killErr)
+		if waitErr == nil {
+			t.Fatal("did not interrupt an active SSH client")
+		}
+		if !canResume(original, read(query(t, "session"))) {
+			t.Fatal("same session not recovered")
+		}
+		changed := original
+		changed.boot = "boot-changed"
+		if canResume(original, changed) {
+			t.Fatal("boot identity changed")
+		}
+		changed = original
+		changed.account = "other"
+		if canResume(original, changed) {
+			t.Fatal("principal changed")
+		}
+		control("replace")
+		newer := read(query(t, "session"))
+		if canResume(original, newer) {
+			t.Fatal("same name confused with original")
+		}
+		control("drop")
+		for i := 0; i < 2; i++ {
+			e := run("view", "view", "session").Run()
+			if x, ok := e.(*exec.ExitError); !ok || x.ExitCode() != 78 {
+				t.Fatal("missing session recreated or ambiguous error")
+			}
+		}
+		t.Log("interrupted client recovered; same-name replacement, missing session and changed boot/account refused")
 	})
 }
 func randBytes() []byte { b := make([]byte, 16); _, _ = rand.Read(b); return b }

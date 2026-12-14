@@ -21,6 +21,8 @@ import (
 //go:embed index.html probe.js node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.css
 var ui embed.FS
 
+var hardened string
+
 func main() {
 	if len(os.Args) == 3 && (os.Args[1] == "--native-hello" || os.Args[1] == "--synthetic-cancel") {
 		// Wails initializes its main thread as STA. Keep the WinRT worker on a separate MTA thread.
@@ -58,7 +60,9 @@ func main() {
 	navigation := len(os.Args) == 2 && os.Args[1] == "--check-navigation"
 	checkCancel := len(os.Args) == 2 && os.Args[1] == "--check-cancel"
 	session := len(os.Args) == 2 && os.Args[1] == "--check-session"
-	smoke = smoke || navigation || checkCancel || session
+	isolation := len(os.Args) == 2 && os.Args[1] == "--check-isolation" && hardened == "1"
+	var isolationOK atomic.Bool
+	smoke = smoke || navigation || checkCancel || session || isolation
 	var watched atomic.Uintptr
 	var sessionTested atomic.Bool
 	var loaded, rendered, navReached, originalActive atomic.Bool
@@ -148,7 +152,16 @@ func main() {
 					rendered.Store(h != 0 && e == nil)
 					fmt.Println("xterm UTF8 OK")
 				}
-				if session {
+				if isolation {
+					rt.EventsOn(ctx, "isolation-result", func(values ...interface{}) {
+						if len(values) == 1 && values[0] == true {
+							isolationOK.Store(true)
+							fmt.Println("M0: frame, script, connect blocked; original UI available")
+						}
+						go rt.Quit(ctx)
+					})
+					rt.WindowExecJS(ctx, isolationScript)
+				} else if session {
 					p.checkSession(h)
 					sessionTested.Store(true)
 					go rt.Quit(ctx)
@@ -176,6 +189,9 @@ func main() {
 	})
 	if e != nil {
 		panic(e)
+	}
+	if isolation && !isolationOK.Load() {
+		panic("isolation regression")
 	}
 	if session && !sessionTested.Load() {
 		panic("no session test")

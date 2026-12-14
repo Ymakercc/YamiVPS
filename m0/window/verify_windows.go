@@ -104,13 +104,18 @@ func (p *Probe) native(h uintptr) (int32, error) {
 	var reply bytes.Buffer
 	cmd.Stdout = &reply
 	// No UI, token, key or user input is forwarded. Only fixed native status codes.
-	if e = cmd.Run(); e != nil {
+	if e = cmd.Start(); e != nil {
+		return -1, e
+	}
+	p.record("worker-started")
+	if e = cmd.Wait(); e != nil {
 		var exit *exec.ExitError
 		if errors.As(e, &exit) {
 			p.record(fmt.Sprintf("worker-exit-%08x", uint32(exit.ExitCode())))
 		}
 		return -1, e
 	}
+	p.record("worker-returned")
 	after, e := mainWindow()
 	if e != nil || after != h || ctx.Err() != nil {
 		return -1, errors.New("stale window")

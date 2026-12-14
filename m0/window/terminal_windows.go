@@ -6,6 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 	"io"
 	"os"
+	"strings"
 	"unsafe"
 )
 
@@ -60,15 +61,39 @@ func terminal() ([]byte, error) {
 	}
 	path, _ := windows.UTF16PtrFromString(exe)
 	cmd, _ := windows.UTF16PtrFromString("\"" + exe + "\" --terminal-child")
-	e = windows.CreateProcess(path, cmd, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT, nil, nil, &si.StartupInfo, &pi)
+	job, e := windows.CreateJobObject(nil, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer windows.CloseHandle(job)
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, e = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); e != nil {
+		return nil, e
+	}
+	e = windows.CreateProcess(path, cmd, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_SUSPENDED, nil, nil, &si.StartupInfo, &pi)
 	if e != nil {
 		return nil, e
 	}
 	defer windows.CloseHandle(pi.Process)
 	defer windows.CloseHandle(pi.Thread)
+	if e = windows.AssignProcessToJobObject(job, pi.Process); e != nil {
+		windows.TerminateProcess(pi.Process, 1)
+		return nil, e
+	}
+	if _, e = windows.ResumeThread(pi.Thread); e != nil {
+		return nil, e
+	}
+	if _, e = writer.WriteString("输入验证\r"); e != nil {
+		return nil, e
+	}
 	if state, _ := windows.WaitForSingleObject(pi.Process, 5000); state != windows.WAIT_OBJECT_0 {
 		windows.TerminateProcess(pi.Process, 1)
 		return nil, fmt.Errorf("console timeout")
+	}
+	var exit uint32
+	if e = windows.GetExitCodeProcess(pi.Process, &exit); e != nil || exit != 0 {
+		return nil, fmt.Errorf("terminal input validation failed: %d", exit)
 	}
 	windows.ClosePseudoConsole(pc)
 	pc = 0
@@ -79,8 +104,18 @@ func terminal() ([]byte, error) {
 	return data, nil
 }
 func emit() {
-	if windows.SetConsoleOutputCP(65001) != nil {
+	if windows.SetConsoleOutputCP(65001) != nil || windows.SetConsoleCP(65001) != nil {
 		os.Exit(1)
+	}
+	in, err := os.OpenFile("CONIN$", os.O_RDONLY, 0)
+	if err != nil {
+		os.Exit(3)
+	}
+	defer in.Close()
+	var buf [60]uint16
+	var n uint32
+	if windows.ReadConsole(windows.Handle(in.Fd()), &buf[0], uint32(len(buf)), &n, nil) != nil || strings.TrimSpace(windows.UTF16ToString(buf[:n])) != "输入验证" {
+		os.Exit(4)
 	}
 	out, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0)
 	if err != nil {

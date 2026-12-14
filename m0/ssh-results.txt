@@ -1,29 +1,32 @@
 === RUN   TestIsolatedSSH
-    ssh_windows_test.go:181: unknown/changed host blocked on all three paths before signing
-    ssh_windows_test.go:198: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
-    ssh_windows_test.go:200: unlisted command refused by server
+    ssh_windows_test.go:182: unknown/changed host blocked on all three paths before signing
+    ssh_windows_test.go:199: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
+    ssh_windows_test.go:201: unlisted command refused by server
 === RUN   TestIsolatedSSH/ReadOnlySFTP
 === RUN   TestIsolatedSSH/ReconnectTmux
---- PASS: TestIsolatedSSH (1.69s)
+    ssh_windows_test.go:303: interrupted client recovered; same-name replacement, missing session and changed boot/account refused
+--- PASS: TestIsolatedSSH (2.14s)
     --- PASS: TestIsolatedSSH/ReadOnlySFTP (0.13s)
-    --- PASS: TestIsolatedSSH/ReconnectTmux (0.26s)
+    --- PASS: TestIsolatedSSH/ReconnectTmux (0.81s)
 === RUN   TestIsolatedSSH
-    ssh_windows_test.go:181: unknown/changed host blocked on all three paths before signing
-    ssh_windows_test.go:198: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
-    ssh_windows_test.go:200: unlisted command refused by server
+    ssh_windows_test.go:182: unknown/changed host blocked on all three paths before signing
+    ssh_windows_test.go:199: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
+    ssh_windows_test.go:201: unlisted command refused by server
 === RUN   TestIsolatedSSH/ReadOnlySFTP
 === RUN   TestIsolatedSSH/ReconnectTmux
---- PASS: TestIsolatedSSH (2.19s)
-    --- PASS: TestIsolatedSSH/ReadOnlySFTP (0.18s)
-    --- PASS: TestIsolatedSSH/ReconnectTmux (0.28s)
+    ssh_windows_test.go:303: interrupted client recovered; same-name replacement, missing session and changed boot/account refused
+--- PASS: TestIsolatedSSH (2.03s)
+    --- PASS: TestIsolatedSSH/ReadOnlySFTP (0.13s)
+    --- PASS: TestIsolatedSSH/ReconnectTmux (0.80s)
 === RUN   TestIsolatedSSH
-    ssh_windows_test.go:181: unknown/changed host blocked on all three paths before signing
-    ssh_windows_test.go:198: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
-    ssh_windows_test.go:200: unlisted command refused by server
+    ssh_windows_test.go:182: unknown/changed host blocked on all three paths before signing
+    ssh_windows_test.go:199: explicit Agent identity selected among three; incorrect key rejected; Chinese UTF-8 intact
+    ssh_windows_test.go:201: unlisted command refused by server
 === RUN   TestIsolatedSSH/ReadOnlySFTP
 === RUN   TestIsolatedSSH/ReconnectTmux
---- PASS: TestIsolatedSSH (2.22s)
-    --- PASS: TestIsolatedSSH/ReadOnlySFTP (0.15s)
-    --- PASS: TestIsolatedSSH/ReconnectTmux (0.33s)
+    ssh_windows_test.go:303: interrupted client recovered; same-name replacement, missing session and changed boot/account refused
+--- PASS: TestIsolatedSSH (2.03s)
+    --- PASS: TestIsolatedSSH/ReadOnlySFTP (0.13s)
+    --- PASS: TestIsolatedSSH/ReconnectTmux (0.81s)
 PASS
-ok  	github.com/Ymakercc/YamiVPS/m0	6.770s
+ok  	github.com/Ymakercc/YamiVPS/m0	6.876s

@@ -1,12 +1,12 @@
 # M0 experimental build. Keep upstream sources and the module cache unchanged.
-param([switch]$Baseline)
+param([switch]$Baseline,[switch]$RegressionOnly)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot)
 try {
     $build = New-Item -ItemType Directory -Force -Path 'build'
     $scratch=$null
     $flags = @('-tags','production','-trimpath','-buildvcs=false')
-    $name='YamiVPS-M0.2.exe'
+    $name='YamiVPS-M0.3.exe'
     if ($Baseline) {
         $name='baseline.exe'
     } else {
@@ -42,6 +42,36 @@ if readErr != nil || err != nil || reqUri.User != nil || reqUri.Scheme != f.star
         $patched=$source.Substring(0,$a)+$policy+[char]10+$source.Substring($b)
         $patched=$patched.Replace('import (','import ('+[char]10+'host "github.com/wailsapp/wails/v2/internal/frontend/desktop/windows/m0host"')
         $patched=$patched.Replace('chromium.Navigate(f.startURL.String())','host.Install(chromium,f.startURL.String())'+[char]10+'chromium.Navigate(f.startURL.String())')
+        # A modal Windows dialog can return focus before its owner is enabled.
+        # Chromium.Focus exits the process on a failed MoveFocus. Use the
+        # controller's error-returning API for this presentation-only operation.
+        $focus=@"
+if ok,_,_:=w.NewLazySystemDLL("user32.dll").NewProc("IsWindowEnabled").Call(uintptr(f.mainWindow.Handle()));ok==0 {
+    if len(os.Args)==2&&os.Args[1]=="--check-cancel"{fmt.Println("M0: skipped disabled focus")}
+    return
+}
+if err:=f.chromium.GetController().MoveFocus(edge.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);err!=nil {
+    fmt.Println("M0: focus unavailable; waiting for the next focus event")
+    return
+}
+if len(os.Args)==2&&os.Args[1]=="--check-cancel"{fmt.Println("M0: enabled focus restored")}
+"@
+        if (($patched.Split('f.chromium.Focus()').Length -ne 2)) {throw 'Unexpected Wails focus implementation'}
+        $patched=$patched.Replace('f.chromium.Focus()',$focus)
+        $probe=@"
+if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
+    fmt.Println("M0: restoring focus on the hidden test window")
+    enable:=w.NewLazySystemDLL("user32.dll").NewProc("EnableWindow")
+    enable.Call(uintptr(f.mainWindow.Handle()),0)
+    f.onFocus(nil)
+    enable.Call(uintptr(f.mainWindow.Handle()),1)
+    f.onFocus(nil)
+    fmt.Println("M0: focus callback returned")
+}
+"@
+        $marker='func (f *Frontend) navigationCompleted(sender *edge.ICoreWebView2, args *edge.ICoreWebView2NavigationCompletedEventArgs) {'
+        if (!$patched.Contains($marker)) {throw 'No focus probe insertion point'}
+        $patched=$patched.Replace($marker,$marker+[char]10+$probe+[char]10)
         [IO.File]::WriteAllText($replacement, $patched)
         $wnd=Join-Path $fork 'internal\frontend\desktop\windows\window.go'
         if ((Get-FileHash $wnd).Hash -ne '6350F93743864A887C9860528D30895E0B4DC577B18E9E764ACCA2DBA8B05C08') {throw 'Unexpected window implementation'}
@@ -54,18 +84,28 @@ if readErr != nil || err != nil || reqUri.User != nil || reqUri.Scheme != f.star
         go mod edit "-modfile=$mod" "-replace=github.com/wailsapp/wails/v2=$fork"
         if ($LASTEXITCODE) {throw 'Staging failed'}
         $flags += "-modfile=$mod"
+        $flags += '-ldflags=-X=main.hardened=1'
     }
     $binary=Join-Path $build.FullName $name
+    if ($RegressionOnly) {
+        if ($Baseline){throw 'Regression build requires host policy'}
+        $binary=Join-Path $scratch.FullName 'regression.exe'
+    }
     go build @flags -o $binary ./m0/window
     if ($LASTEXITCODE) {throw 'Probe build failed'}
     Get-FileHash $binary | Format-List Hash,Path
     & $binary --smoke
     if ($LASTEXITCODE) {throw 'Smoke failed'}
-    & $binary --check-cancel
-    if ($LASTEXITCODE) {throw 'Cancel regression failed'}
+    $cancelTrace = & $binary --check-cancel
+    $cancelTrace
+    if ($LASTEXITCODE -or !($cancelTrace -match '^M0: two simulated cancels')) {throw 'Cancel regression failed'}
+    if (!$Baseline -and (!($cancelTrace -match '^M0: skipped disabled focus') -or !($cancelTrace -match '^M0: enabled focus restored'))) {throw 'Focus recovery was not verified'}
     if (!$Baseline) {
         & $binary --check-session
         if ($LASTEXITCODE) {throw 'Session notification test failed'}
+        $audit=& $binary --check-isolation
+        $audit
+        if ($LASTEXITCODE -or !($audit -match '^M0 host: popup blocked') -or !($audit -match '^M0 host: download cancelled') -or !($audit -match '^M0 host: (protocol|navigation) cancelled') -or !($audit -match '^M0: frame, script, connect blocked')) {throw 'WebView isolation test failed'}
     }
     $trace = & $binary --check-navigation
     if ($LASTEXITCODE) {throw 'Check failed'}
