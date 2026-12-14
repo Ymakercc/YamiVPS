@@ -2,6 +2,7 @@
 # Only run in an isolated WSL mount/PID namespace, never install a service.
 set -euo pipefail
 [[ $$ == 1 && $EUID == 0 && $1 =~ ^[0-9]{5}$ && $1 -ge 20000 && $1 -lt 60000 ]]
+base=$(cd "$(dirname "$0")" && pwd)
 port=$1
 deb=$2
 [[ $(stat -Lc %i /proc/self/ns/mnt) != "$3" ]]
@@ -25,9 +26,10 @@ cp "$sshd" usr/sbin/
 cp "$deb/usr/lib/x86_64-linux-gnu/libwrap.so.0.7.6" lib/x86_64-linux-gnu/libwrap.so.0
 echo '95b291d957f87dd200796c4986c97b6f4d970e26ad620ec9174e69c13ec5c137  usr/sbin/sshd' | sha256sum -c --status
 echo 'bf170759385436eaa60892f5422fb16412f7b449b2875a42b6c6a7ad5239791a  lib/x86_64-linux-gnu/libwrap.so.0' | sha256sum -c --status
-cp /usr/bin/tmux /usr/bin/dash /usr/bin/sleep bin/
+tools=(/usr/bin/{tmux,dash,sleep,awk,uname,cat,cut,df,free,id})
+cp -L "${tools[@]}" bin/
 ln -s dash bin/sh
-for b in /tmp/usr/sbin/sshd /usr/bin/tmux /usr/bin/dash /usr/bin/sleep; do
+for b in /tmp/usr/sbin/sshd "${tools[@]}"; do
     ldd "$b" | awk '/=> \// {print $3} /^\s*\/lib/ {print $1}' | while read -r so; do cp -L --parents "$so" .; done
 done
 cp -L /lib64/ld-linux-x86-64.so.2 lib64/
@@ -46,6 +48,22 @@ for name in view files; do
     [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
     printf 'restrict %s\n' "$pub" >etc/$name.pub
 done
+if [[ ${4:-} == m1 ]]; then
+    mkdir home/demo
+    echo 'demo:x:20103:20103:fixture:/home/demo:/bin/sh' >>etc/passwd
+    echo 'demo:x:20103:' >>etc/group
+    read -r pub
+    [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
+    printf 'restrict,pty %s\n' "$pub" >etc/demo.pub
+    cat >bin/echo-only <<'END'
+#!/bin/sh
+printf 'READY_PTY\n'
+while IFS= read -r line; do
+    if [ "$line" = '验收' ]; then printf '已收到中文\n'; fi
+done
+END
+    chmod 755 bin/echo-only
+fi
 mkdir home/files/shared
 printf '只读样本\n' >home/files/shared/sample.txt
 # Make Unix permissions writable for this synthetic account so -R is actually tested.
@@ -53,24 +71,39 @@ chown -R 20102:20102 home/files/shared
 cat >bin/query <<'END'
 #!/bin/sh
 set -eu
+export PATH=/bin
 case "$SSH_ORIGINAL_COMMAND" in
+    'export LC_ALL=C;'*)
+        [ "$SSH_ORIGINAL_COMMAND" = "$(cat /bin/monitor.sh)" ] || exit 77
+        sleep() {
+            if [ -e /tmp/pause ]; then /bin/sleep 25; fi
+            /bin/sleep "$1"
+        }
+        . /bin/monitor.sh ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; set -eu'*)
+        [ "$SSH_ORIGINAL_COMMAND" = "export LC_ALL=C SYSTEMD_COLORS=0; $(cat /bin/tmux.sh)" ] || exit 77
+        exec /bin/sh /bin/tmux.sh ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; free -h; cat /proc/swaps') free -h; cat /proc/swaps ;;
     health) printf 'ok-只读\n' ;;
     session|stream)
         export PATH=/bin LC_ALL=C.UTF-8 TERM=xterm
-        tmux -L lab has-session -t '=check' 2>/dev/null || exit 78
+        tmux has-session -t '=yamivps' 2>/dev/null || exit 78
         read -r boot </proc/sys/kernel/random/boot_id
         printf '%s:' "$boot"
         # With one tmux client, choose a pane by its unique ID and recheck
         # the identity after capture. No SSH query creates a missing session.
-        pane=$(tmux -L lab display-message -p -t '=check:' '#{pane_id}')
+        pane=$(tmux display-message -p -t '=yamivps:' '#{pane_id}')
         fmt='#{pid}:#{session_id}:#{session_created}:#{pane_id}:#{@instance}'
-        tmux -L lab display-message -p -t "$pane" "$fmt"
-        tmux -L lab capture-pane -p -t "$pane"
-        tmux -L lab display-message -p -t "$pane" "$fmt"
+        tmux display-message -p -t "$pane" "$fmt"
+        tmux capture-pane -p -t "$pane"
+        tmux display-message -p -t "$pane" "$fmt"
         if [ "$SSH_ORIGINAL_COMMAND" = stream ]; then sleep 90; fi ;;
     *) exit 77 ;;
 esac
 END
+if [[ ${4:-} == m1 ]]; then
+    cp "$base"/../m1/scripts/{monitor,tmux}.sh bin/
+fi
 chmod 755 bin/query
 ssh-keygen -q -t ed25519 -N '' -f etc/host
 cat >etc/ssh/sshd_config <<END
@@ -95,6 +128,14 @@ Match User files
     ChrootDirectory /home/files
     ForceCommand internal-sftp -R -d /shared
 END
+if [[ ${4:-} == m1 ]]; then
+    sed -i 's/^AllowUsers view files$/AllowUsers view files demo/' etc/ssh/sshd_config
+    cat >>etc/ssh/sshd_config <<'END'
+Match User demo
+    PermitTTY yes
+    ForceCommand /bin/echo-only
+END
+fi
 chroot /tmp /usr/sbin/sshd -t
 cut -d' ' -f1,2 etc/host.pub
 # Parent closes stdin to release the fixture. PID namespace reaps tmux and sshd.
@@ -104,19 +145,21 @@ sleep .4
 kill -0 "$server"
 # Only the parent fixture (not the SSH account's query interface) controls lifetime.
 control() {
-    HOME=/home/view LC_ALL=C.UTF-8 TERM=xterm chroot --userspec=20101:20101 /tmp /bin/tmux -L lab -f /dev/null "$@"
+    HOME=/home/view LC_ALL=C.UTF-8 TERM=xterm chroot --userspec=20101:20101 /tmp /bin/tmux -f /dev/null "$@"
 }
 create_sample() {
-    control new-session -d -s check 'echo RESTORE_OK; sleep 160'
-    control set-option -t check @instance "$(cat /proc/sys/kernel/random/uuid)"
+    control new-session -d -s yamivps 'echo RESTORE_OK; sleep 160'
+    control set-option -t yamivps @instance "$(cat /proc/sys/kernel/random/uuid)"
 }
 control new-session -d -s keeper 'sleep 160'
 create_sample
 echo READY
 while read -r -t 150 action; do
     case "$action" in
-        replace) control kill-session -t '=check'; create_sample ;;
-        drop) control kill-session -t '=check' ;;
+        pause) touch tmp/pause ;;
+        resume) rm -f tmp/pause ;;
+        replace) control kill-session -t '=yamivps'; create_sample ;;
+        drop) control kill-session -t '=yamivps' ;;
         *) break ;;
     esac
     echo ACK

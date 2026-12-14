@@ -1,0 +1,214 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/Ymakercc/YamiVPS/internal/winconsent"
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	win "github.com/wailsapp/wails/v2/pkg/options/windows"
+	rt "github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/sys/windows"
+)
+
+//go:embed all:web/dist
+var resources embed.FS
+var hardened string
+var user = windows.NewLazySystemDLL("user32.dll")
+
+func class(pid int) string { return fmt.Sprintf("YamiVPSDesktop_%d", pid) }
+func owns(h uintptr, pid int) bool {
+	if h == 0 || pid <= 0 {
+		return false
+	}
+	var owner uint32
+	user.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&owner)))
+	if int(owner) != pid {
+		return false
+	}
+	var name [96]uint16
+	user.NewProc("GetClassNameW").Call(h, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	return windows.UTF16ToString(name[:]) == class(pid)
+}
+func hwnd() uintptr {
+	c, _ := windows.UTF16PtrFromString(class(os.Getpid()))
+	h, _, _ := user.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(c)), 0)
+	if !owns(h, os.Getpid()) {
+		return 0
+	}
+	return h
+}
+func foreground() bool {
+	h, _, _ := user.NewProc("GetForegroundWindow").Call()
+	return owns(h, os.Getpid())
+}
+func worker(s string) int {
+	n, e := strconv.ParseUint(s, 10, 64)
+	if e != nil || !owns(uintptr(n), os.Getppid()) {
+		return 11
+	}
+	v, e := winconsent.Verify(uintptr(n))
+	if e != nil || v != 0 {
+		return 12
+	}
+	if _, e = fmt.Fprint(os.Stdout, "verified\n"); e != nil {
+		return 13
+	}
+	return 0
+}
+func verify(ctx context.Context) bool {
+	h := hwnd()
+	if h == 0 || !foreground() {
+		return false
+	}
+	path, e := os.Executable()
+	if e != nil {
+		return false
+	}
+	c := exec.CommandContext(ctx, path, "--verify", strconv.FormatUint(uint64(h), 10))
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	c.WaitDelay = time.Second
+	b, e := c.Output()
+	return e == nil && ctx.Err() == nil && string(b) == "verified\n" && hwnd() == h
+}
+
+// A GUI started from a parent with redirected stdio must not pass those streams
+// to SSH. Let the child acquire the pseudoconsole's standard handles.
+func detachStreams() func() {
+	old := map[uint32]windows.Handle{}
+	for _, key := range []uint32{windows.STD_INPUT_HANDLE, windows.STD_OUTPUT_HANDLE, windows.STD_ERROR_HANDLE} {
+		old[key], _ = windows.GetStdHandle(key)
+		if windows.SetStdHandle(key, 0) != nil {
+			panic("cannot detach inherited streams")
+		}
+	}
+	return func() {
+		for k, h := range old {
+			_ = windows.SetStdHandle(k, h)
+		}
+	}
+}
+func main() {
+	if hardened != "1" {
+		fmt.Fprintln(os.Stderr, "Build with the desktop host policy")
+		os.Exit(2)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--verify" {
+		done := make(chan int, 1)
+		go func() { done <- worker(os.Args[2]) }()
+		os.Exit(<-done)
+	}
+	detachStreams()
+	smoke := len(os.Args) == 2 && os.Args[1] == "--smoke"
+	assets, e := fs.Sub(resources, "web/dist")
+	if e != nil {
+		panic(e)
+	}
+	base, e := os.UserCacheDir()
+	if e != nil {
+		panic(e)
+	}
+	root := filepath.Join(base, "YamiVPS", "Desktop")
+	profile, e := os.MkdirTemp("", "YamiVPS-web-")
+	if e != nil {
+		panic(e)
+	}
+	defer func() {
+		for n := 0; n < 15; n++ {
+			if os.RemoveAll(profile) == nil {
+				return
+			}
+			time.Sleep(120 * time.Millisecond)
+		}
+	}()
+	if smoke {
+		root = filepath.Join(profile, "smoke")
+	}
+	b := &Backend{dir: root, now: time.Now, verify: verify}
+	if smoke {
+		b.verify = func(context.Context) bool { return false }
+	}
+	var ready bool
+	var handle uintptr
+	wts := windows.NewLazySystemDLL("wtsapi32.dll")
+	e = wails.Run(&options.App{Title: "YamiVPS", Width: 1400, Height: 900, MinWidth: 920, MinHeight: 600, Frameless: true, StartHidden: smoke, BackgroundColour: options.NewRGB(19, 21, 26),
+		Windows:     &win.Options{WindowClassName: class(os.Getpid()), OnSuspend: b.Lock, OnResume: b.Lock, ContentProtection: true, WebviewUserDataPath: profile},
+		AssetServer: &assetserver.Options{Assets: assets}, DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
+		Bind: []interface{}{b},
+		OnStartup: func(ctx context.Context) {
+			b.mu.Lock()
+			b.onLock = func() { rt.EventsEmit(ctx, "locked") }
+			b.mu.Unlock()
+			go func() {
+				timer := time.NewTicker(250 * time.Millisecond)
+				defer timer.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-timer.C:
+						b.mu.Lock()
+						b.alive()
+						b.mu.Unlock()
+					}
+				}
+			}()
+			if smoke {
+				rt.EventsOn(ctx, "locked-ready", func(args ...interface{}) {
+					b.mu.Lock()
+					ready = b.data == nil && handle != 0
+					b.mu.Unlock()
+					go rt.Quit(ctx)
+				})
+				go func() {
+					select {
+					case <-time.After(12 * time.Second):
+						rt.Quit(ctx)
+					case <-ctx.Done():
+					}
+				}()
+			}
+		},
+		OnDomReady: func(ctx context.Context) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if handle != 0 {
+				return
+			}
+			h := hwnd()
+			ok, _, _ := wts.NewProc("WTSRegisterSessionNotification").Call(h, 0)
+			if h == 0 || ok == 0 {
+				panic("session tracking unavailable")
+			}
+			handle = h
+			rt.WindowExecJS(ctx, "window.dispatchEvent(new Event('desktop-ready'))")
+		},
+		OnBeforeClose: func(ctx context.Context) bool {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.onLock = nil
+			b.lock()
+			if handle != 0 {
+				wts.NewProc("WTSUnRegisterSessionNotification").Call(handle)
+			}
+			return false
+		},
+	})
+	if e != nil {
+		panic(e)
+	}
+	if smoke && !ready {
+		panic("desktop smoke failed")
+	}
+}

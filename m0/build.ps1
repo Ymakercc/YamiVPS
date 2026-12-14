@@ -1,5 +1,6 @@
 # M0 experimental build. Keep upstream sources and the module cache unchanged.
-param([switch]$Baseline,[switch]$RegressionOnly)
+param([switch]$Baseline,[switch]$RegressionOnly,[switch]$Desktop)
+if ($Desktop -and ($Baseline -or $RegressionOnly)) {throw 'Desktop always requires host policies'}
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot)
 try {
@@ -84,12 +85,22 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         go mod edit "-modfile=$mod" "-replace=github.com/wailsapp/wails/v2=$fork"
         if ($LASTEXITCODE) {throw 'Staging failed'}
         $flags += "-modfile=$mod"
-        $flags += '-ldflags=-X=main.hardened=1'
+        if ($Desktop) { $flags += '-ldflags=-H=windowsgui -X=main.hardened=1' }
+        else { $flags += '-ldflags=-X=main.hardened=1' }
     }
     $binary=Join-Path $build.FullName $name
     if ($RegressionOnly) {
         if ($Baseline){throw 'Regression build requires host policy'}
         $binary=Join-Path $scratch.FullName 'regression.exe'
+    }
+    if ($Desktop) {
+        $binary=Join-Path $build.FullName 'YamiVPS-M1.exe'
+        go build @flags -o $binary ./m1
+        if ($LASTEXITCODE) {throw 'Desktop build failed'}
+        & $binary --smoke | Out-Null
+        if ($LASTEXITCODE) {throw 'Desktop locked-window smoke failed'}
+        Get-FileHash $binary | Format-List Hash,Path
+        return
     }
     go build @flags -o $binary ./m0/window
     if ($LASTEXITCODE) {throw 'Probe build failed'}

@@ -1,4 +1,5 @@
 # PowerShell 7. Uses a staging directory under build/, never installs a package.
+param([switch]$Desktop)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot)
 $oldLab=$env:YAMI_LAB
@@ -25,6 +26,10 @@ try {
     $env:YAMI_DEB="$linux/deb"
     go test -timeout 180s -count=3 -v ./m0
     if ($LASTEXITCODE) {throw 'SSH fixture failed'}
+    if ($Desktop) {
+        go test -tags production -timeout 100s -count=1 -v ./m1
+        if ($LASTEXITCODE) {throw 'M1 desktop fixture failed'}
+    }
 } finally {
     $env:YAMI_LAB=$oldLab
     $env:YAMI_DEB=$oldDeb

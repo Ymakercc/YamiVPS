@@ -1,0 +1,362 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
+)
+
+var (
+	locked      = errors.New("工作区已锁定，请重新验证")
+	stale       = errors.New("目标或会话已变化，操作已取消")
+	unavailable = errors.New("无法打开本地加密档案。请关闭其他实例并检查当前 Windows 账户和数据文件。原档案已保留")
+	denied      = errors.New("验证已取消或不可用，权限保持不变")
+	invalid     = errors.New("请检查名称、地址、端口、普通账户和 SSH 公钥指纹")
+	idPattern   = regexp.MustCompile("^[a-f0-9]{32}$")
+	namePattern = regexp.MustCompile("^[a-z_][a-z0-9_-]{0,31}$")
+	dnsLabel    = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+	keyPattern  = regexp.MustCompile("^SHA256:[A-Za-z0-9+/]{43}$")
+)
+
+func clean(s string) bool {
+	return len(s) <= 96 && strings.TrimSpace(s) == s && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+}
+func normalize(p Profile) (Profile, error) {
+	if !clean(p.Name) || p.Name == "" || !clean(p.Group) || p.Port < 1 || p.Port > 65535 || !namePattern.MatchString(p.User) || p.User == "root" || !keyPattern.MatchString(p.Identity) {
+		return p, invalid
+	}
+	if p.FilesUser != "" || p.FilesKey != "" {
+		if !namePattern.MatchString(p.FilesUser) || p.FilesUser == "root" || p.FilesUser == p.User || p.FilesUser == p.Admin || !keyPattern.MatchString(p.FilesKey) || p.FilesKey == p.Identity || p.FilesKey == p.AdminKey {
+			return p, errors.New("独立文件账户与密钥须成对填写，且不能与其他身份共用")
+		}
+	}
+	if p.Admin != "" || p.AdminKey != "" {
+		if !namePattern.MatchString(p.Admin) || p.Admin == p.User || !keyPattern.MatchString(p.AdminKey) || p.AdminKey == p.Identity {
+			return p, errors.New("管理账户与公钥都须独立，未使用时请同时留空")
+		}
+	}
+	if p.ID != "" && !idPattern.MatchString(p.ID) {
+		return p, invalid
+	}
+	if ip, e := netip.ParseAddr(p.Address); e == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+			return p, invalid
+		}
+		p.Address = ip.Unmap().String()
+	} else {
+		if len(p.Address) > 253 || !strings.ContainsAny(p.Address, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+			return p, invalid
+		}
+		for _, x := range strings.Split(p.Address, ".") {
+			if !dnsLabel.MatchString(x) {
+				return p, invalid
+			}
+		}
+		p.Address = strings.ToLower(p.Address)
+	}
+	return p, nil
+}
+
+type State struct {
+	Favorites []string
+	Commands  map[string]string
+	Locked    bool
+	Hosts     []Profile
+	Trust     map[string]string
+	Current   string
+	Tabs      map[string]Summary
+	History   []Event
+}
+type Summary struct {
+	Token    string
+	Status   string
+	Message  string
+	Next     int64
+	Until    int64
+	Samples  []Sample
+	Watching bool
+}
+type tab struct {
+	Summary
+	saved
+	ctx        context.Context
+	stop       context.CancelFunc
+	terminal   *console
+	pending    bool
+	boot, pane string
+}
+type Backend struct {
+	mu     sync.Mutex
+	dir    string
+	data   *vault
+	ctx    context.Context
+	cancel context.CancelFunc
+	epoch  uint64
+	last   time.Time
+	busy   bool
+	active string
+	tabs   map[string]*tab
+	verify func(context.Context) bool
+	onLock func()
+	now    func() time.Time
+}
+
+func (b *Backend) revoke(t *tab) {
+	if t.terminal != nil {
+		t.terminal.close()
+		t.terminal = nil
+	}
+	t.Until = 0
+}
+func (b *Backend) lock() {
+	b.epoch++
+	if b.cancel != nil {
+		b.cancel()
+	}
+	for _, t := range b.tabs {
+		b.revoke(t)
+		t.stop()
+	}
+	b.active = ""
+	b.tabs = nil
+	if b.data != nil {
+		b.data.close()
+		b.data = nil
+	}
+	if b.onLock != nil {
+		go b.onLock()
+	}
+}
+func (b *Backend) Lock() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lock()
+}
+func (b *Backend) alive() bool {
+	if b.data == nil {
+		return false
+	}
+	now := b.now()
+	if now.Sub(b.last) >= 5*time.Minute || now.Before(b.last) {
+		b.lock()
+		return false
+	}
+	for _, t := range b.tabs {
+		if t.Until > 0 && now.UnixMilli() >= t.Until {
+			b.revoke(t)
+		}
+	}
+	return true
+}
+func (b *Backend) Touch() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alive() && foreground() {
+		b.last = b.now()
+	}
+}
+func (b *Backend) Unlock() error {
+	b.mu.Lock()
+	if b.alive() {
+		b.mu.Unlock()
+		return nil
+	}
+	if b.busy {
+		b.mu.Unlock()
+		return denied
+	}
+	b.busy = true
+	n := b.epoch
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+	b.cancel = cancel
+	b.mu.Unlock()
+	ok := b.verify(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.busy = false
+	valid := ok && b.epoch == n && ctx.Err() == nil
+	cancel()
+	if !valid {
+		return denied
+	}
+	v, e := openVault(b.dir)
+	if e != nil {
+		return unavailable
+	}
+	b.ctx, b.cancel = context.WithCancel(context.Background())
+	b.data = v
+	b.last = b.now()
+	b.tabs = make(map[string]*tab)
+	return b.audit("", "解锁", "通过")
+}
+func (b *Backend) audit(id, what, outcome string) error {
+	d := b.data.book
+	stamp := b.now()
+	events := []Event{{stamp.UnixMilli(), id, what, outcome}}
+	for _, a := range d.Events {
+		if a.At > stamp.Add(-30*24*time.Hour).UnixMilli() && len(events) < 500 {
+			events = append(events, a)
+		}
+	}
+	d.Events = events
+	if b.data.save(d) != nil {
+		b.lock()
+		return unavailable
+	}
+	return nil
+}
+func fingerprint(pin string) string {
+	k, _, _, _, e := ssh.ParseAuthorizedKey([]byte(pin))
+	if e != nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(k)
+}
+func (b *Backend) State() State {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return State{Locked: true}
+	}
+	s := State{Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	for _, h := range b.data.Hosts {
+		s.Hosts = append(s.Hosts, h.Profile)
+		s.Trust[h.ID] = fingerprint(h.Pin)
+	}
+	for id, t := range b.tabs {
+		v := t.Summary
+		v.Samples = slices.Clone(t.Samples)
+		s.Tabs[id] = v
+	}
+	return s
+}
+func (b *Backend) FavoriteCommand(key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return locked
+	}
+	if _, ok := queries[key]; !ok {
+		return denied
+	}
+	f := b.data.Favorites
+	if i := slices.Index(f, key); i < 0 {
+		b.data.Favorites = append(f, key)
+	} else {
+		b.data.Favorites = slices.Delete(f, i, i+1)
+	}
+	return b.audit("", "更新命令收藏", "完成")
+}
+func (b *Backend) index(id string) int {
+	return slices.IndexFunc(b.data.Hosts, func(x saved) bool { return x.ID == id })
+}
+func (b *Backend) Save(p Profile) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return "", locked
+	}
+	p, e := normalize(p)
+	if e != nil {
+		return "", e
+	}
+	h := saved{Profile: p}
+	if p.ID == "" {
+		if len(b.data.Hosts) >= 200 {
+			return "", errors.New("档案数量已达上限")
+		}
+		h.ID = randomID()
+		b.data.Hosts = append(b.data.Hosts, h)
+	} else {
+		i := b.index(p.ID)
+		if i < 0 {
+			return "", stale
+		}
+		old := b.data.Hosts[i]
+		if old.Address == p.Address && old.Port == p.Port {
+			h.Pin = old.Pin
+		}
+		if old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey {
+			b.drop(p.ID)
+		}
+		b.data.Hosts[i] = h
+	}
+	return h.ID, b.audit(h.ID, "保存档案", "完成")
+}
+func (b *Backend) drop(id string) {
+	if t := b.tabs[id]; t != nil {
+		b.revoke(t)
+		t.stop()
+		delete(b.tabs, id)
+	}
+	if b.active == id {
+		b.active = ""
+		b.epoch++
+	}
+}
+func (b *Backend) Remove(id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return locked
+	}
+	i := b.index(id)
+	if i < 0 {
+		return stale
+	}
+	b.drop(id)
+	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
+	return b.audit(id, "移除本地档案", "完成")
+}
+func (b *Backend) Disconnect(id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return locked
+	}
+	b.drop(id)
+	return b.audit(id, "断开", "已停止自动重连")
+}
+func (b *Backend) selectTab(id string) {
+	if b.active == id {
+		return
+	}
+	if t := b.tabs[b.active]; t != nil {
+		b.revoke(t)
+		t.Watching = false
+		t.Token = randomID()
+		t.pending = false
+	}
+	b.epoch++
+	b.active = id
+}
+func (b *Backend) Select(id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() {
+		return locked
+	}
+	if b.tabs[id] == nil {
+		return stale
+	}
+	b.selectTab(id)
+	return nil
+}
+func (b *Backend) match(id, token string) *tab {
+	if !b.alive() || b.active != id {
+		return nil
+	}
+	t := b.tabs[id]
+	if t == nil || t.Token != token || t.Status != "在线" {
+		return nil
+	}
+	return t
+}

@@ -1,0 +1,13 @@
+export type Host={ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,Favorite:boolean,Group:string}
+export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
+export type Tab={Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
+export type State={Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
+export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
+export type Listing={Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
+export const blank=():Host=>({ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',Favorite:false})
+export const bridge=()=> (window as any).go.main.Backend
+export const native=()=> (window as any).runtime
+export const date=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{hour12:false})
+export const bytes=(n:number)=>n<0?'—':n<1024?n.toFixed(0)+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(1)+' GB'
+export const commands=[
+ ['health','系统巡检','负载、内存、磁盘与失败服务'],['process','进程管理','按 CPU 占用查看前 30 项'],['disk','磁盘占用','各文件系统使用情况'],['services','服务状态','运行及开机启动状态'],['logs','系统日志','最近 100 条系统日志'],['updates','检查更新','只查看本地软件源索引'],['memory','内存用量','内存与交换空间'],['failed','异常服务','查看失败的系统服务'],['tmux','持久会话','只读查看现有的 yamivps 会话']]

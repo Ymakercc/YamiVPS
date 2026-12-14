@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/Ymakercc/YamiVPS/internal/winconsent"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestWorkerReplies(t *testing.T) {
 	}
 }
 func TestNativeAvailability(t *testing.T) {
-	v, e := requestConsent(0, true)
+	v, e := winconsent.Availability()
 	if e != nil || v < 0 || v > 4 {
 		t.Fatalf("WinRT availability result=%d error=%v", v, e)
 	}

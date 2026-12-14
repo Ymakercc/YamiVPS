@@ -1,0 +1,261 @@
+<script setup lang="ts">
+import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
+import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,RefreshCw,ShieldAlert} from '@lucide/vue'
+import {blank,bridge,native,commands,date,type Host,type State} from './types'
+import Workspace from './Workspace.vue'
+const state=shallowRef<State>(),locked=computed(()=>!state.value||state.value.Locked)
+const hosts=computed(()=>state.value?.Hosts||[]),tabs=computed(()=>state.value?.Tabs||{})
+const live=computed(()=>hosts.value.find(x=>x.ID===state.value?.Current))
+const current=computed(()=>tabs.value[state.value?.Current||''])
+const search=ref(''),selected=ref(''),modal=ref(''),error=ref(''),busy=ref(false),pass=ref(false),filter=ref(''),keyNotice=ref('')
+const keys=ref<string[]>([]),draft=ref(blank()),target=ref(blank()),fingerprint=ref(''),typed=ref('')
+const fold=ref<string[]>([]),workspace=ref<InstanceType<typeof Workspace>>(),palette=ref<HTMLInputElement>()
+const library=computed(()=>[
+ {name:'收藏',items:commands.filter(q=>state.value?.Favorites?.includes(q[0]))},
+ {name:'系统',items:commands.filter(q=>['health','process','disk','memory','updates'].includes(q[0]))},
+ {name:'服务与会话',items:commands.filter(q=>['services','logs','failed','tmux'].includes(q[0]))}
+])
+const cursor=ref(0)
+function move(by:number){
+ const n=results.value.length
+ if(!n)return
+ cursor.value=(cursor.value+by+n)%n
+ nextTick(()=>document.querySelector('.match-active')?.scrollIntoView({block:'nearest'}))
+}
+const visible=computed(()=>hosts.value.filter(x=>[x.Name,x.Address,x.Group].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
+const groups=computed(()=>[...new Set(visible.value.map(x=>x.Group||'未分组'))].map(s=>({label:s,items:visible.value.filter(x=>(x.Group||'未分组')===s)})))
+const lists=computed(()=>[{label:'收藏',items:visible.value.filter(x=>x.Favorite)},...groups.value])
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+let generation=0,fetchID=0,applied=0,lastActivity=0
+function reset(){
+ generation++;state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
+ keys.value=[];draft.value=blank();target.value=blank();fingerprint.value='';typed.value='';busy.value=false
+}
+async function refresh(){
+ const g=generation,n=++fetchID
+ try{
+  const s:State=await bridge().State()
+  if(g!==generation||n<applied)return
+  applied=n
+  if(s.Locked&&!locked.value)reset()
+  else {
+   const latest=s.History?.[0]
+   if(latest&&latest.At!==state.value?.History?.[0]?.At&&[latest.Action,latest.Result].some(v=>v.includes('指纹异常')||v.includes('指纹变化'))){
+    const h=s.Hosts?.find(h=>h.ID===latest.Target)
+    if(h)show('主机指纹异常',h)
+   }
+   state.value=s
+  }
+ }catch{if(!locked.value){reset();void bridge().Lock()}}
+}
+async function act(fn:()=>Promise<any>){
+ if(busy.value)return
+ const g=generation;busy.value=true;error.value=''
+ try{await fn();if(g===generation)await refresh()}catch(e){if(g===generation)error.value=String(e)}
+ finally{if(g===generation)busy.value=false}
+}
+async function unlock(){if(pass.value)return;pass.value=true;error.value=''
+ try{await bridge().Unlock();await refresh()}catch(e){error.value=String(e)}finally{pass.value=false}}
+function lock(){reset();void bridge().Lock()}
+function touch(e:Event){if(e.isTrusted&&!locked.value&&Date.now()-lastActivity>800){lastActivity=Date.now();void bridge().Touch()}}
+function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=>x!==s):[...fold.value,s]}
+function close(){modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
+function show(name:string,h?:Host){
+ close();cursor.value=0;modal.value=name
+ if(h)target.value={...h}
+ if(name==='添加服务器'||name==='编辑服务器'||name==='安全中心'){
+  draft.value=h?{...h}:blank();keyNotice.value='正在检测系统代理…'
+  const g=generation
+  bridge().Keys().then((v:string[])=>{if(g!==generation)return;keys.value=v||[];keyNotice.value=v?.length?'已找到 '+v.length+' 个可用公钥':'系统代理中没有可用密钥'}).catch((e:unknown)=>{if(g===generation)keyNotice.value=String(e)})
+ }
+ if(name==='快速查找')nextTick(()=>palette.value?.focus())
+}
+function save(){act(async()=>{const id=await bridge().Save({...draft.value,Port:Number(draft.value.Port)});if(locked.value)return;selected.value=id;close()})}
+function star(h:Host){act(()=>bridge().Save({...h,Favorite:!h.Favorite}))}
+function open(h:Host){
+ if(busy.value)return
+ close();selected.value=h.ID
+ if(!state.value?.Trust[h.ID]){
+  show('核对主机指纹',h)
+  act(async()=>{const v=await bridge().Inspect(h.ID);if(target.value.ID===h.ID)fingerprint.value=v})
+ }else act(()=>bridge().Connect(h.ID))
+}
+function trust(){const h=target.value
+ act(async()=>{await bridge().Trust(h.ID,typed.value.trim());if(locked.value||target.value.ID!==h.ID)return;close();await bridge().Connect(h.ID)})}
+function quick(k:string){close();if(!workspace.value||current.value?.Status!=='在线'){error.value='请先连接一台服务器';return};workspace.value.run(k)}
+function remove(){act(async()=>{await bridge().Remove(target.value.ID);close()})}
+function disconnect(id:string){act(()=>bridge().Disconnect(id))}
+function active(id:string){close();selected.value=id;act(()=>bridge().Select(id))}
+function navSelect(e:KeyboardEvent){
+ if(e.key==='Escape')close()
+ if(e.ctrlKey&&e.key.toLowerCase()==='k'&&!locked.value){e.preventDefault();show('快速查找')}
+}
+onMounted(()=>{
+ const init=async()=>{
+  if(!(window as any).go?.main?.Backend||!(window as any).runtime){setTimeout(init,100);return}
+  native().EventsOn('locked',reset)
+  await refresh()
+  setInterval(refresh,1250)
+  const announce=()=>{if(locked.value)native().EventsEmit('locked-ready')}
+  window.addEventListener('desktop-ready',announce)
+  setTimeout(announce,600)
+ }
+ window.addEventListener('keydown',navSelect)
+ for(const n of ['pointerdown','pointermove','keydown','wheel'])window.addEventListener(n,touch,{passive:true})
+ init()
+})
+</script>
+<template>
+<header class="frame">
+ <strong class="brand"><svg viewBox="0 0 32 32" width="24" height="24" fill="#96a0ff"><path d="M2 6l5-3 9 5 9-5 5 3-14 8zM2 9l12 7v13l-5-3v-7l-7-4zm28 0-12 7v13l5-3v-7l7-4z"/></svg>YamiVPS</strong>
+ <button v-if="!locked" class="find" @click="show('快速查找')"><Search/>搜索主机、命令、设置…<kbd>Ctrl + K</kbd></button>
+ <span class="grow"></span>
+ <template v-if="!locked"><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
+ <button class="win" title="最小化" @click="native().WindowMinimise()"><Minus/></button><button class="win" title="最大化或还原" @click="native().WindowToggleMaximise()"><Square :size="13"/></button><button class="win quit" title="退出" @click="native().Quit()"><X/></button>
+</header>
+<section v-if="locked" class="lock">
+ <div class="unlock">
+  <div class="seal"><Fingerprint :size="45" stroke-width="1.5"/></div>
+  <h1>工作区已锁定</h1>
+  <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
+  <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
+  <p v-if="error" class="warn">{{error}}</p>
+ </div>
+ <small><ShieldCheck/> 本机加密存储　·　M1 测试版</small>
+</section>
+<template v-else>
+<div class="layout">
+ <aside>
+  <div class="sidehead">
+   <div class="input"><Search/><input v-model="filter" placeholder="搜索主机或分组" @keydown.enter="visible[0]&&open(visible[0])"></div>
+   <button class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
+  </div>
+  <div class="tree grow">
+   <section v-for="(group,j) in lists" :key="j+group.label">
+    <button class="group" @click="toggle(j+group.label)"><ChevronRight :class="{down:!fold.includes(j+group.label)}"/><Star v-if="j===0" class="gold"/><Server v-else/>{{group.label}}<small>{{group.items.length}}</small></button>
+    <template v-if="!fold.includes(j+group.label)">
+     <div v-for="h in group.items" :key="h.ID" class="server" :class="{selected:(selected||live?.ID)===h.ID}" tabindex="0" @keydown.enter.self="open(h)" @click="selected=h.ID" @dblclick="open(h)" @contextmenu.prevent="show('服务器选项',h)">
+      <i class="dot" :class="{green:tabs[h.ID]?.Status==='在线',gold:tabs[h.ID]&&tabs[h.ID].Status!=='在线'}"></i>
+      <div class="grow ellipsis">{{h.Name}}<small>{{h.Address}} · {{h.Port}}</small></div>
+      <button class="icon" :title="'管理 '+h.Name" @click.stop="show('服务器选项',h)"><Ellipsis/></button>
+     </div>
+    </template>
+   </section>
+   <p class="muted hint" v-if="!visible.length">{{filter?'没有匹配的主机':'添加后，双击主机即可连接。'}}</p>
+  </div>
+  <nav class="links">
+   <button @click="show('命令库')"><SquareTerminal/>命令库</button>
+   <button @click="show('安全中心')"><ShieldCheck/>安全中心</button>
+   <button @click="show('连接历史')"><History/>连接历史</button>
+  </nav>
+  <div class="identity"><span>Y</span> Yamiker <span class="grow"></span><button class="icon" title="锁定" @click="lock"><LockKeyhole/></button></div>
+ </aside>
+ <section class="main">
+  <nav class="tabs">
+   <button v-if="!Object.keys(tabs).length" class="tab active"><Server/>服务器</button>
+   <div class="tab" v-for="(tab,id) in tabs" :key="id" :class="{active:state?.Current===id}">
+    <button @click="active(String(id))"><i class="dot" :class="tab.Status==='在线'?'green':'gold'"></i>{{hosts.find(h=>h.ID===id)?.Name}}</button>
+    <button title="断开并关闭" @click="disconnect(String(id))"><X :size="14"/></button>
+   </div>
+   <button class="icon" title="添加服务器" @click="show('添加服务器')"><Plus/></button>
+  </nav>
+  <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
+  <div v-else class="empty">
+   <div class="emptyinner">
+    <div class="rack"><Server :size="42" stroke-width="1.4"/></div>
+    <h1>{{hosts.length?'选择一台服务器':'添加第一台服务器'}}</h1>
+    <p>{{hosts.length?'双击左侧主机，或使用 Ctrl + K 快速查找。':'使用 SSH 密钥连接 Linux 主机，首次连接前会核对主机指纹。'}}</p>
+    <button v-if="hosts.length" class="primary" @click="show('快速查找')"><Search/>查找服务器</button>
+    <button v-else class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
+    <button class="text" @click="show('安全中心')"><ShieldCheck/>检查系统代理</button>
+   </div>
+  </div>
+ </section>
+</div>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M1 测试版</footer>
+<div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
+ <section class="dialog" role="dialog" :aria-label="modal">
+ <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>
+ <div class="dialogbody">
+ <form v-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="save">
+  <div class="row"><label>名称<input v-model.trim="draft.Name" required maxlength="48" placeholder="例如 东京开发机"></label><label>分组<input v-model.trim="draft.Group" maxlength="48" placeholder="未分组"></label></div>
+  <div class="row"><label style="flex:3">主机名或 IP<input v-model.trim="draft.Address" required placeholder="server.example.com"></label><label>端口<input required v-model.number="draft.Port" type="number" min="1" max="65535"></label></div>
+  <label>日常账户<input v-model.trim="draft.User" required placeholder="普通 Linux 用户，不允许 root"></label>
+  <label>日常公钥指纹<input v-model.trim="draft.Identity" list="keys" required placeholder="SHA256:…" autocomplete="off"></label>
+  <datalist id="keys"><option v-for="key in keys" :key="key">{{key}}</option></datalist>
+  <p class="muted">{{keyNotice}}。仅保存公钥指纹，请勿粘贴私钥。</p>
+  <details :open="!!draft.FilesUser"><summary>独立只读文件身份（可选，默认使用日常账户）</summary>
+   <label>文件账户<input v-model.trim="draft.FilesUser" placeholder="只读 SFTP 账户"></label>
+   <label>文件公钥指纹<input v-model.trim="draft.FilesKey" list="keys" placeholder="独立密钥 SHA256 指纹"></label>
+  </details>
+  <details :open="!!draft.Admin"><summary>交互终端使用的独立管理身份（可选）</summary>
+   <label>管理账户<input v-model.trim="draft.Admin" placeholder="建议使用受限 sudo 账户"></label>
+   <label>管理公钥指纹<input v-model.trim="draft.AdminKey" list="keys" placeholder="不同于日常密钥"></label>
+  </details>
+  <div class="actions"><button type="button" @click="close">取消</button><button class="primary" :disabled="busy"><Check/>保存档案</button></div>
+ </form>
+ <template v-else-if="modal==='服务器选项'">
+  <div class="details">{{target.Name}}<small>{{target.User}}@{{target.Address}} · {{target.Port}}</small></div>
+  <button class="item" @click="open(target)"><ArrowRight/>连接服务器</button>
+  <button class="item" @click="show('编辑服务器',target)"><Pencil/>编辑档案</button>
+  <button class="item" @click="star(target);close()"><Star/>{{target.Favorite?'取消收藏':'添加到收藏'}}</button>
+  <button class="item" @click="show('移除档案',target)"><Trash2/>移除本地档案</button>
+ </template>
+ <template v-else-if="modal==='移除档案'">
+  <p>移除「{{target.Name}}」并断开现有连接？本地信任记录将清除，服务器及系统密钥不受影响。</p>
+  <div class="actions"><button @click="close">取消</button><button class="danger" :disabled="busy" @click="remove">移除档案</button></div>
+ </template>
+ <template v-else-if="modal==='核对主机指纹'">
+  <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>ED25519</small></div>
+  <code>{{fingerprint|| (busy?'正在读取候选公钥…':'未取得指纹')}}</code>
+  <button v-if="fingerprint" class="line" @click="native().ClipboardSetText(fingerprint)"><Copy/>复制候选指纹</button>
+  <p>请通过服务商控制台等独立渠道获取主机指纹。确认指纹一致后再建立连接。</p>
+  <label>独立核对的指纹<input autocomplete="off" v-model.trim="typed" placeholder="SHA256:…"></label>
+  <p class="warn" v-if="typed&&typed!==fingerprint">指纹不一致，连接已阻止。</p>
+  <div class="actions"><button @click="close">取消</button><button :disabled="!fingerprint||typed!==fingerprint||busy" class="primary" @click="trust">核对并连接</button></div>
+ </template>
+ <template v-else-if="modal==='主机指纹异常'">
+  <p class="warn">已中止该地址的连接。请通过服务商控制台检查主机身份，原信任记录仍保留。</p>
+  <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>原 ED25519 指纹</small><code>{{state?.Trust[target.ID]}}</code></div>
+  <div class="actions"><button @click="native().ClipboardSetText(state?.Trust[target.ID])"><Copy/>复制原指纹</button><button @click="close">关闭</button></div>
+ </template>
+ <template v-else-if="modal==='安全中心'">
+  <div class="details"><ShieldCheck/> 本机验证已启用 <small>闲置 5 分钟后锁定，临时管理最长 10 分钟。切换主机即撤销权限。</small></div>
+  <h3>Windows SSH Agent</h3><p>{{keyNotice}}</p>
+  <code v-for="k in keys" :key="k">{{k}}</code>
+  <h3>已信任的服务器</h3>
+  <p v-if="!hosts.some(h=>state?.Trust[h.ID])">尚未信任任何主机。</p>
+  <template v-for="h in hosts" :key="h.ID"><div v-if="state?.Trust[h.ID]" class="details">{{h.Name}} · {{h.Address}}<code>{{state.Trust[h.ID]}}</code></div></template>
+  <button class="line" @click="show('安全中心')"><RefreshCw/>重新检测</button>
+ </template>
+ <template v-else-if="modal==='设置'">
+  <h3>连接策略</h3><p>连接超时 10 秒，SSH 保活间隔 20 秒。临时网络故障最多重试 5 次。认证和指纹错误立即停止。</p>
+  <h3>数据与隐私</h3><p>档案仅在本地加密保存。保留最近 30 天内最多 500 条操作记录，不记录原始终端内容。</p>
+  <button class="line" @click="show('安全中心')"><ShieldCheck/>安全中心</button>
+ </template>
+ <template v-else-if="modal==='连接历史'">
+  <div v-for="(x,i) in state?.History" :key="i" class="item"><div class="grow">{{x.Action}} · {{x.Result}}<small>{{x.Target?(hosts.find(h=>h.ID===x.Target)?.Name||'已移除的主机'):'工作区'}}</small></div><small>{{date(x.At)}}</small></div>
+ </template>
+ <template v-else-if="modal==='命令库'">
+  <p>当前目标　{{live?.Name||'未选择'}} · {{current?.Status||'未连接'}}</p>
+  <template v-for="group in library" :key="group.name">
+   <h3 v-if="group.items.length">{{group.name}}</h3>
+   <div class="row" v-for="q in group.items" :key="q[0]">
+    <button class="icon" :title="'切换收藏 '+q[1]" @click="act(()=>bridge().FavoriteCommand(q[0]))"><Star :class="{gold:state?.Favorites?.includes(q[0])}"/></button>
+    <details class="grow"><summary>{{q[1]}} · {{q[2]}}</summary><code style="white-space:pre-wrap">{{state?.Commands?.[q[0]]}}</code></details>
+    <button class="line" :disabled="current?.Status!=='在线'" @click="quick(q[0])">运行<ArrowRight/></button>
+   </div>
+  </template>
+ </template>
+ <template v-else-if="modal==='快速查找'">
+  <input ref="palette" placeholder="输入主机、命令或功能名称" v-model="search" @input="cursor=0" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="results[cursor]?.act()">
+  <button class="item" v-for="(o,i) in results" :class="{'match-active':i===cursor}" :key="o.id" @click="o.act"><Search/>{{o.label}}</button>
+  <p v-if="!results.length">未找到匹配项</p>
+ </template>
+ <div v-if="error" class="warn">{{error}}</div>
+ </div>
+ </section>
+</div>
+<div class="toast" v-if="error&&!modal"><ShieldAlert/>{{error}}<button @click="error=''"><X/></button></div>
+</template>
+</template>
