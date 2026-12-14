@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/pkg/sftp"
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -107,7 +106,7 @@ func (b *Backend) saveDialog(title, name string) (string, error) {
 	return file, nil
 }
 func (b *Backend) localJob(id, token, action string, fn func(*tab, context.Context) error) error {
-	t, ctx, e := b.beginJob(id, token, false)
+	t, ctx, e := b.beginJob(id, token, localJobMode)
 	if e != nil {
 		return e
 	}
@@ -157,26 +156,6 @@ func (b *Backend) Download(id, token, remote string, size, modified int64) error
 		if ctx.Err() != nil {
 			return cancelled
 		}
-		return withSFTP(ctx, t.saved, false, func(c *sftp.Client) error {
-			check := func() error {
-				info, e := remoteRegular(c, remote)
-				if e != nil {
-					return e
-				}
-				if info.Size() != size || info.ModTime().UnixMilli() != modified {
-					return conflict
-				}
-				return nil
-			}
-			if e := check(); e != nil {
-				return e
-			}
-			src, e := c.Open(remote)
-			if e != nil {
-				return fileError
-			}
-			defer src.Close()
-			return localPublish(ctx, f, src, size, func(msg string) { b.progress(t, token, msg) }, check)
-		})
+		return b.startDownload(ctx, t, token, f, remote, size, modified)
 	})
 }

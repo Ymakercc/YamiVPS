@@ -119,7 +119,7 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
-	root := filepath.Join(base, "YamiVPS", "Desktop-M2")
+	root := filepath.Join(base, "YamiVPS", "Desktop-M2.1")
 	profile, e := os.MkdirTemp("", "YamiVPS-web-")
 	if e != nil {
 		panic(e)

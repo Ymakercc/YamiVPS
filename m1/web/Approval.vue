@@ -5,8 +5,10 @@ import {bridge,type Action,type Host,type Tab} from './types'
 const p=defineProps<{request:Action,host:Host,tab:Tab}>()
 const emit=defineEmits<{closed:[done:boolean,message:string]}>()
 const id=p.host.ID,token=p.tab.Token
-const ticket=ref<{Code:string,Target:string,Account:string,Endpoint:string,Title:string,Detail:string,Expires:number}>()
-const labels:Record<string,string>={start:'启动',stop:'停止',restart:'重启',edit:'另存副本',new:'新建文本',upload:'上传文件',rename:'重命名',trash:'移入回收区',restore:'恢复文件'}
+const reader=p.request.Action==='resumeDownload'
+const account=computed(()=>reader?(p.host.FilesUser||p.host.User):p.host.Admin)
+const ticket=ref<{CurrentText:string,BackupText:string,Code:string,Target:string,Account:string,Endpoint:string,Title:string,Detail:string,Expires:number}>()
+const labels:Record<string,string>={replace:'原地保存',rollback:'恢复备份',resumeUpload:'续传上传',resumeDownload:'续传下载',start:'启动',stop:'停止',restart:'重启',edit:'另存副本',new:'新建文本',upload:'上传文件',rename:'重命名',trash:'移入回收区',restore:'恢复文件'}
 const confirm=ref<HTMLButtonElement>(),issue=ref(''),stage=ref(''),now=ref(Date.now())
 const remaining=computed(()=>Math.min(90,Math.max(0,Math.ceil(((ticket.value?.Expires||0)-now.value)/1000))))
 let mounted=true,done=false
@@ -23,7 +25,7 @@ async function prepare(){
   ticket.value=await bridge().PrepareAction(id,token,{Name:'',Content:'',Revision:'',...p.request})
   if(!mounted){void bridge().CancelAction(id,token);return}
   await nextTick()
- }catch(e){issue.value=String(e)}finally{stage.value='';await nextTick();confirm.value?.focus()}
+ }catch(e){if(p.request.Kind==='file'&&String(e).includes('版本或目标已变化')){done=true;emit('closed',false,String(e));return}issue.value=String(e)}finally{stage.value='';await nextTick();confirm.value?.focus()}
 }
 async function execute(){
  if(!ticket.value||stage.value||!remaining.value)return
@@ -35,24 +37,25 @@ onUnmounted(()=>{mounted=false;clearInterval(timer);if(!done&&(ticket.value||sta
 </script>
 <template>
 <div class="backdrop shield-layer" @keydown.esc.stop.prevent="cancel">
-<section class="dialog" role="alertdialog" aria-modal="true">
+<section class="dialog" :class="{editor:ticket&&request.Action==='rollback'}" role="alertdialog" aria-modal="true">
  <div class="dialoghead"><span>{{ticket?'确认单次操作':'申请单次授权'}}</span><button class="icon" aria-label="取消" @click="cancel"><X/></button></div>
  <div class="dialogbody">
- <div class="target-card"><ShieldCheck/><div><b>{{ticket?.Endpoint||host.Name+' · '+host.Address+':'+host.Port}}</b><small>管理身份　{{host.Admin||'未配置'}} {{host.Admin==='root'?' · 最高权限':''}}</small></div></div>
+ <div class="target-card"><ShieldCheck/><div><b>{{ticket?.Endpoint||host.Name+' · '+host.Address+':'+host.Port}}</b><small>{{reader?'读取身份':'管理身份'}}　{{ticket?.Account||account||'未配置'}} {{account==='root'?' · 最高权限':''}}</small></div></div>
  <h3>{{ticket?.Title||labels[request.Action]}}</h3>
  <code>{{ticket?.Target||request.Target}}</code>
  <p v-if="!ticket&&request.Name">目标名称　{{request.Name}}</p>
- <p v-if="!host.Admin" class="warn">请先在服务器档案配置独立的管理账户和密钥。</p>
+ <p v-if="!account" class="warn">请先在服务器档案配置独立的管理账户和密钥。</p>
  <p v-else-if="!ticket">Windows Hello 仅授权本次操作。验证后检查目标，最终确认前不会提交变更。授权最长 10 分钟，切换主机或锁定即失效。</p>
  <template v-else>
  <p class="warn"><TriangleAlert :size="15"/> {{ticket.Detail}}</p>
+ <div class="editor-grid" v-if="request.Action==='rollback'"><label>当前版本 · 将被替换<textarea :value="ticket.CurrentText" readonly spellcheck="false"/></label><label>备份版本 · 将恢复<textarea :value="ticket.BackupText" readonly spellcheck="false"/></label></div>
  <p>确认剩余 {{remaining}} 秒 · 只提交一次 · 断线后不重发</p>
  </template>
  <p class="warn" v-if="issue">{{issue}}</p>
  <div class="details" v-if="stage">{{tab.Progress||stage}}</div>
  <div class="actions">
  <button ref="confirm" autofocus @click="cancel">{{stage?'请求取消':'取消'}}</button>
- <button v-if="!ticket" class="primary" @click="prepare" :disabled="!host.Admin||!!stage">Windows Hello 验证 <ArrowRight/></button>
+ <button v-if="!ticket" class="primary" @click="prepare" :disabled="!account||!!stage">Windows Hello 验证 <ArrowRight/></button>
  <button v-else class="danger" @click="execute" :disabled="!remaining||!!stage">{{remaining?'确认'+ticket.Title:'确认已过期'}}</button>
  </div></div>
 </section>

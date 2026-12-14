@@ -17,24 +17,35 @@ var (
 
 // Only values in this structure may come from the renderer. The authorization,
 // baseline, local file path and selected identity remain on the Go side.
-type Intent struct{ Kind, Action, Target, Name, Content, Revision string }
+type Intent struct {
+	Kind, Action, Target, Name, Content, Revision, Ref string
+	Exclusive                                          bool
+}
 type Approval struct {
+	CurrentText, BackupText                        string
 	Code, Title, Account, Endpoint, Target, Detail string
 	Expires                                        int64
 }
 type proposal struct {
 	Approval
-	req    Intent
-	before string
-	local  string
-	size   int64
-	ctx    context.Context
+	req                         Intent
+	original                    fileIdentity
+	backupHash, writtenRevision string
+	publishing                  bool
+	rollback                    Record
+	job                         transfer
+	offset                      int64
+	before                      string
+	local                       string
+	size                        int64
+	ctx                         context.Context
 }
 type Record struct {
 	ID, Host, Action, Status string
 	At                       int64
 	// Only backend code uses the encrypted fields below for read-only verification.
 	Kind, Target, Before, Desired, Signature, Destination string
+	BackupHash, WrittenHash, WrittenRevision, TransferID  string
 }
 
 func (t *tab) cancelWork() {
@@ -59,7 +70,16 @@ func (b *Backend) progress(t *tab, token, msg string) {
 		t.Progress = msg
 	}
 }
-func (b *Backend) beginJob(id, token string, admin bool) (*tab, context.Context, error) {
+
+type jobMode int
+
+const (
+	localJobMode jobMode = iota
+	adminJobMode
+	readApprovalMode
+)
+
+func (b *Backend) beginJob(id, token string, mode jobMode) (*tab, context.Context, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t := b.match(id, token)
@@ -69,20 +89,24 @@ func (b *Backend) beginJob(id, token string, admin bool) (*tab, context.Context,
 	if b.busy || t.pending || t.ticket != nil || t.terminal != nil {
 		return nil, nil, errors.New("请先结束当前操作或管理终端")
 	}
-	if admin && t.Admin == "" {
+	if mode == adminJobMode && t.Admin == "" {
 		return nil, nil, restricted
 	}
 	ctx, cancel := context.WithTimeout(t.ctx, 10*time.Minute)
 	t.pending = true
 	t.cancelJob = cancel
-	if admin {
+	if mode != localJobMode {
 		b.busy = true
 	}
 	return t, ctx, nil
 }
 
 func (b *Backend) PrepareAction(id, token string, r Intent) (Approval, error) {
-	t, ctx, e := b.beginJob(id, token, true)
+	mode := adminJobMode
+	if r.Action == "resumeDownload" && r.Kind == "file" {
+		mode = readApprovalMode
+	}
+	t, ctx, e := b.beginJob(id, token, mode)
 	if e != nil {
 		return Approval{}, e
 	}
@@ -92,10 +116,15 @@ func (b *Backend) PrepareAction(id, token string, r Intent) (Approval, error) {
 	p.Account = t.Admin
 	p.Target = r.Target
 	isUnit := r.Kind == "service" || r.Kind == "container"
-	if isUnit {
+	if r.Kind == "file" && p.resuming() {
+		e = b.bindTransfer(t, token, p)
+	} else if isUnit {
 		e = checkUnit(t.saved, p)
 	} else {
 		e = checkFileRequest(t.saved, p)
+		if e == nil && r.Action == "rollback" {
+			e = b.bindBackup(t, token, p)
+		}
 	}
 	if e == nil && r.Action == "upload" {
 		e = b.pickSource(p)
@@ -108,7 +137,9 @@ func (b *Backend) PrepareAction(id, token string, r Intent) (Approval, error) {
 		end()
 	}
 	if e == nil {
-		if isUnit {
+		if p.resuming() {
+			e = prepareResume(ctx, t.saved, p)
+		} else if isUnit {
 			p.before, e = unitState(ctx, t.saved, r.Kind, r.Target, true)
 			if e == nil {
 				e = unitReady(p, t.saved)
@@ -161,6 +192,11 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 	b.mu.Unlock()
 	r := p.req
 	record := Record{ID: code, Host: id, Action: p.Title, Status: "结果未知", Kind: r.Kind, Target: r.Target, Before: p.before, Desired: r.Action, Destination: r.Name, Signature: binding(t.saved)}
+	if p.replacing() {
+		record.BackupHash = p.backupHash
+		record.WrittenHash = digest([]byte(r.Content))
+	}
+	record.TransferID = p.job.ID
 	// Write intent immediately before the first remote mutation. Failure here prevents dispatch.
 	dispatched := false
 	mark := func() error {
@@ -180,6 +216,11 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 		if len(keep) > 500 {
 			return errors.New("待核实记录过多，已停止提交")
 		}
+		if r.Action == "upload" {
+			if e := b.addTransfer(p.job); e != nil {
+				return e
+			}
+		}
 		b.data.Changes = keep
 		if e := b.audit(id, p.Title, "已记录意图 · 待核实"); e != nil {
 			return e
@@ -188,7 +229,9 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 		return nil
 	}
 	var e error
-	if r.Kind == "service" || r.Kind == "container" {
+	if p.resuming() {
+		e = resumeFile(p.ctx, t.saved, p, mark, func(msg string) { b.progress(t, token, msg) })
+	} else if r.Kind == "service" || r.Kind == "container" {
 		e = applyUnit(p.ctx, t.saved, p, mark)
 	} else {
 		e = applyFile(p.ctx, t.saved, p, mark, func(msg string) { b.progress(t, token, msg) })
@@ -219,13 +262,36 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 	if e != nil {
 		result = "结果未知"
 	}
+	if p.replacing() && e != nil && !p.publishing {
+		result = "未替换"
+	}
+	if p.job.ID != "" {
+		if e == nil {
+			b.removeTransfer(p.job.ID)
+		} else if !p.publishing {
+			result = "传输中断"
+		}
+	}
 	for i := range b.data.Changes {
 		if b.data.Changes[i].ID == code {
+			b.data.Changes[i].WrittenRevision = p.writtenRevision
 			b.data.Changes[i].Status = result
 			break
 		}
 	}
-	if b.audit(id, p.Title, result) != nil || e != nil {
+	if b.audit(id, p.Title, result) != nil {
+		return "", unknown
+	}
+	if result == "未替换" {
+		return "", e
+	}
+	if result == "传输中断" && e == conflict {
+		return "", errors.New("源文件或已传部分不匹配，已拒绝续传，未覆盖目标")
+	}
+	if result == "传输中断" {
+		return "", errors.New("传输未完成。请在文件页的传输任务中核实后续传。")
+	}
+	if e != nil {
 		return "", unknown
 	}
 	if r.Kind == "file" {
@@ -257,6 +323,9 @@ func (b *Backend) Recheck(id, token, code string) (string, error) {
 	r := b.data.Changes[i]
 	b.mu.Unlock()
 	msg := ""
+	if r.Desired == "resumeDownload" {
+		return "", b.finish(t, token, "下载核实", errors.New("请对照下载目的地查看本地文件"))
+	}
 	if r.Kind == "service" || r.Kind == "container" {
 		var current string
 		current, e = unitState(t.ctx, t.saved, r.Kind, r.Target, false)

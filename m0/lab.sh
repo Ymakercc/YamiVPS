@@ -50,6 +50,8 @@ for name in view files; do
 done
 if [[ ${4:-} == m1 ]]; then
     mkdir -p home/demo home/writer/YamiVPS
+    # Fault injection fills only this disposable 2 MiB mount inside the test namespace.
+    mount -t tmpfs -o size=2M,nosuid,nodev,noexec tmpfs home/writer/YamiVPS
     echo 'writer:x:20104:20104:fixture:/home/writer:/bin/sh' >>etc/passwd
     echo 'writer:x:20104:' >>etc/group
     printf 'original\n' >home/writer/YamiVPS/sample.txt

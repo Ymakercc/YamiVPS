@@ -17,12 +17,12 @@ await p.addInitScript(()=>{
  const h=(ID,Name,Address,Group,Favorite=false)=>({ID,Name,Address,Port:22,User:'audit',Group,Favorite,Admin:'deploy',ServiceAccess:'demo.service,nginx.service',ContainerAccess:'api-prod',Identity:'SHA256:'+'A'.repeat(43)})
  const hosts=[h('a','CC-4GB','192.0.2.24','生产环境',true),h('b','Tokyo-Dev','192.0.2.62','开发测试'),h('c','Singapore-01','198.51.100.8','生产环境'),h('d','California-Lab','203.0.113.2','开发测试')]
  const Samples=Array.from({length:200},(_,n)=>({At:now-3000*(199-n),CPU:11+5*Math.sin(n*.19)+7*Math.sin(n*.05),Memory:48+4*Math.cos(n*.1),Disk:43+Math.sin(n*.03),Total:4194304,Size:83886080,Up:25000,Down:1293000,Uptime:8300,System:'Linux 6.1.0-amd64'}))
- const state={Locked:true,Current:'a',Hosts:hosts,Tabs:{a:{Token:'gen',Status:'在线',Samples,Until:0},b:{Status:'在线',Token:'genB',Samples,Until:0}},Trust:{a:'demo',b:'demo'},History:[]}
+ const state={Transfers:[{ID:'pause',Host:'a',Upload:true,Name:'archive.tar.gz',Size:156024832,At:Date.now()-62000},{ID:'second',Host:'a',Upload:false,Name:'access.log',Size:10485760,At:Date.now()-510000}],Changes:[{Host:'a',ID:'backup',At:Date.now()-320000,Target:'/home/deploy/YamiVPS/README.md',BackupHash:'test',WrittenRevision:'a'.repeat(64),Status:'已核实'}],Locked:true,Current:'a',Hosts:hosts,Tabs:{a:{Token:'gen',Status:'在线',Samples,Until:0},b:{Status:'在线',Token:'genB',Samples,Until:0}},Trust:{a:'demo',b:'demo'},History:[]}
  const rows=[{Name:'projects',Directory:true,Mode:'drwxr-xr-x',Modified:now,Bytes:0},{Name:'README.md',Mode:'-rw-r--r--',Modified:now,Bytes:500}]
  const backend={State:()=>Promise.resolve({...state}),Touch:()=>{},Keys:()=>Promise.resolve([]),Unlock:async()=>{state.Locked=false},Lock:()=>{state.Locked=true},Query:async()=>[' 14:10:08 up 173 days, 14:22, 1 user, load average: 0.05, 0.08, 0.02','','              total        used        free      shared  buff/cache   available','Mem:           3.8Gi       1.8Gi       1.1Gi        24Mi       940Mi       2.0Gi','Swap:          2.0Gi          0B       2.0Gi','','Filesystem     Size  Used Avail Use% Mounted on','/dev/vda1       80G   35G   46G  43% /','','0 loaded units listed.'].join('\n'),Browse:async(id,t,path,file)=>({Path:file?path:'/home/deploy/YamiVPS',Rows:rows,Revision:'a'.repeat(64),Text:'server {\n  listen 8080;\n  server_name app.example.test;\n  location / {\n    return 200;\n  }\n}\n'}),Select:async id=>{state.Current=id}}
  backend.ReviewFiles=(id,t,name)=>backend.Browse(id,t,'/home/deploy/YamiVPS/'+name,!!name)
  window.committed=0;window.queries=0;window.saved=0
- backend.PrepareAction=async(id,t,r)=>({Code:'test',Title:'重启服务',Endpoint:'CC-4GB · 192.0.2.24:22',Account:'deploy',Target:r.Target,Detail:'nginx.service · active · running · enabled。可能影响正在处理的请求，不能自动撤销。',Expires:Date.now()+90000})
+ backend.PrepareAction=async(id,t,r)=>r.Action==='rollback'?{Code:'test',Title:'恢复备份',Target:r.Target,Account:'deploy',CurrentText:'server {\n  listen 8080;\n}',BackupText:'server {\n  listen 8081;\n}',Detail:'替换前保留独立备份。其他程序写入时请取消并另存。',Expires:Date.now()+90000}:({Code:'test',Title:'重启服务',Endpoint:'CC-4GB · 192.0.2.24:22',Account:'deploy',Target:r.Target,Detail:'nginx.service · active · running · enabled。可能影响正在处理的请求，不能自动撤销。',Expires:Date.now()+90000})
  backend.CommitAction=async()=>{window.committed++;return '已回查'}
  backend.CancelAction=async()=>{}
  backend.SaveShortcut=async()=>{window.saved++}
@@ -66,13 +66,39 @@ await p.locator('button').filter({hasText:'仅保存'}).waitFor({state:'hidden'}
 assert.equal(await p.evaluate(()=>window.queries),count)
 assert.equal(await p.evaluate(()=>window.saved),1)
 await button('文件').click()
+await button('传输任务 (2)').click()
+await snap('transfers')
+await button('移除记录').click()
+await button('确认移除记录').waitFor()
+await button('取消').click()
+await button('续传').click()
+await p.locator('.shield-layer').getByRole('button',{name:'取消'}).last().click()
 await button('管理目录').click()
 await button('验证并读取').click()
 await button('README.md').click()
 await button('验证并读取').click()
 await button('编辑与对比').click()
+assert.equal(await button('另存副本').getAttribute('aria-pressed'),'true')
+await button('恢复备份').click()
+assert.ok(await button('下一步').isDisabled())
+await p.locator('.exclusive input').check()
+assert.ok(await button('下一步').isEnabled())
+await button('下一步').click()
+await button('Windows Hello 验证').click()
+await button('确认恢复备份').waitFor()
+await snap('rollback')
+await p.locator('.shield-layer').getByRole('button',{name:'取消'}).last().click()
+await button('另存副本').click()
 await p.locator('textarea:not([readonly])').fill('server {\n  listen 8888;\n  server_name app.example.test;\n  location / {\n    return 204;\n  }\n}\n')
+await snap('copy')
+await button('原地保存').click()
+assert.ok(await button('下一步').isDisabled())
+await p.locator('.exclusive input').check()
 await snap('editor')
+await button('验证并重读原稿，保留草稿').click()
+await p.getByText('已读取最新原稿，草稿已保留。请重新检查差异。').waitFor()
+assert.ok((await p.locator('textarea:not([readonly])').inputValue()).includes('8888'))
+assert.equal(await button('另存副本').getAttribute('aria-pressed'),'true')
 assert.ok((await p.locator('.editor').textContent()).includes('/home/deploy/YamiVPS/README.md'))
 await button('下一步').click()
 await p.locator('.shield-layer').waitFor()

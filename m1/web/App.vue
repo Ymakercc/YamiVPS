@@ -128,7 +128,7 @@ onMounted(()=>{
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M2 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M2.1 测试版</small>
 </section>
 <template v-else>
 <div class="layout">
@@ -166,7 +166,7 @@ onMounted(()=>{
    </div>
    <button class="icon" title="添加服务器" @click="show('添加服务器')"><Plus/></button>
   </nav>
-  <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
+  <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <div v-else class="empty">
    <div class="emptyinner">
     <div class="rack"><Server :size="42" stroke-width="1.4"/></div>
@@ -179,7 +179,7 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M2 测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M2.1 测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
  <section class="dialog" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>

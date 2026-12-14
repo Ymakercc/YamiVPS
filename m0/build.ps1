@@ -94,7 +94,7 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $binary=Join-Path $build.FullName 'YamiVPS-M2.exe'
+        $binary=Join-Path $build.FullName 'YamiVPS-M2.1.exe'
         go build @flags -o $binary ./m1
         if ($LASTEXITCODE) {throw 'Desktop build failed'}
         & $binary --smoke | Out-Null

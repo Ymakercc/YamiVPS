@@ -167,8 +167,12 @@ func testChanges(t *testing.T, b *Backend, id, token string, h Profile, pin, key
 		t.Fatal("upload readback")
 	}
 	t.Log("isolated SFTP upload, protected edits, conflicts, link rejection and restore passed")
+	testRecovery(t, b, writer, token, savedHost, read)
 	b.Lock()
 	check(t, b.Unlock())
+	if len(b.State().Transfers) != 1 || b.State().Transfers[0].Name != "sample.txt" {
+		t.Fatal("lost resume task on lock")
+	}
 	if b.State().Locked || len(b.State().Changes) < 2 {
 		t.Fatal("missing journal")
 	}

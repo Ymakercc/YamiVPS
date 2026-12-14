@@ -43,6 +43,7 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Transfers []transfer
 	Changes   []Record
 	Shortcuts []Shortcut
 	Favorites []string

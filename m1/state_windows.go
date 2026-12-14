@@ -72,6 +72,7 @@ type State struct {
 	Favorites []string
 	Commands  map[string]string
 	Shortcuts []Shortcut
+	Transfers []TransferInfo
 	Changes   []Record
 	Locked    bool
 	Hosts     []Profile
@@ -240,6 +241,18 @@ func (b *Backend) State() State {
 		return State{Locked: true}
 	}
 	s := State{Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	for i := range s.Changes {
+		r := &s.Changes[i]
+		if n := b.index(r.Host); n < 0 || binding(b.data.Hosts[n]) != r.Signature {
+			r.WrittenRevision = ""
+		}
+		r.Signature, r.Before, r.BackupHash, r.WrittenHash = "", "", "", ""
+	}
+	for _, job := range b.data.Transfers {
+		if i := b.index(job.Host); i >= 0 && binding(b.data.Hosts[i]) == job.Signature {
+			s.Transfers = append(s.Transfers, job.info())
+		}
+	}
 	for _, h := range b.data.Hosts {
 		s.Hosts = append(s.Hosts, h.Profile)
 		s.Trust[h.ID] = fingerprint(h.Pin)
@@ -327,6 +340,7 @@ func (b *Backend) Remove(id string) error {
 	}
 	b.drop(id)
 	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
+	b.data.Transfers = slices.DeleteFunc(b.data.Transfers, func(j transfer) bool { return j.Host == id })
 	return b.audit(id, "移除本地档案", "完成")
 }
 func (b *Backend) Disconnect(id string) error {

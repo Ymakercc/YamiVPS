@@ -87,6 +87,19 @@ func checkFileRequest(h saved, p *proposal) error {
 		return restricted
 	}
 	home := "/home/" + h.Admin + "/YamiVPS"
+	if p.replacing() {
+		if !r.Exclusive || path.Dir(r.Target) != home || !portable(path.Base(r.Target)) || r.Name != "" || len(r.Revision) != 64 || len(r.Content) > 65536 || !utf8.ValidString(r.Content) || strings.ContainsRune(r.Content, 0) {
+			return restricted
+		}
+		p.Title = "原地保存"
+		if r.Action == "rollback" {
+			if !idPattern.MatchString(r.Ref) || r.Content != "" {
+				return invalid
+			}
+			p.Title = "恢复备份"
+		}
+		return nil
+	}
 	title := map[string]string{"upload": "上传新文件", "new": "新建文本文件", "edit": "另存编辑副本", "rename": "重命名文件", "trash": "移入回收区", "restore": "恢复文件"}[r.Action]
 	if title == "" || len(r.Revision) > 64 || len(r.Content) > 65536 || !utf8.ValidString(r.Content) || strings.ContainsRune(r.Content, 0) {
 		return invalid
@@ -304,6 +317,9 @@ func prepareFile(ctx context.Context, h saved, p *proposal) error {
 		if e != nil {
 			return e
 		}
+		if p.replacing() {
+			return prepareReplace(ctx, c, p)
+		}
 		dest := root + "/" + p.req.Name
 		if _, e = c.Lstat(dest); !os.IsNotExist(e) {
 			return exists
@@ -323,6 +339,7 @@ func prepareFile(ctx context.Context, h saved, p *proposal) error {
 		}
 		if p.req.Action == "upload" {
 			source = p.local
+			p.job = transfer{ID: p.Code, Host: h.ID, Signature: binding(h), Local: p.local, Remote: dest, Size: p.size, Source: p.before, Upload: true, At: time.Now().UnixMilli()}
 		}
 		p.Target = dest
 		p.Detail = fmt.Sprintf("来源 %s · %d 字节。禁止覆盖现有文件。", source, p.size)
@@ -339,6 +356,12 @@ func applyFile(ctx context.Context, h saved, p *proposal, mark func() error, rep
 			return e
 		}
 		r := p.req
+		if p.replacing() {
+			return applyReplace(ctx, c, h, p, mark, report)
+		}
+		if r.Action == "upload" {
+			return uploadFile(ctx, c, h, p, mark, report, false)
+		}
 		dest := dir + "/" + r.Name
 		if dest != p.Target {
 			return conflict
@@ -375,15 +398,7 @@ func applyFile(ctx context.Context, h saved, p *proposal, mark func() error, rep
 			}
 			return nil
 		}
-		var src io.Reader = bytes.NewBufferString(r.Content)
-		if r.Action == "upload" {
-			f, e := openSource(c, p)
-			if e != nil {
-				return e
-			}
-			defer f.Close()
-			src = f
-		}
+		src := bytes.NewBufferString(r.Content)
 		if _, ok := c.HasExtension("hardlink@openssh.com"); !ok {
 			return errors.New("服务端不支持安全创建副本，已停止")
 		}
@@ -403,12 +418,6 @@ func applyFile(ctx context.Context, h saved, p *proposal, mark func() error, rep
 		sum, e := streamCopy(ctx, out, src, p.size, report)
 		if out.Close() != nil || e != nil {
 			return fileError
-		}
-		if r.Action == "upload" {
-			meta, e := os.Stat(p.local)
-			if e != nil || revision(meta, sum) != p.before {
-				return conflict
-			}
 		}
 		report("正在回读并核对 SHA-256")
 		if e = checkDigest(ctx, c, tmp, p.size, sum); e != nil {
@@ -448,6 +457,9 @@ func readEvidence(t *tab, r Record) (string, error) {
 	ctx, cancel := context.WithTimeout(t.ctx, 15*time.Second)
 	defer cancel()
 	dest := "/home/" + t.Admin + "/YamiVPS/" + r.Destination
+	if r.Desired == "replace" || r.Desired == "rollback" {
+		dest = r.Target
+	}
 	var msg string
 	e := withSFTP(ctx, t.saved, false, func(c *sftp.Client) error {
 		info, e := remoteRegular(c, dest)
@@ -466,7 +478,7 @@ func (b *Backend) ReviewFiles(id, token, name string) (Listing, error) {
 	if name != "" && (!portable(name) || private("/"+name)) {
 		return Listing{}, unsafePath
 	}
-	t, ctx, e := b.beginJob(id, token, true)
+	t, ctx, e := b.beginJob(id, token, adminJobMode)
 	if e != nil {
 		return Listing{}, e
 	}

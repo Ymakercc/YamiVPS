@@ -10,8 +10,8 @@ import Approval from './Approval.vue'
 import Resources from './Resources.vue'
 import FileAction from './FileAction.vue'
 import './management.css'
-import type {Action,Shortcut} from './types'
-const p=defineProps<{host:Host,tab:Tab}>()
+import type {Action,Shortcut,Transfer,Change} from './types'
+const p=defineProps<{host:Host,tab:Tab,transfers:Transfer[],changes:Change[]}>()
 const emit=defineEmits<{error:[message:string],retry:[],disconnect:[]}>()
 const id=p.host.ID,token=p.tab.Token
 const view=ref('概览'),text=ref(''),label=ref('终端'),waiting=ref(false),period=ref(15),clock=ref(Date.now()),list=ref<Listing>(),filter=ref(''),preview=ref<Listing>(),showHidden=ref(false)
@@ -25,6 +25,17 @@ const elapsed=computed(()=>{const v=count(p.tab.Until);return String(Math.floor(
 const panes=['概览','终端','文件','服务','Docker','日志']
 const request=ref<Action>(),draft=ref<Action>(),initial=ref<Shortcut>(),resources=ref<InstanceType<typeof Resources>>()
 const editError=ref(''),privateView=ref(false),readTarget=ref<string>()
+async function reloadOriginal(){
+ const file=draft.value
+ if(!file||file.Action!=='edit'||waiting.value)return
+ waiting.value=true
+ try{
+  const result:Listing=await bridge().ReviewFiles(id,token,file.Target.split('/').pop())
+  if(!alive||draft.value!==file||result.Path!==file.Target)return
+  preview.value=result
+  editError.value='已读取最新原稿，草稿已保留。请重新检查差异。'
+ }catch(e){editError.value=String(e)}finally{waiting.value=false}
+}
 async function readWork(){
  const name=readTarget.value
  if(name===undefined||waiting.value)return
@@ -38,6 +49,19 @@ async function readWork(){
  }catch(e){fail(e)}finally{waiting.value=false}
 }
 const download=ref<Entry>(),downloading=ref(false),instance=ref(0),notice=ref('')
+const taskListOpen=ref(false),forget=ref('')
+const tasks=computed(()=>p.transfers.filter(t=>t.Host===id))
+const backup=computed(()=>p.changes.find(r=>r.Host===id&&r.Target===preview.value?.Path&&r.WrittenRevision&&r.WrittenRevision===preview.value?.Revision&&r.Status==='已核实'))
+function resume(task:Transfer){
+ taskListOpen.value=false;forget.value=''
+ request.value={Kind:'file',Action:task.Upload?'resumeUpload':'resumeDownload',Ref:task.ID,Target:task.Name}
+}
+async function removeTask(task:Transfer){
+ if(forget.value!==task.ID){forget.value=task.ID;return}
+ try{await bridge().ForgetTransfer(id,token,task.ID);notice.value='记录已移除，临时文件仍保留在原目录。'}
+ catch(e){notice.value=String(e)}
+ finally{forget.value='';taskListOpen.value=false}
+}
 const writable=computed(()=>privateView.value&&!!p.host.Admin&&p.host.Admin!=='root'&&list.value?.Path==='/home/'+p.host.Admin+'/YamiVPS')
 function edit(action:string,entry?:Entry){
  if(!list.value)return
@@ -51,7 +75,7 @@ function edit(action:string,entry?:Entry){
 function pathOf(x:Entry){return (list.value?.Path==='/'?'':list.value?.Path)+'/'+x.Name}
 function complete(done:boolean,msg:string){
  request.value=undefined
- if(done){draft.value=undefined;if(view.value==='文件'){if(privateView.value){list.value=undefined;preview.value=undefined;privateView.value=false}else browse(list.value!.Path)}else resources.value?.reload()}
+ if(done){draft.value=undefined;if(view.value==='文件'){if(privateView.value){list.value=undefined;preview.value=undefined;privateView.value=false}else browse(list.value?.Path||'')}else resources.value?.reload()}
  if(msg){notice.value=msg;if(!done&&draft.value)editError.value=msg}
 }
 async function transfer(){
@@ -202,7 +226,7 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
    <template v-else><button class="icon" title="上级目录" @click="up"><ArrowUp/></button><button @click="browse('/')">/</button>
     <div class="crumbs"><button v-for="(part,i) in crumbs" @click="browse('/'+crumbs.slice(0,i+1).join('/'))">{{part}} <ChevronRight/></button></div>
     </template><span class="grow"/><label><input type="checkbox" v-model="showHidden"> 隐藏项</label><button class="icon" @click="privateView?readTarget='':browse(list?.Path||'')"><RefreshCw/></button></div>
-   <div class="bar"><input placeholder="在当前目录查找" v-model="filter"><button @click="edit('upload')" :disabled="!writable||waiting||!online" class="line"><ArrowUp/>上传</button><button :disabled="!writable||waiting||!online" @click="edit('new')"><FileText/>新建文本</button><small v-if="!writable">{{host.Admin&&host.Admin!=='root'?'点击管理目录进入 /home/'+host.Admin+'/YamiVPS':'需独立非 root 管理账户'}}</small><span class="grow"/>{{waiting?'正在读取…':entries.length+' 项'}}{{list?.Truncated?' · 部分项已省略':''}}</div>
+   <div class="bar"><input placeholder="在当前目录查找" v-model="filter"><button class="transfers" @click="taskListOpen=true;forget=''" :disabled="waiting||downloading||!online"><RefreshCcw/>传输任务 ({{tasks.length}})</button><button @click="edit('upload')" :disabled="!writable||waiting||!online" class="line"><ArrowUp/>上传</button><button :disabled="!writable||waiting||!online" @click="edit('new')"><FileText/>新建文本</button><small class="ellipsis" v-if="!writable">{{host.Admin&&host.Admin!=='root'?'点击管理目录进入 /home/'+host.Admin+'/YamiVPS':'需独立非 root 管理账户'}}</small><span class="grow"/>{{waiting?'正在读取…':entries.length+' 项'}}{{list?.Truncated?' · 部分项已省略':''}}</div>
    <div class="scroll"><table><thead><tr><th>名称</th><th>大小</th><th>权限</th><th>修改时间</th><th>操作</th></tr></thead>
    <tbody><tr v-for="entry in entries" :key="entry.Name" @dblclick="go(entry)">
     <td><button @click="go(entry)" :disabled="entry.Link||!online" :title="entry.Name"><Folder v-if="entry.Directory" color="#ebbe70"/><Link v-else-if="entry.Link"/><File v-else/>{{entry.Name}}</button></td>
@@ -243,7 +267,18 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
 <code>/home/{{host.Admin}}/YamiVPS/{{readTarget}}</code>
 <p>仅列出该目录或预览指定文本。每次读取均需 Windows Hello，文件变更需再次验证并确认。目录须已存在，客户端不会创建或修改权限。</p>
 <div class="actions"><button @click="readTarget=undefined">取消</button><button class="primary" @click="readWork">验证并读取</button></div></div></section></div>
-<FileAction v-if="draft" :host="host" :initial="draft" :source="preview" :error="editError" @ask="v=>request=v" @close="draft=undefined"/>
+<div class="backdrop" v-if="taskListOpen" @keydown.esc.stop="taskListOpen=false"><section class="dialog transfer-list" role="dialog" aria-label="传输任务">
+<div class="dialoghead"><span>传输任务 · {{host.Name}}</span><button class="icon" aria-label="关闭任务" @click="taskListOpen=false"><X/></button></div>
+<div class="dialogbody"><p v-if="!tasks.length">当前服务器没有待续传的任务。</p>
+<p v-else>续传前会核对源文件、已传部分和目标位置。若上次结果未知，请先检查目标是否已生成。</p>
+<div class="task" v-for="t in tasks" :key="t.ID">
+<ArrowUp v-if="t.Upload"/><ArrowDown v-else/>
+<div class="grow ellipsis" :title="t.Name">{{t.Name}}<small>{{t.Upload?'上传':'下载'}} · {{bytes(t.Size)}} · {{date(t.At)}}</small></div>
+<template v-if="forget===t.ID"><button @click="forget=''">取消</button><button class="danger" @click="removeTask(t)">确认移除记录</button></template>
+<template v-else><button @click="removeTask(t)">移除记录</button><button class="primary" @click="resume(t)">续传</button></template>
+</div><p v-if="forget" class="warn">移除后无法继续此任务。已传的临时文件仍保留，需自行检查和清理。</p></div>
+</section></div>
+<FileAction v-if="draft" :reading="waiting" @reload="reloadOriginal" :backup="backup" :host="host" :initial="draft" :source="preview" :error="editError" @ask="v=>request=v" @close="draft=undefined"/>
 <Approval v-if="request" :host="host" :tab="tab" :request="request" @closed="complete"/>
 <div class="backdrop" v-if="download"><section class="dialog">
  <div class="dialoghead">下载文件</div>

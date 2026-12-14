@@ -35,3 +35,15 @@
 .manager .dialogbody{white-space:normal}
 .dialog .actions button:focus-visible{outline:2px solid #abb3ff}
 @media(max-width:1080px){.manager-head{gap:4px}.manager-head input{max-width:130px}.manager-head button{padding-inline:5px}.manager td,.manager th{padding:7px 9px;max-width:185px}}
+
+.modes,.task,.dialogbody label.exclusive{display:flex;align-items:center;gap:9px}
+.modes button[aria-pressed="true"]{border-color:#8f99fa;background:#2b3050;color:#dfe1ff}
+.dialogbody label.exclusive{flex-direction:row;justify-content:flex-start;color:#f4cf8a;flex-wrap:wrap}
+.dialogbody label.exclusive input{flex:none;width:16px;height:16px;accent-color:#8895f8}
+.dialog.transfer-list{width:min(620px,92vw)}
+.transfer-list .dialogbody{max-height:70vh;overflow:auto}
+.task{border-top:1px solid #303340;padding:14px 0}
+.task>svg{color:#97a3ff}
+.task small{display:block;margin-top:5px;color:#9ea5b6}
+.task .ellipsis{min-width:0}
+.transfers{white-space:nowrap}
