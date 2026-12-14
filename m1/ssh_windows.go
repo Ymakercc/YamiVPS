@@ -111,9 +111,9 @@ func candidate(ctx context.Context, h saved) (string, error) {
 	ctx, end := context.WithTimeout(ctx, policy(ctx).timeout())
 	defer end()
 	addr := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	conn, err := openTransport(ctx, h.Profile)
 	if err != nil {
-		return "", netErr
+		return "", err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -217,13 +217,22 @@ func (b *Backend) quarantine(h saved) {
 }
 
 type channel struct {
+	link *localLink
 	cmd  *exec.Cmd
 	dir  string
 	diag *limited
 }
 
-func (c *channel) cleanup() { os.RemoveAll(c.dir) }
+func (c *channel) cleanup() {
+	if c.link != nil {
+		c.link.stop()
+	}
+	os.RemoveAll(c.dir)
+}
 func (c *channel) failure() error {
+	if c.link != nil && c.link.failed.Load() {
+		return unverifiedClient
+	}
 	msg := strings.ToLower(c.diag.buf.String())
 	for _, s := range []string{"host key verification failed", "remote host identification", "host key has changed", "no matching host key"} {
 		if strings.Contains(msg, s) {
@@ -281,17 +290,32 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	if os.WriteFile(file, pub, 0600) != nil || os.WriteFile(trust, []byte(alias+" "+h.Pin+"\n"), 0600) != nil {
 		return nil, SSHError
 	}
-	args := []string{"-F", "none", "-p", strconv.Itoa(h.Port), "-l", user, "-i", file}
+	address, port := h.Address, h.Port
+	var link *localLink
+	if h.SOCKS {
+		link, e = newLink(ctx, p)
+		if e != nil {
+			return nil, e
+		}
+		defer func() {
+			if !ok {
+				link.stop()
+			}
+		}()
+		address = localIP
+		port = link.listener.Addr().(*net.TCPAddr).Port
+	}
+	args := []string{"-F", "none", "-p", strconv.Itoa(port), "-l", user, "-i", file}
 	for _, x := range []string{"HostKeyAlias=" + alias, "HostKeyAlgorithms=ssh-ed25519", "CheckHostIP=no", "BatchMode=yes", "IdentitiesOnly=yes", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "GlobalKnownHostsFile=none", "UserKnownHostsFile=\"" + strings.ReplaceAll(filepath.ToSlash(trust), "%", "%%") + "\"", "ForwardAgent=no", "ClearAllForwardings=yes", "ForwardX11=no", "PermitLocalCommand=no", "ConnectTimeout=" + strconv.Itoa(policy(ctx).Timeout), "ServerAliveInterval=" + strconv.Itoa(policy(ctx).Heartbeat), "ServerAliveCountMax=3", "EscapeChar=none"} {
 		args = append(args, "-o", x)
 	}
 	switch mode {
 	case "pty":
-		args = append(args, "-tt", h.Address)
+		args = append(args, "-tt", address)
 	case "sftp", "writefiles":
-		args = append(args, "-T", "-s", h.Address, "sftp")
+		args = append(args, "-T", "-s", address, "sftp")
 	case "query", "manage":
-		args = append(args, "-T", h.Address, query)
+		args = append(args, "-T", address, query)
 	default:
 		return nil, SSHError
 	}
@@ -302,7 +326,7 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	diag := &limited{n: 8192}
 	cmd.Stderr = diag
 	ok = true
-	return &channel{cmd, dir, diag}, nil
+	return &channel{cmd: cmd, dir: dir, diag: diag, link: link}, nil
 }
 func dial(ctx context.Context, h saved, mode, query string) (*channel, error) {
 	keys, e := systemAgent()

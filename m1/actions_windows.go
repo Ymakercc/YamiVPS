@@ -301,7 +301,11 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 }
 
 func binding(h saved) string {
-	return digest([]byte(strings.Join([]string{h.Address, portNumber(h.Port), h.Pin, h.Admin, h.AdminKey, h.User, h.Identity, h.FilesUser, h.FilesKey}, "\x00")))
+	parts := []string{h.Address, portNumber(h.Port), h.Pin, h.Admin, h.AdminKey, h.User, h.Identity, h.FilesUser, h.FilesKey}
+	if h.SOCKS {
+		parts = append(parts, h.routeName())
+	}
+	return digest([]byte(strings.Join(parts, "\x00")))
 }
 
 func (b *Backend) Recheck(id, token, code string) (string, error) {

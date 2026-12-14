@@ -187,7 +187,7 @@ onBeforeUnmount(()=>{
 <template>
 <div class="connectbar">
  <span class="tag" :class="{good:online}"><i class="dot" :class="online?'green':'gold'"/>{{tab.Status}}</span>
- <span class="sub ellipsis">{{host.User}}@{{host.Address}}</span><span class="tag">SSH</span>
+ <span class="sub ellipsis">{{host.User}}@{{host.Address}}</span><span class="tag" :title="host.SOCKS?'本机代理 127.0.0.1:'+host.ProxyPort:'直连'">{{host.SOCKS?'SSH · SOCKS5':'SSH'}}</span>
  <span class="grow"/>
  <span v-if="!nonce" class="muted"><Shield/> 仅客户端只读</span>
  <button class="line" v-if="!online&&tab.Status==='已停止'" @click="emit('retry')"><RefreshCcw/>重新连接</button>
@@ -295,7 +295,7 @@ onBeforeUnmount(()=>{
   <div class="details">{{host.Name}} · {{host.Address}}:{{host.Port}}<small>{{host.Admin||'尚未设置管理账户'}}</small></div>
   <p v-if="!host.Admin">请在服务器选项中编辑档案，配置独立管理账户与密钥。日常只读账户不会自动提权。</p>
   <template v-else><p class="warn">即将开启可写终端。{{host.Admin==='root'?'当前为 root，具有系统最高权限。':''}}手动输入会直接在目标主机执行，无法自动撤销。</p>
-  <p v-if="modal==='split'">右侧将单独连接同一主机，不转发左侧输入。两个终端一起到期，剩余 {{elapsed}}。</p><p v-else>验证后最长开放 10 分钟。切换主机、断开或锁定会关闭终端，已启动的任务可能继续运行。此终端使用直接 SSH，断线可能中断任务。</p></template>
+  <p v-if="modal==='split'">右侧将单独连接同一主机，不转发左侧输入。两个终端一起到期，剩余 {{elapsed}}。</p><p v-else>验证后最长开放 10 分钟。切换主机、断开或锁定会关闭终端，已启动的任务可能继续运行。SSH 断线可能中断任务。</p></template>
   <div class="actions"><button @click="modal=''">取消</button><button class="danger" v-if="host.Admin" @click="open"><KeyRound/>{{modal==='split'?'验证并分屏':'验证并打开终端'}}</button></div>
  </div>
 </section></div>

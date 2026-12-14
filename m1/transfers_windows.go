@@ -157,7 +157,7 @@ func withSFTP(ctx context.Context, h saved, admin bool, fn func(*sftp.Client) er
 	if e != nil {
 		return fileError
 	}
-	if ch.cmd.Start() != nil {
+	if ch.start() != nil {
 		return fileError
 	}
 	defer func() {

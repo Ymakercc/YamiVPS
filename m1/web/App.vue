@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
 import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,RefreshCw,ShieldAlert} from '@lucide/vue'
-import {blank,bridge,native,commands,date,type Host,type State} from './types'
+import {blank,bridge,native,routeName,type Report,commands,date,type Host,type State} from './types'
 import Preferences from './Preferences.vue'
 import Grip from './Grip.vue'
 import {defaults,type Prefs,type ViewCache} from './types'
@@ -61,7 +61,25 @@ function recheck(key:string){
 }
 const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
+const report=ref<Report>(),runningCheck=ref(false)
+let probeID=0
+function clearCheck(){probeID++;report.value=undefined;runningCheck.value=false}
+function routeChange(){draft.value.ProxyPort=draft.value.SOCKS?10808:0}
+async function checkRoute(){
+ if(runningCheck.value||busy.value)return
+ const id=++probeID
+ runningCheck.value=true;error.value=''
+ try{
+  const result=await bridge().Preflight({...draft.value})
+  if(id!==probeID)return
+  report.value=result
+  await nextTick()
+  document.querySelector('.hostDialog .dialogbody')?.scrollTo(0,0)
+ }catch(e){if(id===probeID)error.value=String(e)}
+ finally{if(id===probeID)runningCheck.value=false}
+}
 function reset(){
+ clearCheck()
  generation++;views.clear();override.value=undefined;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
  keys.value=[];draft.value=blank();target.value=blank();fingerprint.value='';typed.value='';busy.value=false
 }
@@ -94,14 +112,14 @@ async function unlock(){if(pass.value)return;pass.value=true;error.value=''
 function lock(){reset();void bridge().Lock()}
 function touch(e:Event){if(e.isTrusted&&!locked.value&&Date.now()-lastActivity>800){lastActivity=Date.now();void bridge().Touch()}}
 function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=>x!==s):[...fold.value,s]}
-function close(){evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
+function close(){clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
 function show(name:string,h?:Host){
  close();cursor.value=0;modal.value=name
  if(h)target.value={...h}
  if(name==='添加服务器'||name==='编辑服务器'||name==='安全中心'){
-  draft.value=h?{...h}:blank();keyNotice.value='正在检测系统代理…'
+  draft.value=h?{...h}:blank();keyNotice.value='正在检测SSH 密钥代理…'
   const g=generation
-  bridge().Keys().then((v:string[])=>{if(g!==generation)return;keys.value=v||[];keyNotice.value=v?.length?'已找到 '+v.length+' 个可用公钥':'系统代理中没有可用密钥'}).catch((e:unknown)=>{if(g===generation)keyNotice.value=String(e)})
+  bridge().Keys().then((v:string[])=>{if(g!==generation)return;keys.value=v||[];keyNotice.value=v?.length?'已找到 '+v.length+' 个可用公钥':'SSH 密钥代理中没有可用密钥'}).catch((e:unknown)=>{if(g===generation)keyNotice.value=String(e)})
  }
  if(name==='快速查找')nextTick(()=>palette.value?.focus())
 }
@@ -157,9 +175,9 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M3 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M3.1 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M3 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M3.1 测试版</small>
 </section>
 <template v-else>
 <div class="layout" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -207,19 +225,41 @@ onMounted(()=>{
     <p>{{hosts.length?'双击左侧主机，或使用 Ctrl + K 快速查找。':'使用 SSH 密钥连接 Linux 主机，首次连接前会核对主机指纹。'}}</p>
     <button v-if="hosts.length" class="primary" @click="show('快速查找')"><Search/>查找服务器</button>
     <button v-else class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
-    <button class="text" @click="show('安全中心')"><ShieldCheck/>检查系统代理</button>
+    <button class="text" @click="show('安全中心')"><ShieldCheck/>检查SSH 密钥代理</button>
    </div>
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M3 测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M3.1 测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
- <section class="dialog" role="dialog" :aria-label="modal">
+ <section class="dialog" :class="{hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>
  <div class="dialogbody">
- <form v-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="save">
+ <form v-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">
+  <div v-if="report" class="routeReport">
+   <h3>连接前检查</h3>
+   <div class="reportTarget">{{report.Endpoint}}<small>{{report.Route}}</small></div>
+   <div v-for="r in report.Checks" class="reportLine" :key="r.Label">
+    <Check v-if="r.OK" aria-label="通过"/><ShieldAlert v-else class="amber" aria-label="需关注"/>
+    <span>{{r.Label}}</span><span>{{r.Detail}}</span>
+   </div>
+   <template v-if="report.Fingerprint"><p>ED25519 候选指纹</p><code>{{report.Fingerprint}}</code></template>
+   <p class="muted">检查未登录服务器，也未保存档案或新增信任。</p>
+   <div class="actions"><button type="button" class="primary" @click="clearCheck">返回编辑</button></div>
+  </div>
+  <fieldset v-else :disabled="runningCheck">
   <div class="row"><label>名称<input v-model.trim="draft.Name" required maxlength="48" placeholder="例如 东京开发机"></label><label>分组<input v-model.trim="draft.Group" maxlength="48" placeholder="未分组"></label></div>
   <div class="row"><label style="flex:3">主机名或 IP<input v-model.trim="draft.Address" required placeholder="server.example.com"></label><label>端口<input required v-model.number="draft.Port" type="number" min="1" max="65535"></label></div>
+  <div class="routeBox">
+   <div class="row">
+    <label>网络路径<select v-model="draft.SOCKS" aria-label="网络路径" @change="routeChange"><option :value="false">直连</option><option :value="true">本机 SOCKS5</option></select></label>
+    <template v-if="draft.SOCKS">
+     <label>代理地址<input value="127.0.0.1" readonly></label>
+     <label>代理端口<input v-model.number="draft.ProxyPort" aria-label="代理端口" type="number" required min="1" max="65535"></label>
+    </template>
+   </div>
+   <small v-if="draft.SOCKS">通过指定代理连接。代理不可用时停止连接，禁止回退直连。</small>
+  </div>
   <label>日常账户<input v-model.trim="draft.User" required placeholder="普通 Linux 用户，不允许 root"></label>
   <label>日常公钥指纹<input v-model.trim="draft.Identity" list="keys" required placeholder="SHA256:…" autocomplete="off"></label>
   <datalist id="keys"><option v-for="key in keys" :key="key">{{key}}</option></datalist>
@@ -235,10 +275,11 @@ onMounted(()=>{
    <label>允许管理的容器<input v-model.trim="draft.ContainerAccess" placeholder="填写容器名称，留空仅查询"></label>
    <p class="muted">多个名称用英文逗号分隔。只对明确列入的目标开放单次变更，服务器权限仍需独立配置。</p>
   </details>
-  <div class="actions"><button type="button" @click="close">取消</button><button class="primary" :disabled="busy"><Check/>保存档案</button></div>
+  <div class="actions"><button type="button" @click="close">取消</button><button type="button" class="line" @click="checkRoute" :disabled="busy||!draft.Address||!draft.Port||(draft.SOCKS&&!draft.ProxyPort)"><ShieldCheck/>{{runningCheck?'正在检查…':'连接前检查'}}</button><button class="primary" :disabled="busy"><Check/>保存档案</button></div>
+  </fieldset>
  </form>
  <template v-else-if="modal==='服务器选项'">
-  <div class="details">{{target.Name}}<small>{{target.User}}@{{target.Address}} · {{target.Port}}</small></div>
+  <div class="details">{{target.Name}}<small>{{target.User}}@{{target.Address}} · {{target.Port}} · {{routeName(target)}}</small></div>
   <button class="item" @click="open(target)"><ArrowRight/>连接服务器</button>
   <button class="item" @click="show('编辑服务器',target)"><Pencil/>编辑档案</button>
   <button class="item" @click="star(target);close()"><Star/>{{target.Favorite?'取消收藏':'添加到收藏'}}</button>
@@ -249,7 +290,7 @@ onMounted(()=>{
   <div class="actions"><button @click="close">取消</button><button class="danger" :disabled="busy" @click="remove">移除档案</button></div>
  </template>
  <template v-else-if="modal==='核对主机指纹'">
-  <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>ED25519</small></div>
+  <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>{{routeName(target)}} · ED25519</small></div>
   <code>{{fingerprint|| (busy?'正在读取候选公钥…':'未取得指纹')}}</code>
   <button v-if="fingerprint" class="line" @click="native().ClipboardSetText(fingerprint)"><Copy/>复制候选指纹</button>
   <p>请通过服务商控制台等独立渠道获取主机指纹。确认指纹一致后再建立连接。</p>

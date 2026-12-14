@@ -30,6 +30,9 @@ func clean(s string) bool {
 	return len(s) <= 96 && strings.TrimSpace(s) == s && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 func normalize(p Profile) (Profile, error) {
+	if !p.validRoute() {
+		return p, badRoute
+	}
 	if !clean(p.Name) || p.Name == "" || !clean(p.Group) || p.Port < 1 || p.Port > 65535 || !namePattern.MatchString(p.User) || p.User == "root" || !keyPattern.MatchString(p.Identity) {
 		return p, invalid
 	}
@@ -47,6 +50,15 @@ func normalize(p Profile) (Profile, error) {
 		return p, errors.New("请检查授权名单。服务需带 .service，多个名称用英文逗号分隔，不能包含关键服务")
 	}
 	if p.ID != "" && !idPattern.MatchString(p.ID) {
+		return p, invalid
+	}
+	return normalizeEndpoint(p)
+}
+func normalizeEndpoint(p Profile) (Profile, error) {
+	if !p.validRoute() {
+		return p, badRoute
+	}
+	if p.Port < 1 || p.Port > 65535 || p.Address == "" {
 		return p, invalid
 	}
 	if ip, e := netip.ParseAddr(p.Address); e == nil {
@@ -106,6 +118,7 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	checking bool
 	resume   []reconnectTarget
 	lastHost string
 	mu       sync.Mutex
@@ -347,7 +360,7 @@ func (b *Backend) Save(p Profile) (string, error) {
 		if old.Address == p.Address && old.Port == p.Port {
 			h.Pin = old.Pin
 		}
-		if old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
+		if !old.sameRoute(p) || old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
 		}
 		b.data.Hosts[i] = h

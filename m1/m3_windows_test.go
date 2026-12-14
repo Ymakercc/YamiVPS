@@ -32,12 +32,17 @@ func TestM3Preferences(t *testing.T) {
 	}
 }
 func TestM3Recovery(t *testing.T) {
+	for _, id := range []string{"M2.1", "M3"} {
+		t.Run(id, func(t *testing.T) { testMigration(t, id) })
+	}
+}
+func testMigration(t *testing.T, version string) {
 	b, _ := testBackend(t)
 	root := t.TempDir()
 	b.Lock()
-	b.dir = filepath.Join(root, "Desktop-M3")
+	b.dir = filepath.Join(root, "Desktop-M3.1")
 	check(t, b.Unlock())
-	old, err := openVault(filepath.Join(root, "Desktop-M2.1"))
+	old, err := openVault(filepath.Join(root, "Desktop-"+version))
 	check(t, err)
 	h := fixture()
 	h.ID = randomID()
@@ -45,10 +50,10 @@ func TestM3Recovery(t *testing.T) {
 	q := Shortcut{ID: randomID(), Host: h.ID, Kind: "journal", Name: "logs", Lines: 20}
 	check(t, old.save(book{Hosts: []saved{{h, "must-not-copy"}}, Shortcuts: []Shortcut{q}, Events: []Event{{Action: "old-audit"}}}))
 	old.close()
-	before, e := os.ReadFile(oldPath(b.dir))
+	before, e := os.ReadFile(legacyPath(b.dir, version))
 	check(t, e)
-	check(t, b.RestoreConfig("M2.1"))
-	after, e := os.ReadFile(oldPath(b.dir))
+	check(t, b.RestoreConfig(version))
+	after, e := os.ReadFile(legacyPath(b.dir, version))
 	check(t, e)
 	if !bytes.Equal(before, after) || len(b.data.Hosts) != 1 || b.data.Hosts[0].Pin != "" || b.data.Hosts[0].ServiceAccess != "" || !b.data.Shortcuts[0].Disabled {
 		t.Fatal("unsafe migration")
@@ -78,11 +83,11 @@ func TestM3Recovery(t *testing.T) {
 	}
 	entries, e := b.Backups()
 	check(t, e)
-	if len(entries) != 4 {
+	if len(entries) != 4 || entries[3].ID != version {
 		t.Fatal("no automatic backup", len(entries))
 	}
 	b.verify = func(context.Context) bool { b.Lock(); return true }
-	if b.RestoreConfig("M2.1") != denied || !b.State().Locked {
+	if b.RestoreConfig(version) != denied || !b.State().Locked {
 		t.Fatal("late callback")
 	}
 }

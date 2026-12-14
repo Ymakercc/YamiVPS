@@ -84,6 +84,12 @@ func (x snapshot) restore(d book) (book, error) {
 	return d, nil
 }
 func backupDir(dir string) string { return filepath.Join(dir, "Backups") }
+func legacyPath(dir, id string) string {
+	if id == "M3" {
+		return filepath.Join(filepath.Dir(dir), "Desktop-M3", "workspace.db")
+	}
+	return oldPath(dir)
+}
 func oldPath(dir string) string {
 	return filepath.Join(filepath.Dir(dir), "Desktop-M2.1", "workspace.db")
 }
@@ -108,8 +114,10 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].At > rows[j].At })
-	if s, e := os.Lstat(oldPath(b.dir)); e == nil && s.Mode().IsRegular() {
-		rows = append(rows, BackupInfo{"M2.1", s.ModTime().UnixMilli()})
+	for _, id := range []string{"M3", "M2.1"} {
+		if s, e := os.Lstat(legacyPath(b.dir, id)); e == nil && s.Mode().IsRegular() {
+			rows = append(rows, BackupInfo{id, s.ModTime().UnixMilli()})
+		}
 	}
 	return rows, nil
 }
@@ -165,8 +173,8 @@ func readSnapshot(dir, id string) (snapshot, error) {
 	var x snapshot
 	var pack envelope
 	label := "YamiVPS/backup/1/" + id
-	if id == "M2.1" {
-		path := oldPath(dir)
+	if id == "M2.1" || id == "M3" {
+		path := legacyPath(dir, id)
 		if !localSafe(path) {
 			return x, corrupt
 		}
@@ -216,7 +224,7 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		return x, corrupt
 	}
 	defer clear(plain)
-	if id == "M2.1" {
+	if id == "M2.1" || id == "M3" {
 		var d book
 		if json.Unmarshal(plain, &d) != nil {
 			return x, corrupt

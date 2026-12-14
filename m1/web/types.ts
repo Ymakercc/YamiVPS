@@ -1,4 +1,4 @@
-export type Host={ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
+export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
 export type Tab={Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}
@@ -11,7 +11,9 @@ export const defaults=():Prefs=>({Timeout:10,Heartbeat:20,Retries:5,Idle:5,Histo
 export type State={Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
-export const blank=():Host=>({ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})
+export const blank=():Host=>({SOCKS:false,ProxyPort:0,ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})
+export type Report={Route:string,Endpoint:string,Fingerprint:string,Checks:{Label:string,Detail:string,OK:boolean}[]}
+export const routeName=(h:Host)=>h.SOCKS?'SOCKS5 · 127.0.0.1:'+h.ProxyPort:'直连'
 export const bridge=()=> (window as any).go.main.Backend
 export const native=()=> (window as any).runtime
 export const date=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{hour12:false})

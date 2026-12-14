@@ -182,7 +182,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 	}
 	defer ch.cleanup()
 	stdout, e := ch.cmd.StdoutPipe()
-	if e != nil || ch.cmd.Start() != nil {
+	if e != nil || ch.start() != nil {
 		return SSHError, false
 	}
 	watch := time.AfterFunc(policy(t.ctx).timeout()+6*time.Second, cancel)
@@ -348,7 +348,7 @@ func execute(t *tab, cmd string) (string, error) {
 	defer ch.cleanup()
 	out := &limited{n: 128 << 10}
 	ch.cmd.Stdout = out
-	if e = ch.cmd.Run(); e != nil {
+	if e = ch.run(); e != nil {
 		if ch.failure() != SSHError {
 			return "", ch.failure()
 		}

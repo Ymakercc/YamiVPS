@@ -158,6 +158,7 @@ func spawn(ch *channel, cols, rows int) (*console, error) {
 		return nil, e
 	}
 	success = true
+	ch.attach(pi.ProcessId)
 	go func() {
 		windows.WaitForSingleObject(pi.Process, windows.INFINITE)
 		windows.CloseHandle(pi.Process)

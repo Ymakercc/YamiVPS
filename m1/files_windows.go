@@ -92,7 +92,7 @@ func readRemote(t *tab, p string, preview bool) (v Listing, err error) {
 	if e != nil {
 		return v, fileError
 	}
-	if c.cmd.Start() != nil {
+	if c.start() != nil {
 		return v, fileError
 	}
 	defer func() {

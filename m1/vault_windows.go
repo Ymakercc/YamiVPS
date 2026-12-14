@@ -17,6 +17,8 @@ import (
 )
 
 type Profile struct {
+	SOCKS           bool
+	ProxyPort       int
 	ID              string
 	Name            string
 	Group           string

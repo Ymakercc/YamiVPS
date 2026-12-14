@@ -81,7 +81,7 @@ func request(ctx context.Context, h saved, cmd string, admin bool) (string, erro
 	defer ch.cleanup()
 	out := &limited{n: 256 << 10}
 	ch.cmd.Stdout = out
-	if e = ch.cmd.Run(); e != nil {
+	if e = ch.run(); e != nil {
 		if v := ch.failure(); v != SSHError {
 			return "", v
 		}

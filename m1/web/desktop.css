@@ -25,5 +25,18 @@
 .prefgrid label{margin-bottom:4px}
 .prefgrid select{display:block;width:100%;margin-top:5px;height:35px}
 @media(min-width:1161px){.desktop:not(.wide){grid-template-columns:minmax(0,1fr) 5px min(var(--tools),22vw)}}
+.dialog.hostDialog{width:min(560px,92vw)}
+.hostDialog fieldset{border:0;margin:0;padding:0;min-width:0}
+.routeBox,.reportTarget{border:1px solid #333945;background:#20242e;border-radius:7px;padding:11px 13px;margin-bottom:13px}
+.routeBox select{display:block;height:36px;width:100%;margin-top:5px;background:#13161d;font-size:13px}
+.routeBox label{margin:0}
+.routeBox input[readonly]{color:var(--dim)}
+.routeBox small,.reportTarget small{display:block;color:#b2bbd0;margin-top:6px}
+.routeReport h3{margin-top:0}
+.reportTarget{overflow-wrap:anywhere;font-size:14px}
+.reportLine{display:grid;grid-template-columns:20px 85px minmax(0,1fr);align-items:center;gap:8px;border-bottom:1px solid #303541;padding:10px 4px}
+.reportLine span:last-child{color:#c1cadb;overflow-wrap:anywhere}
+.reportLine svg{color:var(--green)}
+.reportLine .amber{color:#f2bd6c}
 @media(max-width:1160px){.toolGrip{display:none}}
 @media(max-height:690px){.grip.horizontal{margin:-7px 0}.performance .trend{height:min(60px,var(--graph))}}

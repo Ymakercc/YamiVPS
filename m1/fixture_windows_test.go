@@ -149,6 +149,15 @@ func TestDesktopLab(t *testing.T) {
 	p.AdminKey = fps["demo"]
 	p.FilesUser = "files"
 	p.FilesKey = fps["files"]
+	if os.Getenv("YAMI_SOCKS") == "1" {
+		hits := fixtureSOCKS(t, &p)
+		defer func() {
+			t.Logf("SOCKS5 fixture connections: %d", hits.Load())
+			if !t.Failed() && hits.Load() < 10 {
+				t.Error("proxy was bypassed")
+			}
+		}()
+	}
 	if mode == "endurance" {
 		testEndurance(t, b, p, host)
 		return
@@ -159,6 +168,32 @@ func TestDesktopLab(t *testing.T) {
 	}
 	id, err := b.Save(p)
 	check(t, err)
+	p.ID = id
+	report, err := b.Preflight(p)
+	check(t, err)
+	if report.Fingerprint != fingerprint(host) || b.State().Trust[id] != "" {
+		t.Fatal("preflight trust boundary")
+	}
+	if p.SOCKS {
+		b.mu.Lock()
+		b.data.Hosts[b.index(id)].Pin = pubs["decoy"]
+		b.mu.Unlock()
+		checkResult, er := b.Preflight(p)
+		check(t, er)
+		if checkResult.Fingerprint != fingerprint(host) || b.State().Trust[id] != fps["decoy"] || b.State().History[0].Result != "指纹异常" {
+			t.Fatal("mismatch not blocked")
+		}
+		b.mu.Lock()
+		b.data.Hosts[b.index(id)].Pin = ""
+		b.mu.Unlock()
+		missing := p
+		missing.Identity = fixture().Identity
+		if _, er := dial(ctx, saved{Profile: missing, Pin: host}, "query", ""); er != noKey {
+			t.Fatal("missing key fallback", er)
+		}
+		t.Log("preflight mismatch blocked; no key fallback")
+	}
+	p.ID = ""
 	got, err := b.Inspect(id)
 	check(t, err)
 	if got != fingerprint(host) {

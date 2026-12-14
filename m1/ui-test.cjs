@@ -4,9 +4,13 @@ const path=require('path'),assert=require('node:assert/strict')
 ;(async()=>{
 const b=await chromium.launch({headless:true,executablePath:process.env.YAMI_CHROME||undefined})
 try{
-const p=await b.newPage({viewport:{width:1280,height:800}})
+// Emulate display scaling without changing the desktop. Respect the host's minimum logical size.
+const scale=Number(process.env.YAMI_SCALE||1)
+assert.ok([1,1.25,1.5].includes(scale))
+const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
+const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build','m3-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m31-dpi/'+scale:'m31-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -14,7 +18,7 @@ p.on('pageerror',e=>errors.push(e.message))
 await p.route('**/*',async r=>{const u=new URL(r.request().url());if(u.hostname!=='m1.test')return r.abort();return r.fulfill({path:path.join(root,u.pathname==='/'?'index.html':u.pathname)})})
 await p.addInitScript(()=>{
  const now=Date.now()
- const h=(ID,Name,Address,Group,Favorite=false)=>({ID,Name,Address,Port:22,User:'audit',Group,Favorite,Admin:'deploy',ServiceAccess:'demo.service,nginx.service',ContainerAccess:'api-prod',Identity:'SHA256:'+'A'.repeat(43)})
+ const h=(ID,Name,Address,Group,Favorite=false)=>({ID,Name,Address,Port:22,SOCKS:false,ProxyPort:0,User:'audit',Group,Favorite,Admin:'deploy',ServiceAccess:'demo.service,nginx.service',ContainerAccess:'api-prod',Identity:'SHA256:'+'A'.repeat(43)})
  const hosts=[h('a','CC-4GB','192.0.2.24','生产环境',true),h('b','Tokyo-Dev','192.0.2.62','开发测试'),h('c','Singapore-01','198.51.100.8','生产环境'),h('d','California-Lab','203.0.113.2','开发测试')]
  const Samples=Array.from({length:200},(_,n)=>({At:now-3000*(199-n),CPU:11+5*Math.sin(n*.19)+7*Math.sin(n*.05),Memory:48+4*Math.cos(n*.1),Disk:43+Math.sin(n*.03),Total:4194304,Size:83886080,Up:25000,Down:1293000,Uptime:8300,System:'Linux 6.1.0-amd64'}))
  const state={Transfers:[{ID:'pause',Host:'a',Upload:true,Name:'archive.tar.gz',Size:156024832,At:Date.now()-62000},{ID:'second',Host:'a',Upload:false,Name:'access.log',Size:10485760,At:Date.now()-510000}],Changes:[{Host:'a',ID:'backup',At:Date.now()-320000,Target:'/home/deploy/YamiVPS/README.md',BackupHash:'test',WrittenRevision:'a'.repeat(64),Status:'已核实'}],Locked:true,Current:'a',Hosts:hosts,Tabs:{a:{Token:'gen',Status:'在线',Samples,Until:0},b:{Status:'在线',Token:'genB',Samples,Until:0}},Trust:{a:'demo',b:'demo'},History:[]}
@@ -34,6 +38,15 @@ await p.addInitScript(()=>{
  }
  backend.Resize=()=>{}
  backend.Send=async(id,n,s)=>window.sent.push([n,s])
+ backend.Preflight=async h=>{
+  window.route=h
+  return {Route:'SOCKS5 · 127.0.0.1:'+h.ProxyPort,Endpoint:h.Address+' · '+h.Port,Fingerprint:'SHA256:'+'A'.repeat(43),Checks:[
+   ['OpenSSH','系统客户端可用',true],['网络路径','已收到 SSH 主机公钥',true],
+   ['主机指纹','尚未信任，请从独立渠道核对',false],['SSH Agent','系统密钥代理不可用，请检查服务状态',false],
+   ['日常账号','格式有效，尚未验证远端权限',true],['日常密钥','请指定公钥指纹',false],
+   ['档案格式','请核对日常账户及其公钥指纹',false]
+  ].map(([Label,Detail,OK])=>({Label,Detail,OK}))}
+ }
  window.committed=0;window.queries=0;window.saved=0
  backend.PrepareAction=async(id,t,r)=>r.Action==='rollback'?{Code:'test',Title:'恢复备份',Target:r.Target,Account:'deploy',CurrentText:'server {\n  listen 8080;\n}',BackupText:'server {\n  listen 8081;\n}',Detail:'替换前保留独立备份。其他程序写入时请取消并另存。',Expires:Date.now()+90000}:({Code:'test',Title:'重启服务',Endpoint:'CC-4GB · 192.0.2.24:22',Account:'deploy',Target:r.Target,Detail:'nginx.service · active · running · enabled。可能影响正在处理的请求，不能自动撤销。',Expires:Date.now()+90000})
  backend.CommitAction=async()=>{window.committed++;return '已回查'}
@@ -50,12 +63,38 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m3-lock.png')})
+await p.screenshot({path:path.join(output,'m31-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m3-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m31-'+file+'.png')})}
 await snap('overview')
+assert.equal(await p.evaluate(()=>window.devicePixelRatio),scale)
+const expand=p.getByTitle('展开服务器栏',{exact:true})
+assert.equal(await expand.count(),viewport.width<1000?1:0)
+if(viewport.width<1000)await expand.click()
+await p.locator('.sidehead .primary').click()
+const route=p.getByLabel('网络路径',{exact:true})
+const proxyPort=p.getByLabel('代理端口',{exact:true})
+await p.getByPlaceholder('例如 东京开发机').fill('东京开发机')
+await p.getByPlaceholder('server.example.com').fill('edge.example.test')
+await p.getByPlaceholder('普通 Linux 用户，不允许 root').fill('audit')
+assert.equal(await route.locator('option:checked').innerText(),'直连')
+await route.selectOption({label:'本机 SOCKS5'})
+assert.equal(await proxyPort.inputValue(),'10808')
+await snap('route')
+await button('连接前检查').click()
+await button('返回编辑').waitFor()
+await snap('check')
+assert.equal(await p.evaluate(()=>window.route.SOCKS&&window.route.ProxyPort===10808&&window.route.Address==='edge.example.test'),true)
+assert.equal(await p.locator('.reportLine .amber').count(),4)
+await button('返回编辑').click()
+assert.equal(await proxyPort.inputValue(),'10808')
+await route.selectOption({label:'直连'})
+assert.equal(await proxyPort.count(),0)
+await button('取消').click()
 const grip=p.getByRole('separator',{name:'调整服务器栏宽度'})
+const box=await grip.boundingBox()
+assert.ok(box&&box.x>0&&box.x<viewport.width)
 await grip.press('ArrowRight')
 await p.waitForTimeout(160)
 assert.equal(await grip.getAttribute('aria-valuenow'),'252')
