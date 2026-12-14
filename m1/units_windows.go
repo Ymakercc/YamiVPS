@@ -209,6 +209,7 @@ func applyUnit(ctx context.Context, h saved, p *proposal, mark func() error) err
 }
 
 type Shortcut struct {
+	Disabled                                    bool
 	ID, Host, Name, Kind, Target, Level, Period string
 	Lines                                       int
 }
@@ -260,6 +261,9 @@ func buildQuery(q Shortcut) (string, error) {
 	return cmd, nil
 }
 func (b *Backend) InspectResource(id, token string, q Shortcut) (Output, error) {
+	if q.Disabled {
+		return Output{}, restricted
+	}
 	cmd, e := buildQuery(q)
 	if e != nil {
 		return Output{}, e

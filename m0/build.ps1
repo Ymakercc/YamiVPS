@@ -78,6 +78,9 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         if ((Get-FileHash $wnd).Hash -ne '6350F93743864A887C9860528D30895E0B4DC577B18E9E764ACCA2DBA8B05C08') {throw 'Unexpected window implementation'}
         (Get-Item $wnd).IsReadOnly=$false
         $code=[IO.File]::ReadAllText($wnd).Replace('case win32.WM_POWERBROADCAST:', 'case 0x02B1: if w.OnSuspend != nil {w.OnSuspend()}' + [char]10 + 'case win32.WM_POWERBROADCAST:')
+        if ($Desktop) {
+            $code=$code.Replace('case 0x02B1:', 'case 0x8039: if wparam==1 && (lparam==0x202 || lparam==0x205) { w.Show(); if w.IsMinimised(){w.Restore()}; w32.SetForegroundWindow(w32.HWND(w.Handle())) }; return 0' + [char]10 + 'case 0x02B1:')
+        }
         [IO.File]::WriteAllText($wnd,$code)
         $mod=Join-Path $scratch.FullName 'probe.mod'
         Copy-Item -LiteralPath go.mod -Destination $mod
@@ -94,7 +97,7 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $binary=Join-Path $build.FullName 'YamiVPS-M2.1.exe'
+        $binary=Join-Path $build.FullName 'YamiVPS-M3.exe'
         go build @flags -o $binary ./m1
         if ($LASTEXITCODE) {throw 'Desktop build failed'}
         & $binary --smoke | Out-Null

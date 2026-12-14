@@ -175,9 +175,18 @@ func size(cols, rows int) windows.Coord {
 	return windows.Coord{X: int16(min(350, max(20, cols))), Y: int16(min(150, max(5, rows)))}
 }
 func (b *Backend) OpenTerminal(id, token string, cols, rows int) (string, error) {
+	return b.openPane(id, token, "", cols, rows)
+}
+func (b *Backend) SplitTerminal(id, token, parent string, cols, rows int) (string, error) {
+	if parent == "" {
+		return "", denied
+	}
+	return b.openPane(id, token, parent, cols, rows)
+}
+func (b *Backend) openPane(id, token, parent string, cols, rows int) (string, error) {
 	b.mu.Lock()
 	t := b.match(id, token)
-	if t == nil || t.Admin == "" || t.pending || t.ticket != nil || b.busy || t.terminal != nil {
+	if t == nil || t.Admin == "" || t.pending || t.ticket != nil || b.busy || !t.canOpenPane(parent) {
 		b.mu.Unlock()
 		return "", denied
 	}
@@ -195,7 +204,7 @@ func (b *Backend) OpenTerminal(id, token string, cols, rows int) (string, error)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy = false
-	if b.match(id, token) != t || b.epoch != epoch || !ok || ctx.Err() != nil {
+	if b.match(id, token) != t || b.epoch != epoch || !t.canOpenPane(parent) || !ok || ctx.Err() != nil {
 		if ch != nil {
 			ch.cleanup()
 		}
@@ -212,13 +221,29 @@ func (b *Backend) OpenTerminal(id, token string, cols, rows int) (string, error)
 	if e != nil {
 		return "", errors.New("无法启动系统终端")
 	}
+	if parent != "" {
+		t.secondary = c
+		return c.nonce, nil
+	}
 	t.terminal = c
 	t.Until = b.now().Add(10 * time.Minute).UnixMilli()
 	return c.nonce, nil
 }
+func (t *tab) canOpenPane(parent string) bool {
+	if parent == "" {
+		return t.terminal == nil
+	}
+	return t.terminal != nil && t.terminal.nonce == parent && t.secondary == nil
+}
 func (b *Backend) EndTerminal(id, nonce string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if t := b.tabs[id]; t != nil && t.secondary != nil && t.secondary.nonce == nonce {
+		t.secondary.close()
+		t.secondary = nil
+		_ = b.audit(id, "关闭分屏", "已撤销")
+		return
+	}
 	if t := b.tabs[id]; t != nil && t.terminal != nil && t.terminal.nonce == nonce {
 		b.revoke(t)
 		_ = b.audit(id, "临时管理", "已撤销")
@@ -229,7 +254,13 @@ func (b *Backend) term(id, nonce string) *console {
 		return nil
 	}
 	t := b.tabs[id]
-	if t == nil || t.Status != "在线" || t.terminal == nil || t.terminal.nonce != nonce {
+	if t == nil || t.Status != "在线" || t.terminal == nil {
+		return nil
+	}
+	if t.secondary != nil && t.secondary.nonce == nonce {
+		return t.secondary
+	}
+	if t.terminal.nonce != nonce {
 		return nil
 	}
 	return t.terminal
@@ -244,6 +275,11 @@ func (b *Backend) ReadTerminal(id, nonce string) (string, error) {
 	c.mu.Lock()
 	if c.ended && c.buffer.Len() == 0 {
 		c.mu.Unlock()
+		if t := b.tabs[id]; t.secondary == c {
+			c.close()
+			t.secondary = nil
+			return "", errors.New("分屏已关闭")
+		}
 		b.revoke(b.tabs[id])
 		return "", errors.New("终端已关闭，管理权限已撤销")
 	}

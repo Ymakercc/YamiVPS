@@ -188,7 +188,9 @@ create_sample() {
 control new-session -d -s keeper 'sleep 160'
 create_sample
 echo READY
-while read -r -t 150 action; do
+limit=150
+if [[ ${5:-} == endurance ]]; then limit=87600; fi
+while read -r -t "$limit" action; do
     case "$action" in
         pause) touch tmp/pause ;;
         resume) rm -f tmp/pause ;;

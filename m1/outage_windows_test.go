@@ -13,6 +13,8 @@ import (
 // Each fixture endpoint only relays bytes to the single in-memory lab on loopback.
 // Pause downstream bytes, including the server banner of new connections.
 type labStream struct {
+	current  atomic.Pointer[net.TCPConn]
+	delay    atomic.Int64
 	until    atomic.Int64
 	accepted atomic.Int32
 	port     int
@@ -31,6 +33,7 @@ func relayLab(t *testing.T, labPort int) *labStream {
 			if e != nil {
 				return
 			}
+			gate.current.Store(local.(*net.TCPConn))
 			gate.accepted.Add(1)
 			go func(local net.Conn) {
 				defer local.Close()
@@ -43,7 +46,7 @@ func relayLab(t *testing.T, labPort int) *labStream {
 				defer stop()
 				done := make(chan struct{})
 				go func() {
-					_, _ = io.Copy(upstream, local)
+					_, _ = io.Copy(paced{upstream, gate}, local)
 					close(done)
 					upstream.Close()
 				}()
@@ -60,7 +63,7 @@ func relayLab(t *testing.T, labPort int) *labStream {
 							case <-time.After(d):
 							}
 						}
-						if _, e := local.Write(buf[:n]); e != nil {
+						if _, e := (paced{local, gate}).Write(buf[:n]); e != nil {
 							return
 						}
 					}

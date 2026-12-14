@@ -72,6 +72,9 @@ func parseSample(s string, prev counters, now time.Time) (Sample, counters, erro
 func (b *Backend) Connect(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.connect(id, "")
+}
+func (b *Backend) connect(id, boot string) error {
 	if !b.alive() {
 		return locked
 	}
@@ -93,13 +96,14 @@ func (b *Backend) Connect(id string) error {
 	if len(b.tabs) >= 5 {
 		return errors.New("请先断开一个会话，当前最多同时打开五台")
 	}
-	ctx, cancel := context.WithCancel(b.ctx)
+	ctx, cancel := context.WithCancel(configured(b.ctx, b.data.Settings))
 	t := &tab{Summary: Summary{Token: randomID(), Status: "连接中"}, saved: h, ctx: ctx, stop: cancel}
 	b.tabs[id] = t
 	b.selectTab(id)
 	if e := b.audit(id, "连接", "正在核验"); e != nil {
 		return e
 	}
+	t.boot = boot
 	go b.manage(t)
 	return nil
 }
@@ -111,7 +115,7 @@ func retryDelay(attempt int, err error) time.Duration {
 	return min(30*time.Second, base+rand.N(base/5))
 }
 func (b *Backend) manage(t *tab) {
-	var boot string
+	boot := t.boot
 	var since time.Time
 	tries := 0
 	for {
@@ -129,6 +133,9 @@ func (b *Backend) manage(t *tab) {
 			tries = 0
 		}
 		pause := retryDelay(tries, err)
+		if tries >= policy(t.ctx).Retries {
+			pause = 0
+		}
 		if b.now().Sub(since)+pause > 180*time.Second {
 			pause = 0
 		}
@@ -178,11 +185,12 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 	if e != nil || ch.cmd.Start() != nil {
 		return SSHError, false
 	}
-	watch := time.AfterFunc(16*time.Second, cancel)
+	watch := time.AfterFunc(policy(t.ctx).timeout()+6*time.Second, cancel)
 	defer watch.Stop()
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 1024), 4096)
 	var prev counters
+	var first time.Time
 	online := false
 	var bad error
 	for sc.Scan() {
@@ -206,6 +214,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 			break
 		}
 		if !online {
+			first = now
 			_ = b.audit(t.ID, "主机核验", "在线")
 		}
 		t.boot = c.boot
@@ -223,6 +232,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		cancel()
 	}
 	e = ch.cmd.Wait()
+	online = online && b.now().Sub(first) >= time.Minute
 	if bad != nil {
 		return bad, online
 	}

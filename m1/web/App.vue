@@ -2,8 +2,36 @@
 import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
 import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,RefreshCw,ShieldAlert} from '@lucide/vue'
 import {blank,bridge,native,commands,date,type Host,type State} from './types'
+import Preferences from './Preferences.vue'
+import Grip from './Grip.vue'
+import {defaults,type Prefs,type ViewCache} from './types'
+import {PanelLeft,PanelBottomClose} from '@lucide/vue'
+
 import Workspace from './Workspace.vue'
 const state=shallowRef<State>(),locked=computed(()=>!state.value||state.value.Locked)
+const override=ref<Prefs>(),collapsed=ref(window.innerWidth<1000)
+const settings=computed(()=>override.value||state.value?.Settings||defaults())
+function adjust(key:keyof Prefs,n:number){override.value={...settings.value,[key]:n}}
+let saving=Promise.resolve()
+function persist(){
+ const updated=override.value,g=generation
+ if(!updated)return
+ saving=saving.then(async()=>{
+ if(g!==generation)return
+ try{await bridge().SavePreferences({...updated});await refresh()}catch(e){if(g===generation)error.value=String(e)}
+ finally{if(override.value===updated)override.value=undefined}
+ })
+}
+function safeLeave(){return !workspace.value?.hasPending()||window.confirm('离开将关闭终端、丢弃未保存草稿并中断当前操作。远端任务可能继续。确定离开吗？')}
+async function tray(){
+ if(!safeLeave())return
+ lock();await nextTick()
+ try{await bridge().SendToTray()}catch(e){error.value=String(e)}
+}
+const views=new Map<string,ViewCache>()
+function remember(id:string,cache:ViewCache){
+ if(!locked.value&&tabs.value[id]?.Status==='在线'&&id!==live.value?.ID)views.set(id,cache)
+}
 const hosts=computed(()=>state.value?.Hosts||[]),tabs=computed(()=>state.value?.Tabs||{})
 const live=computed(()=>hosts.value.find(x=>x.ID===state.value?.Current))
 const current=computed(()=>tabs.value[state.value?.Current||''])
@@ -34,7 +62,7 @@ function recheck(key:string){
 const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 function reset(){
- generation++;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
+ generation++;views.clear();override.value=undefined;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
  keys.value=[];draft.value=blank();target.value=blank();fingerprint.value='';typed.value='';busy.value=false
 }
 async function refresh(){
@@ -50,6 +78,7 @@ async function refresh(){
     const h=s.Hosts?.find(h=>h.ID===latest.Target)
     if(h)show('主机指纹异常',h)
    }
+   for(const id of views.keys())if(s.Tabs?.[id]?.Status!=='在线')views.delete(id)
    state.value=s
   }
  }catch{if(!locked.value){reset();void bridge().Lock()}}
@@ -79,7 +108,7 @@ function show(name:string,h?:Host){
 function save(){act(async()=>{const id=await bridge().Save({...draft.value,Port:Number(draft.value.Port)});if(locked.value)return;selected.value=id;close()})}
 function star(h:Host){act(()=>bridge().Save({...h,Favorite:!h.Favorite}))}
 function open(h:Host){
- if(busy.value)return
+ if(busy.value||h.ID!==live.value?.ID&&!safeLeave())return
  close();selected.value=h.ID
  if(!state.value?.Trust[h.ID]){
   show('核对主机指纹',h)
@@ -90,8 +119,8 @@ function trust(){const h=target.value
  act(async()=>{await bridge().Trust(h.ID,typed.value.trim());if(locked.value||target.value.ID!==h.ID)return;close();await bridge().Connect(h.ID)})}
 function quick(k:string){close();if(!workspace.value||current.value?.Status!=='在线'){error.value='请先连接一台服务器';return};workspace.value.run(k)}
 function remove(){act(async()=>{await bridge().Remove(target.value.ID);close()})}
-function disconnect(id:string){act(()=>bridge().Disconnect(id))}
-function active(id:string){close();selected.value=id;act(()=>bridge().Select(id))}
+function disconnect(id:string){if(id===live.value?.ID&&!safeLeave())return;act(()=>bridge().Disconnect(id))}
+function active(id:string){if(id!==live.value?.ID&&!safeLeave())return;close();selected.value=id;act(()=>bridge().Select(id))}
 function navSelect(e:KeyboardEvent){
  if(document.querySelector('.shield-layer'))return
  if(e.key==='Escape')close()
@@ -118,7 +147,8 @@ onMounted(()=>{
  <button v-if="!locked" class="find" @click="show('快速查找')"><Search/>搜索主机、命令、设置…<kbd>Ctrl + K</kbd></button>
  <span class="grow"></span>
  <template v-if="!locked"><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
- <button class="win" title="最小化" @click="native().WindowMinimise()"><Minus/></button><button class="win" title="最大化或还原" @click="native().WindowToggleMaximise()"><Square :size="13"/></button><button class="win quit" title="退出" @click="native().Quit()"><X/></button>
+ <button class="icon" title="锁定并收至托盘" :disabled="pass" @click="tray"><PanelBottomClose/></button>
+ <button class="win" title="最小化" @click="native().WindowMinimise()"><Minus/></button><button class="win" title="最大化或还原" @click="native().WindowToggleMaximise()"><Square :size="13"/></button><button class="win quit" title="退出" @click="safeLeave()&&native().Quit()"><X/></button>
 </header>
 <section v-if="locked" class="lock">
  <div class="unlock">
@@ -127,12 +157,13 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M3 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M2.1 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M3 测试版</small>
 </section>
 <template v-else>
-<div class="layout">
- <aside>
+<div class="layout" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
+ <aside v-show="!collapsed">
   <div class="sidehead">
    <div class="input"><Search/><input v-model="filter" placeholder="搜索主机或分组" @keydown.enter="visible[0]&&open(visible[0])"></div>
    <button class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
@@ -157,8 +188,10 @@ onMounted(()=>{
   </nav>
   <div class="identity"><span>Y</span> Yamiker <span class="grow"></span><button class="icon" title="锁定" @click="lock"><LockKeyhole/></button></div>
  </aside>
+ <Grip v-if="!collapsed" label="调整服务器栏宽度" :min="190" :max="355" :value="settings.Side" @move="adjust('Side',$event)" @save="persist"/>
  <section class="main">
   <nav class="tabs">
+   <button class="icon" :title="collapsed?'展开服务器栏':'折叠服务器栏'" @click="collapsed=!collapsed"><PanelLeft/></button>
    <button v-if="!Object.keys(tabs).length" class="tab active"><Server/>服务器</button>
    <div class="tab" v-for="(tab,id) in tabs" :key="id" :class="{active:state?.Current===id}">
     <button @click="active(String(id))"><i class="dot" :class="tab.Status==='在线'?'green':'gold'"></i>{{hosts.find(h=>h.ID===id)?.Name}}</button>
@@ -166,7 +199,7 @@ onMounted(()=>{
    </div>
    <button class="icon" title="添加服务器" @click="show('添加服务器')"><Plus/></button>
   </nav>
-  <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
+  <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <div v-else class="empty">
    <div class="emptyinner">
     <div class="rack"><Server :size="42" stroke-width="1.4"/></div>
@@ -179,7 +212,7 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M2.1 测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M3 测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
  <section class="dialog" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>
@@ -222,7 +255,7 @@ onMounted(()=>{
   <p>请通过服务商控制台等独立渠道获取主机指纹。确认指纹一致后再建立连接。</p>
   <label>独立核对的指纹<input autocomplete="off" v-model.trim="typed" placeholder="SHA256:…"></label>
   <p class="warn" v-if="typed&&typed!==fingerprint">指纹不一致，连接已阻止。</p>
-  <div class="actions"><button @click="close">取消</button><button :disabled="!fingerprint||typed!==fingerprint||busy" class="primary" @click="trust">核对并连接</button></div>
+  <div class="actions"><button @click="close">取消</button><button :disabled="!fingerprint||typed!==fingerprint||busy" class="primary" @click="trust">验证指纹并连接</button></div>
  </template>
  <template v-else-if="modal==='主机指纹异常'">
   <p class="warn">已中止该地址的连接。请通过服务商控制台检查主机身份，原信任记录仍保留。</p>
@@ -230,7 +263,7 @@ onMounted(()=>{
   <div class="actions"><button @click="native().ClipboardSetText(state?.Trust[target.ID])"><Copy/>复制原指纹</button><button @click="close">关闭</button></div>
  </template>
  <template v-else-if="modal==='安全中心'">
-  <div class="details"><ShieldCheck/> 本机验证已启用 <small>闲置 5 分钟后锁定，临时管理最长 10 分钟。切换主机即撤销权限。</small></div>
+  <div class="details"><ShieldCheck/> 本机验证已启用 <small>闲置 {{settings.Idle}} 分钟后锁定，临时管理最长 10 分钟。切换主机即撤销权限。</small></div>
   <h3>Windows SSH Agent</h3><p>{{keyNotice}}</p>
   <code v-for="k in keys" :key="k">{{k}}</code>
   <h3>已信任的服务器</h3>
@@ -238,11 +271,7 @@ onMounted(()=>{
   <template v-for="h in hosts" :key="h.ID"><div v-if="state?.Trust[h.ID]" class="details">{{h.Name}} · {{h.Address}}<code>{{state.Trust[h.ID]}}</code></div></template>
   <button class="line" @click="show('安全中心')"><RefreshCw/>重新检测</button>
  </template>
- <template v-else-if="modal==='设置'">
-  <h3>连接策略</h3><p>连接超时 10 秒，SSH 保活间隔 20 秒。临时网络故障最多重试 5 次。认证和指纹错误立即停止。</p>
-  <h3>数据与隐私</h3><p>档案仅在本地加密保存。保留最近 30 天内最多 500 条操作记录，不记录原始终端内容。</p>
-  <button class="line" @click="show('安全中心')"><ShieldCheck/>安全中心</button>
- </template>
+ <Preferences v-else-if="modal==='设置'" :settings="settings" @security="show('安全中心')" @changed="override=undefined;close();refresh()"/>
  <template v-else-if="modal==='连接历史'">
   <h3>操作记录</h3>
   <p v-if="evidence" class="notice">{{evidence}}</p>
@@ -260,7 +289,8 @@ onMounted(()=>{
   <button class="line" :disabled="current?.Status!=='在线'" @click="close();live&&workspace?.jump({ID:'',Host:live.ID,Name:'',Kind:'journal',Target:'',Level:'',Period:'',Lines:50})"><Plus/>配置日志查询</button>
   <h3 v-if="savedQueries.length">本机快捷命令</h3>
   <div v-for="q in savedQueries" class="row" :key="q.ID"><span class="grow ellipsis">{{q.Name}}<small>{{q.Target||'系统日志'}} {{q.Kind==='service'?'状态':' · '+q.Lines+' 行'}}</small></span>
-   <button class="line" @click="close();workspace?.jump(q)" :disabled="current?.Status!=='在线'">运行</button>
+   <button v-if="q.Disabled" class="line" @click="act(()=>bridge().EnableShortcut(q.Host,q.ID))">启用</button>
+   <button v-else class="line" @click="close();workspace?.jump(q)" :disabled="current?.Status!=='在线'">运行</button>
    <button @click="act(()=>bridge().RemoveShortcut(q.Host,q.ID))" title="移除快捷命令"><Trash2/></button></div>
   <template v-for="group in library" :key="group.name">
    <h3 v-if="group.items.length">{{group.name}}</h3>

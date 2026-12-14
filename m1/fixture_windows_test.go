@@ -78,6 +78,11 @@ func TestDesktopLab(t *testing.T) {
 	if extended {
 		duration = 148 * time.Second
 	}
+	mode := ""
+	if os.Getenv("YAMI_RESETS") == "1" || os.Getenv("YAMI_ENDURANCE") == "1" || os.Getenv("YAMI_CYCLES") == "1" {
+		mode = "endurance"
+		duration = 24*time.Hour + 12*time.Minute
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()
 	portNum, err := rand.Int(rand.Reader, big.NewInt(35000))
@@ -85,7 +90,7 @@ func TestDesktopLab(t *testing.T) {
 	port := strconv.Itoa(21000 + int(portNum.Int64()))
 	ns, err := exec.CommandContext(ctx, "wsl.exe", "-d", "Ubuntu", "--", "stat", "-Lc", "%i", "/proc/self/ns/mnt").Output()
 	check(t, err)
-	lab := exec.CommandContext(ctx, "wsl.exe", "-d", "Ubuntu", "-u", "root", "--", "unshare", "-mpf", "--kill-child", "--mount-proc", "bash", "../m0/lab.sh", port, deb, strings.TrimSpace(string(ns)), "m1")
+	lab := exec.CommandContext(ctx, "wsl.exe", "-d", "Ubuntu", "-u", "root", "--", "unshare", "-mpf", "--kill-child", "--mount-proc", "bash", "../m0/lab.sh", port, deb, strings.TrimSpace(string(ns)), "m1", mode)
 	input, err := lab.StdinPipe()
 	check(t, err)
 	output, err := lab.StdoutPipe()
@@ -144,6 +149,10 @@ func TestDesktopLab(t *testing.T) {
 	p.AdminKey = fps["demo"]
 	p.FilesUser = "files"
 	p.FilesKey = fps["files"]
+	if mode == "endurance" {
+		testEndurance(t, b, p, host)
+		return
+	}
 	if extended {
 		testOutages(t, b, p, host)
 		return
@@ -199,6 +208,30 @@ func TestDesktopLab(t *testing.T) {
 	}
 	readUntil("READY_PTY")
 	b.Resize(id, nonce, 110, 32)
+	primary := nonce
+	deadline := b.State().Tabs[id].Until
+	b.verify = func(context.Context) bool { return false }
+	if _, e := b.SplitTerminal(id, tokenID, primary, 60, 22); e != denied {
+		t.Fatal("split bypassed consent")
+	}
+	b.verify = func(context.Context) bool { return true }
+	nonce, err = b.SplitTerminal(id, tokenID, primary, 60, 22)
+	check(t, err)
+	if nonce == primary || b.State().Tabs[id].Until != deadline {
+		t.Fatal("split authorization crossed")
+	}
+	readUntil("READY_PTY")
+	check(t, b.Send(id, nonce, "验收\r"))
+	readUntil("已收到中文")
+	if _, e := b.SplitTerminal(id, tokenID, primary, 60, 22); e != denied {
+		t.Fatal("third pane")
+	}
+	b.EndTerminal(id, nonce)
+	if b.Send(id, nonce, "test") != stale {
+		t.Fatal("closed split still writable")
+	}
+	nonce = primary
+	t.Log("split consent, separate ConPTYs, fixed deadline and pane revocation passed")
 	check(t, b.Send(id, nonce, "验收\r"))
 	readUntil("已收到中文")
 	b.EndTerminal(id, nonce)
@@ -224,7 +257,12 @@ func TestDesktopLab(t *testing.T) {
 	if b.State().Tabs[id].Until != until {
 		t.Fatal("premature expiration")
 	}
+	second, e := b.SplitTerminal(id, tokenID, nonce, 60, 22)
+	check(t, e)
 	advance(until)
+	if b.Send(id, second, "test") != stale {
+		t.Fatal("expired split still writable")
+	}
 	if b.Send(id, nonce, "test") != stale || b.State().Tabs[id].Until != 0 || b.State().Locked {
 		t.Fatal("expiration did not revoke just the terminal")
 	}
@@ -305,9 +343,25 @@ func TestDesktopLab(t *testing.T) {
 			t.Fatal("unverified tmux resumed")
 		}
 	}
+	b.Lock()
+	if b.State().Hosts != nil {
+		t.Fatal("locked hosts visible")
+	}
+	check(t, b.Unlock())
+	revived := awaitOnline(t, b, id)
+	if revived.Token == tokenID || revived.Until != 0 || revived.Watching {
+		t.Fatal("unsafe unlock resume")
+	}
+	tokenID = revived.Token
+	t.Log("unlock recovered monitoring only with a new token")
 	testChanges(t, b, id, tokenID, p, host, fps["writer"])
 	check(t, b.Disconnect(id))
 	if _, err = b.Query(id, tokenID, "memory"); err != stale {
 		t.Fatal("stale request accepted")
+	}
+	b.Lock()
+	check(t, b.Unlock())
+	if len(b.State().Tabs) != 0 {
+		t.Fatal("disconnected host resumed")
 	}
 }

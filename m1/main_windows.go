@@ -110,7 +110,8 @@ func main() {
 		os.Exit(<-done)
 	}
 	detachStreams()
-	smoke := len(os.Args) == 2 && os.Args[1] == "--smoke"
+	trayCheck := len(os.Args) == 2 && os.Args[1] == "--check-tray"
+	smoke := trayCheck || len(os.Args) == 2 && os.Args[1] == "--smoke"
 	assets, e := fs.Sub(resources, "web/dist")
 	if e != nil {
 		panic(e)
@@ -119,7 +120,7 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
-	root := filepath.Join(base, "YamiVPS", "Desktop-M2.1")
+	root := filepath.Join(base, "YamiVPS", "Desktop-M3")
 	profile, e := os.MkdirTemp("", "YamiVPS-web-")
 	if e != nil {
 		panic(e)
@@ -139,7 +140,7 @@ func main() {
 	if smoke {
 		b.verify = func(context.Context) bool { return false }
 	}
-	var ready bool
+	var ready, checking bool
 	var handle uintptr
 	wts := windows.NewLazySystemDLL("wtsapi32.dll")
 	e = wails.Run(&options.App{Title: "YamiVPS", Width: 1400, Height: 900, MinWidth: 920, MinHeight: 600, Frameless: true, StartHidden: smoke, BackgroundColour: options.NewRGB(19, 21, 26),
@@ -168,7 +169,16 @@ func main() {
 			if smoke {
 				rt.EventsOn(ctx, "locked-ready", func(args ...interface{}) {
 					b.mu.Lock()
-					ready = b.data == nil && handle != 0
+					if checking || handle == 0 {
+						b.mu.Unlock()
+						return
+					}
+					checking = true
+					h := handle
+					b.mu.Unlock()
+					ok := !trayCheck || b.checkTray(h)
+					b.mu.Lock()
+					ready = b.data == nil && handle == h && ok
 					b.mu.Unlock()
 					go rt.Quit(ctx)
 				})
@@ -193,6 +203,27 @@ func main() {
 				panic("session tracking unavailable")
 			}
 			handle = h
+			if smoke && !trayCheck {
+				rt.WindowExecJS(ctx, "window.dispatchEvent(new Event('desktop-ready'))")
+				return
+			}
+			tray(h, 0)
+			go func() {
+				tick := time.NewTicker(8 * time.Second)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						b.mu.Lock()
+						if handle != 0 && !tray(h, 1) {
+							tray(h, 0)
+						}
+						b.mu.Unlock()
+					}
+				}
+			}()
 			rt.WindowExecJS(ctx, "window.dispatchEvent(new Event('desktop-ready'))")
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
@@ -201,7 +232,9 @@ func main() {
 			b.onLock = nil
 			b.lock()
 			if handle != 0 {
+				tray(handle, 2)
 				wts.NewProc("WTSUnRegisterSessionNotification").Call(handle)
+				handle = 0
 			}
 			return false
 		},

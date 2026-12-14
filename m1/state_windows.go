@@ -69,6 +69,7 @@ func normalize(p Profile) (Profile, error) {
 }
 
 type State struct {
+	Settings  Preferences
 	Favorites []string
 	Commands  map[string]string
 	Shortcuts []Shortcut
@@ -97,26 +98,30 @@ type tab struct {
 	ctx        context.Context
 	stop       context.CancelFunc
 	terminal   *console
+	secondary  *console
 	pending    bool
 	ticket     *proposal
 	cancelJob  context.CancelFunc
 	boot, pane string
 }
+type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
-	mu     sync.Mutex
-	dir    string
-	data   *vault
-	ctx    context.Context
-	cancel context.CancelFunc
-	epoch  uint64
-	last   time.Time
-	busy   bool
-	active string
-	tabs   map[string]*tab
-	verify func(context.Context) bool
-	onLock func()
-	now    func() time.Time
-	ui     context.Context
+	resume   []reconnectTarget
+	lastHost string
+	mu       sync.Mutex
+	dir      string
+	data     *vault
+	ctx      context.Context
+	cancel   context.CancelFunc
+	epoch    uint64
+	last     time.Time
+	busy     bool
+	active   string
+	tabs     map[string]*tab
+	verify   func(context.Context) bool
+	onLock   func()
+	now      func() time.Time
+	ui       context.Context
 }
 
 func (b *Backend) revoke(t *tab) {
@@ -125,12 +130,25 @@ func (b *Backend) revoke(t *tab) {
 		t.terminal.close()
 		t.terminal = nil
 	}
+	if t.secondary != nil {
+		t.secondary.close()
+		t.secondary = nil
+	}
 	t.Until = 0
 }
 func (b *Backend) lock() {
 	b.epoch++
 	if b.cancel != nil {
 		b.cancel()
+	}
+	if b.data != nil {
+		b.lastHost = b.active
+		b.resume = nil
+		for _, t := range b.tabs {
+			if t.Status == "在线" && t.boot != "" {
+				b.resume = append(b.resume, reconnectTarget{t.ID, binding(t.saved), t.boot})
+			}
+		}
 	}
 	for _, t := range b.tabs {
 		b.revoke(t)
@@ -156,7 +174,7 @@ func (b *Backend) alive() bool {
 		return false
 	}
 	now := b.now()
-	if now.Sub(b.last) >= 5*time.Minute || now.Before(b.last) {
+	if now.Sub(b.last) >= time.Duration(b.data.Settings.Idle)*time.Minute || now.Before(b.last) {
 		b.lock()
 		return false
 	}
@@ -173,7 +191,10 @@ func (b *Backend) alive() bool {
 func (b *Backend) Touch() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.alive() && foreground() {
+	b.touch(foreground())
+}
+func (b *Backend) touch(active bool) {
+	if b.alive() && active {
 		b.last = b.now()
 	}
 }
@@ -209,14 +230,30 @@ func (b *Backend) Unlock() error {
 	b.data = v
 	b.last = b.now()
 	b.tabs = make(map[string]*tab)
-	return b.audit("", "解锁", "通过")
+	if e := b.audit("", "解锁", "通过"); e != nil {
+		return e
+	}
+	resume, last := b.resume, b.lastHost
+	b.resume = nil
+	b.lastHost = ""
+	for _, r := range resume {
+		if i := b.index(r.ID); i >= 0 && binding(b.data.Hosts[i]) == r.Signature {
+			if err := b.connect(r.ID, r.Boot); err != nil {
+				return err
+			}
+		}
+	}
+	if b.tabs[last] != nil {
+		b.selectTab(last)
+	}
+	return nil
 }
 func (b *Backend) audit(id, what, outcome string) error {
 	d := b.data.book
 	stamp := b.now()
 	events := []Event{{stamp.UnixMilli(), id, what, outcome}}
 	for _, a := range d.Events {
-		if a.At > stamp.Add(-30*24*time.Hour).UnixMilli() && len(events) < 500 {
+		if a.At > stamp.Add(-time.Duration(d.Settings.HistoryDays)*24*time.Hour).UnixMilli() && len(events) < 500 {
 			events = append(events, a)
 		}
 	}
@@ -240,7 +277,7 @@ func (b *Backend) State() State {
 	if !b.alive() {
 		return State{Locked: true}
 	}
-	s := State{Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	s := State{Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
 	for i := range s.Changes {
 		r := &s.Changes[i]
 		if n := b.index(r.Host); n < 0 || binding(b.data.Hosts[n]) != r.Signature {

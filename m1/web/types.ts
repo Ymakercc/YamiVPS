@@ -2,10 +2,13 @@ export type Host={ID:string,Name:string,Address:string,Port:number,User:string,I
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
 export type Tab={Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}
-export type Shortcut={ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}
+export type Shortcut={Disabled?:boolean,ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}
 export type Transfer={ID:string,Host:string,Name:string,Size:number,At:number,Upload:boolean}
 export type Change={WrittenRevision:string,ID:string,Host:string,At:number,Action:string,Status:string,Target:string,Destination:string}
-export type State={Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
+export type ViewCache={view:string,label:string,text:string,list?:Listing,filter:string}
+export type Prefs={Timeout:number,Heartbeat:number,Retries:number,Idle:number,HistoryDays:number,Font:number,Scrollback:number,Side:number,Tools:number,Split:number,Graph:number,Accent:string}
+export const defaults=():Prefs=>({Timeout:10,Heartbeat:20,Retries:5,Idle:5,HistoryDays:30,Font:13,Scrollback:2000,Side:242,Tools:236,Split:50,Graph:86,Accent:'iris'})
+export type State={Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
 export const blank=():Host=>({ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})

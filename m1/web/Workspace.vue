@@ -1,21 +1,22 @@
 <script setup lang="ts">
-import {computed,onMounted,onUnmounted,ref,nextTick,watch} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref,nextTick,watch} from 'vue'
 import {HeartPulse,Cpu,HardDrive,Wrench,FileText,RefreshCw,Shield,KeyRound,Unplug,Folder,File,ArrowUp,SquareTerminal,Maximize,Minimize,Trash2,RefreshCcw,Copy,LockKeyhole,ArrowRight,Link,ChevronRight,X,ArrowDown} from '@lucide/vue'
 import {bridge,commands,bytes,date,type Host,type Tab,type Listing,type Entry} from './types'
-import {Terminal} from '@xterm/xterm'
-import {FitAddon} from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
+import Grip from './Grip.vue'
+import ConsolePane from './ConsolePane.vue'
+import type {Prefs,ViewCache} from './types'
 import Trend from './Trend.vue'
 import Approval from './Approval.vue'
 import Resources from './Resources.vue'
 import FileAction from './FileAction.vue'
 import './management.css'
 import type {Action,Shortcut,Transfer,Change} from './types'
-const p=defineProps<{host:Host,tab:Tab,transfers:Transfer[],changes:Change[]}>()
-const emit=defineEmits<{error:[message:string],retry:[],disconnect:[]}>()
+const p=defineProps<{host:Host,tab:Tab,transfers:Transfer[],changes:Change[],settings:Prefs,cached?:ViewCache}>()
+const emit=defineEmits<{error:[message:string],retry:[],disconnect:[],adjust:[key:keyof Prefs,n:number],persist:[],consumed:[id:string],remember:[id:string,cache:ViewCache]}>()
 const id=p.host.ID,token=p.tab.Token
 const view=ref('概览'),text=ref(''),label=ref('终端'),waiting=ref(false),period=ref(15),clock=ref(Date.now()),list=ref<Listing>(),filter=ref(''),preview=ref<Listing>(),showHidden=ref(false)
-const modal=ref(''),container=ref<HTMLElement>(),nonce=ref(''),authenticating=ref(false),follow=ref(false)
+const modal=ref(''),nonce=ref(''),authenticating=ref(false),follow=ref(false)
+if(p.cached){view.value=p.cached.view;label.value=p.cached.label;text.value=p.cached.text;list.value=p.cached.list;filter.value=p.cached.filter}
 const colors=[HeartPulse,Cpu,HardDrive,Wrench,FileText,RefreshCw]
 const online=computed(()=>p.tab.Status==='在线')
 const data=computed(()=>(p.tab.Samples||[]).filter(x=>x.At>=clock.value-period.value*60000))
@@ -103,7 +104,7 @@ const metrics=computed(()=>{
 const entries=computed(()=>(list.value?.Rows||[]).filter(x=>(showHidden.value||!x.Name.startsWith('.'))&&x.Name.toLowerCase().includes(filter.value.toLowerCase())).sort((a,b)=>Number(b.Directory)-Number(a.Directory)||a.Name.localeCompare(b.Name)))
 const filtered=computed(()=>filter.value?text.value.split('\n').filter(s=>s.toLowerCase().includes(filter.value.toLowerCase())).join('\n'):text.value)
 const crumbs=computed(()=>(list.value?.Path||'').split('/').filter(Boolean))
-let alive=true,term:Terminal|undefined,fit:FitAddon|undefined,resize:ResizeObserver|undefined,reading=false,timer=0,ticks=0
+let alive=true,timer=0,ticks=0
 function fail(e:unknown){if(alive)emit('error',String(e))}
 const watching=ref(false)
 function pause(){
@@ -120,7 +121,7 @@ async function run(key:string){
  if(!watching.value)text.value=''
  try{const result=await bridge().Query(id,token,key);if(alive){watching.value=key==='tmux';text.value=result||'查询完成，无输出'}}catch(e){watching.value=false;text.value='';fail(e)}finally{waiting.value=false}
 }
-defineExpose({run,jump})
+defineExpose({run,jump,hasPending:()=>!!(draft.value||request.value||download.value||nonce.value||authenticating.value)})
 function change(pane:string){
  if(nonce.value&&pane!=='终端'){emit('error','切换前请先结束临时管理');return}
  if(waiting.value)return
@@ -143,53 +144,45 @@ async function browse(path:string,file=false){
 }
 function go(entry:Entry){if(entry.Link)return;if(privateView.value){if(!entry.Directory)readTarget.value=entry.Name;else notice.value='仅允许管理目录顶层的普通文件';return}const path=(list.value?.Path==='/'?'':list.value?.Path)+'/'+entry.Name;browse(path,!entry.Directory)}
 function up(){browse('/'+crumbs.value.slice(0,-1).join('/'))}
-function clear(){text.value='';term?.clear()}
+const secondary=ref(''),focus=ref(0)
+const firstPane=ref<InstanceType<typeof ConsolePane>>(),secondPane=ref<InstanceType<typeof ConsolePane>>()
+const focused=computed(()=>focus.value===1?secondPane.value:firstPane.value)
+function clear(){text.value='';focused.value?.clear()}
 async function copy(){
- const value=term?.getSelection()||(!term?filtered.value:'')
+ const value=focused.value?.selection()||(!nonce.value?filtered.value:'')
  if(value&&!await (window as any).runtime.ClipboardSetText(value))emit('error','复制失败')
 }
+function endSplit(){
+ const n=secondary.value;secondary.value='';focus.value=0
+ if(n)void bridge().EndTerminal(id,n)
+ firstPane.value?.focus()
+}
 function end(){
- const n=nonce.value;nonce.value=''
- resize?.disconnect();term?.dispose();term=undefined;fit=undefined;modal.value=''
+ const n=nonce.value;nonce.value='';secondary.value='';focus.value=0;modal.value=''
  if(n)void bridge().EndTerminal(id,n)
 }
-let queue=Promise.resolve()
-function send(value:string){
- const n=nonce.value
- if(!n)return
- queue=queue.then(async()=>{if(alive&&nonce.value===n)await bridge().Send(id,n,value)}).catch(e=>{if(nonce.value===n){end();fail(e)}})
-}
 async function open(){
+ const parent=nonce.value,split=modal.value==='split'
+ if(split&&!parent)return
  pause();modal.value='';authenticating.value=true
  try{
-  const n=await bridge().OpenTerminal(id,token,90,25)
-  if(!alive){void bridge().EndTerminal(id,n);return}
-  nonce.value=n;view.value='终端';text.value=''
-  await nextTick()
-  if(!alive||!container.value){end();return}
-  const t=term=new Terminal({fontSize:13,fontFamily:'Consolas, monospace',scrollback:2000,allowProposedApi:false,theme:{background:'#0e1014',foreground:'#e3e6f3',cursor:'#94a0fc'}})
-  for(const i of [0,1,2,7,8,9,50,52,1337])t.parser.registerOscHandler(i,()=>true)
-  fit=new FitAddon();t.loadAddon(fit);t.open(container.value)
-  t.onResize(({cols,rows})=>bridge().Resize(id,n,cols,rows))
-  t.onData(send)
-  t.attachCustomKeyEventHandler(e=>!(e.ctrlKey&&e.key.toLowerCase()==='v'||e.shiftKey&&e.key==='Insert'))
-  resize=new ResizeObserver(()=>fit?.fit());resize.observe(container.value);fit.fit();t.focus()
- }catch(e){fail(e);end()}finally{authenticating.value=false}
-}
-async function read(){
- if(!nonce.value||reading||!term)return
- reading=true;const n=nonce.value
- try{
-  const raw=await bridge().ReadTerminal(id,n)
-  if(raw&&alive&&n===nonce.value)term?.write(Uint8Array.from(atob(raw),s=>s.charCodeAt(0)))
- }catch(e){if(nonce.value===n){end();fail(e)}}finally{reading=false}
+  const n=split?await bridge().SplitTerminal(id,token,parent,60,24):await bridge().OpenTerminal(id,token,90,25)
+  if(!alive||!online.value||nonce.value!==parent){void bridge().EndTerminal(id,n);return}
+  if(split){secondary.value=n;focus.value=1}
+  else{nonce.value=n;view.value='终端';text.value=''}
+ }catch(e){fail(e)}finally{authenticating.value=false}
 }
 watch(()=>p.tab.Status,()=>{
  if(!online.value){end();watching.value=false}
  else if(p.tab.Watching)run('tmux')
 },{immediate:true})
-onMounted(()=>{timer=window.setInterval(()=>{read();ticks++;if(ticks%20===0)clock.value=Date.now();if(ticks%100===0&&watching.value&&!waiting.value&&online.value)run('tmux');if(ticks%100===0&&view.value==='日志'&&follow.value&&!waiting.value)run('logs')},50)})
-onUnmounted(()=>{alive=false;clearInterval(timer);end()})
+onMounted(()=>{emit('consumed',id);timer=window.setInterval(()=>{ticks++;if(ticks%20===0)clock.value=Date.now();if(ticks%100===0&&watching.value&&!waiting.value&&online.value)run('tmux');if(ticks%100===0&&view.value==='日志'&&follow.value&&!waiting.value)run('logs')},50)})
+onBeforeUnmount(()=>{
+ if(!nonce.value&&!privateView.value&&!draft.value&&!waiting.value&&!request.value&&!watching.value&&['概览','终端','文件'].includes(view.value)){
+ emit('remember',id,{view:view.value,label:label.value,text:text.value,list:list.value,filter:filter.value})
+ }
+ alive=false;clearInterval(timer);end()
+})
 </script>
 <template>
 <div class="connectbar">
@@ -205,19 +198,20 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
 <div class="subtabs"><button v-for="pane in panes" :key="pane" @click="change(pane)" :class="{active:view===pane}">{{pane}}</button></div>
 <div v-if="!online" class="statusnote">{{tab.Message||'正在建立加密通道…'}} {{tab.Next?'· '+count(tab.Next)+' 秒后重试':''}} {{sample?'· 最后更新 '+date(sample.At):''}}</div>
 <div class="notice" v-if="notice">{{notice}}<button @click="notice=''"><X/></button></div>
-<div v-if="online||sample" class="desktop" :class="{wide:view!=='概览'}">
+<div v-if="online||sample" class="desktop" :style="{'--tools':settings.Tools+'px','--term':settings.Font+'px'}" :class="{wide:view!=='概览'}">
  <div class="center">
   <template v-if="view==='概览'">
    <div class="cards">
     <section v-for="m in metrics" :key="m.key"><span>{{m.title}}</span><strong>{{m.num}}</strong><small class="ellipsis">{{m.sub}}</small>
      <Trend :mini="true" :values="data.slice(-35)" :fields="[m.key]"/></section>
    </div>
-   <section class="performance">
+   <section class="performance" :style="{'--graph':settings.Graph+'px'}">
     <div class="row">性能监控<span class="grow"/><small class="legend">● CPU</small><small style="color:#4ec6a3">● 内存</small>
      <select v-model.number="period" aria-label="时间范围"><option v-for="v in [1,5,15,60]" :value="v">{{v}} 分钟</option></select></div>
     <Trend :values="data" :fields="['CPU','Memory']"/>
     <div class="row"><small>{{data[0]?new Date(data[0].At).toLocaleTimeString():'采集中'}}</small><span class="grow"/><small>{{data.length}} 个采样点</small><span class="grow"/><small>{{sample?new Date(sample.At).toLocaleTimeString():''}}</small></div>
    </section>
+   <Grip row label="调整监控高度" :min="45" :max="230" :value="settings.Graph" @move="emit('adjust','Graph',$event)" @save="emit('persist')"/>
   </template>
   <Resources v-if="online&&['服务','Docker','日志'].includes(view)" :key="instance" ref="resources" :host="host" :tab="tab" :pane="view" :initial="initial" @ask="v=>request=v" @error="m=>notice=m"/>
   <section class="remote" v-else-if="view==='文件'">
@@ -244,10 +238,18 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
     <span class="grow"/>
     <template v-if="view==='服务'||view==='日志'"><input v-model="filter" placeholder="筛选结果"><button v-if="view==='日志'" @click="follow=!follow">{{follow?'暂停':'每 5 秒刷新'}}</button><button @click="run(view==='服务'?'services':'logs')"><RefreshCw/></button></template>
     <button v-if="watching" @click="pause" :disabled="waiting">暂停跟随</button>
+    <button v-if="nonce&&!secondary" @click="modal='split'" :disabled="authenticating"><SquareTerminal/>分屏</button>
+    <button v-if="secondary" @click="endSplit"><X/>关闭右侧</button>
     <button @click="copy"><Copy/>复制</button><button @click="clear"><Trash2/>清屏</button>
     <button v-if="!nonce" @click="change(view==='概览'?'终端':'概览')"><Maximize v-if="view==='概览'"/><Minimize v-else/>{{view==='概览'?'展开':'概览'}}</button>
    </div>
-   <div class="pty" v-if="nonce" ref="container" @paste.capture.prevent.stop @drop.capture.prevent.stop></div>
+   <div v-if="nonce" class="consoles" :class="{pair:secondary}" :style="{'--split':settings.Split+'%'}">
+    <ConsolePane ref="firstPane" :class="{chosen:focus===0}" :id="id" :nonce="nonce" :settings="settings" @active="focus=0" @failed="end();fail($event)"/>
+    <template v-if="secondary">
+     <Grip percent label="调整分屏比例" :min="25" :max="75" :value="settings.Split" @move="emit('adjust','Split',$event)" @save="emit('persist')"/>
+     <ConsolePane ref="secondPane" :class="{chosen:focus===1}" :id="id" :nonce="secondary" :settings="settings" @active="focus=1" @failed="endSplit();fail($event)"/>
+    </template>
+   </div>
    <pre v-else-if="text||waiting">{{waiting&&!watching?'查询中…':filtered||'无匹配内容'}}</pre>
    <div v-else class="prompt"><p><b>{{host.User}}@{{host.Name}}</b>　只读会话</p>
     <p>使用预设查询查看主机状态。交互输入需要独立管理身份。</p>
@@ -255,6 +257,7 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
    </div>
   </section>
  </div>
+ <Grip v-if="view==='概览'" class="toolGrip" reverse label="调整快捷工具宽度" :min="190" :max="320" :value="settings.Tools" @move="emit('adjust','Tools',$event)" @save="emit('persist')"/>
  <div class="tools" v-if="view==='概览'">
   <h3>快捷工具</h3>
   <button v-for="(q,i) in commands.slice(0,6)" :key="q[0]" :disabled="!online||waiting" @click="run(q[0])">
@@ -287,13 +290,13 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
  <div class="actions"><button @click="downloading?bridge().CancelAction(id,token):download=undefined">取消</button><button class="primary" @click="transfer" :disabled="downloading">选择保存位置</button></div>
  </div></section></div>
 <div class="backdrop" v-if="modal"><section class="dialog">
- <div class="dialoghead">临时管理授权<button class="icon" @click="modal=''"><X/></button></div>
+ <div class="dialoghead">{{modal==='split'?'独立分屏授权':'临时管理授权'}}<button class="icon" @click="modal=''"><X/></button></div>
  <div class="dialogbody">
   <div class="details">{{host.Name}} · {{host.Address}}:{{host.Port}}<small>{{host.Admin||'尚未设置管理账户'}}</small></div>
   <p v-if="!host.Admin">请在服务器选项中编辑档案，配置独立管理账户与密钥。日常只读账户不会自动提权。</p>
   <template v-else><p class="warn">即将开启可写终端。{{host.Admin==='root'?'当前为 root，具有系统最高权限。':''}}手动输入会直接在目标主机执行，无法自动撤销。</p>
-  <p>验证后最长开放 10 分钟。切换主机、断开或锁定会关闭终端，已启动的任务可能继续运行。此终端使用直接 SSH，断线可能中断任务。</p></template>
-  <div class="actions"><button @click="modal=''">取消</button><button class="danger" v-if="host.Admin" @click="open"><KeyRound/>验证并打开终端</button></div>
+  <p v-if="modal==='split'">右侧将单独连接同一主机，不转发左侧输入。两个终端一起到期，剩余 {{elapsed}}。</p><p v-else>验证后最长开放 10 分钟。切换主机、断开或锁定会关闭终端，已启动的任务可能继续运行。此终端使用直接 SSH，断线可能中断任务。</p></template>
+  <div class="actions"><button @click="modal=''">取消</button><button class="danger" v-if="host.Admin" @click="open"><KeyRound/>{{modal==='split'?'验证并分屏':'验证并打开终端'}}</button></div>
  </div>
 </section></div>
 </template>

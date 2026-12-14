@@ -43,6 +43,7 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Settings  Preferences
 	Transfers []transfer
 	Changes   []Record
 	Shortcuts []Shortcut
@@ -192,6 +193,12 @@ func openVault(dir string) (*vault, error) {
 		if err = json.Unmarshal(plain, &v.book); err != nil {
 			return nil, err
 		}
+	}
+	if v.Settings == (Preferences{}) {
+		v.Settings = defaults()
+	}
+	if !v.Settings.valid() {
+		return nil, invalid
 	}
 	ok = true
 	return v, nil

@@ -209,7 +209,7 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 		keep := make([]Record, 0, len(b.data.Changes)+1)
 		keep = append(keep, record)
 		for _, old := range b.data.Changes {
-			if old.Status == "结果未知" || (len(keep) < 200 && old.At > b.now().Add(-30*24*time.Hour).UnixMilli()) {
+			if old.Status == "结果未知" || (len(keep) < 200 && old.At > b.now().Add(-time.Duration(b.data.Settings.HistoryDays)*24*time.Hour).UnixMilli()) {
 				keep = append(keep, old)
 			}
 		}

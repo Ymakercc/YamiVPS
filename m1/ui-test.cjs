@@ -6,7 +6,7 @@ const b=await chromium.launch({headless:true,executablePath:process.env.YAMI_CHR
 try{
 const p=await b.newPage({viewport:{width:1280,height:800}})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build','m2-previews')
+const output=path.join(__dirname,'..','build','m3-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -21,6 +21,19 @@ await p.addInitScript(()=>{
  const rows=[{Name:'projects',Directory:true,Mode:'drwxr-xr-x',Modified:now,Bytes:0},{Name:'README.md',Mode:'-rw-r--r--',Modified:now,Bytes:500}]
  const backend={State:()=>Promise.resolve({...state}),Touch:()=>{},Keys:()=>Promise.resolve([]),Unlock:async()=>{state.Locked=false},Lock:()=>{state.Locked=true},Query:async()=>[' 14:10:08 up 173 days, 14:22, 1 user, load average: 0.05, 0.08, 0.02','','              total        used        free      shared  buff/cache   available','Mem:           3.8Gi       1.8Gi       1.1Gi        24Mi       940Mi       2.0Gi','Swap:          2.0Gi          0B       2.0Gi','','Filesystem     Size  Used Avail Use% Mounted on','/dev/vda1       80G   35G   46G  43% /','','0 loaded units listed.'].join('\n'),Browse:async(id,t,path,file)=>({Path:file?path:'/home/deploy/YamiVPS',Rows:rows,Revision:'a'.repeat(64),Text:'server {\n  listen 8080;\n  server_name app.example.test;\n  location / {\n    return 200;\n  }\n}\n'}),Select:async id=>{state.Current=id}}
  backend.ReviewFiles=(id,t,name)=>backend.Browse(id,t,'/home/deploy/YamiVPS/'+name,!!name)
+ window.sent=[];window.ready={}
+ backend.SavePreferences=async v=>state.Settings=v
+ backend.Backups=async()=>[{ID:'M2.1',At:now-800000},{ID:'b06e1161',At:now-4000}]
+ backend.OpenTerminal=async()=>{state.Tabs.a.Until=Date.now()+600000;return 'p1'}
+ backend.SplitTerminal=async()=> 'p2'
+ backend.EndTerminal=async(id,n)=>{if(n==='p1')state.Tabs.a.Until=0}
+ backend.ReadTerminal=async(id,n)=>{
+  if(window.ready[n])return ''
+  window.ready[n]=true
+  return btoa(n==='p1'?'deploy@cc-4gb:~$ uptime\r\n 14:10:08 up 173 days, load average: 0.05, 0.08, 0.02\r\ndeploy@cc-4gb:~$ ':'deploy@cc-4gb:~$ df -h /\r\nFilesystem      Size  Used Avail Use% Mounted on\r\n/dev/vda1        80G   35G   46G  43% /\r\ndeploy@cc-4gb:~$ ')
+ }
+ backend.Resize=()=>{}
+ backend.Send=async(id,n,s)=>window.sent.push([n,s])
  window.committed=0;window.queries=0;window.saved=0
  backend.PrepareAction=async(id,t,r)=>r.Action==='rollback'?{Code:'test',Title:'恢复备份',Target:r.Target,Account:'deploy',CurrentText:'server {\n  listen 8080;\n}',BackupText:'server {\n  listen 8081;\n}',Detail:'替换前保留独立备份。其他程序写入时请取消并另存。',Expires:Date.now()+90000}:({Code:'test',Title:'重启服务',Endpoint:'CC-4GB · 192.0.2.24:22',Account:'deploy',Target:r.Target,Detail:'nginx.service · active · running · enabled。可能影响正在处理的请求，不能自动撤销。',Expires:Date.now()+90000})
  backend.CommitAction=async()=>{window.committed++;return '已回查'}
@@ -37,10 +50,39 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m2-lock.png')})
+await p.screenshot({path:path.join(output,'m3-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m2-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m3-'+file+'.png')})}
+await snap('overview')
+const grip=p.getByRole('separator',{name:'调整服务器栏宽度'})
+await grip.press('ArrowRight')
+await p.waitForTimeout(160)
+assert.equal(await grip.getAttribute('aria-valuenow'),'252')
+await p.getByTitle('设置',{exact:true}).click()
+await snap('preferences')
+await button('备份与恢复').click()
+await button('选择恢复').click()
+await snap('backup')
+await button('取消').click()
+await button('偏好设置').click()
+await button('恢复默认').click()
+await button('保存设置').click()
+await button('临时授权').click()
+await button('验证并打开终端').click()
+await button('分屏').click()
+await button('验证并分屏').click()
+await p.locator('.pty').nth(1).waitFor()
+await p.waitForTimeout(1350)
+await snap('split')
+for(const [i,c] of [[0,'a'],[1,'b']]){
+ await p.locator('.pty').nth(i).click()
+ await p.keyboard.type(c)
+}
+await p.waitForTimeout(100)
+assert.deepEqual(await p.evaluate(()=>window.sent.filter(x=>['a','b'].includes(x[1]))),[['p1','a'],['p2','b']])
+await button('关闭右侧').click()
+await p.getByRole('button',{name:/结束管理/}).click()
 await button('服务').click()
 await p.locator('.manager .inspector').waitFor()
 await snap('service')

@@ -108,7 +108,7 @@ func (w *limited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func candidate(ctx context.Context, h saved) (string, error) {
-	ctx, end := context.WithTimeout(ctx, 10*time.Second)
+	ctx, end := context.WithTimeout(ctx, policy(ctx).timeout())
 	defer end()
 	addr := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
@@ -154,10 +154,17 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 		return "", stale
 	}
 	h := b.data.Hosts[i]
-	ctx := b.ctx
+	ctx := configured(b.ctx, b.data.Settings)
 	epoch := b.epoch
 	b.mu.Unlock()
 	key, e := candidate(ctx, h)
+	if e == nil && confirm != "" && fingerprint(key) == confirm {
+		consent, cancel := context.WithTimeout(ctx, 80*time.Second)
+		if !b.verify(consent) || consent.Err() != nil {
+			e = denied
+		}
+		cancel()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() || epoch != b.epoch || b.index(id) != i || b.data.Hosts[i] != h {
@@ -275,7 +282,7 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 		return nil, SSHError
 	}
 	args := []string{"-F", "none", "-p", strconv.Itoa(h.Port), "-l", user, "-i", file}
-	for _, x := range []string{"HostKeyAlias=" + alias, "HostKeyAlgorithms=ssh-ed25519", "CheckHostIP=no", "BatchMode=yes", "IdentitiesOnly=yes", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "GlobalKnownHostsFile=none", "UserKnownHostsFile=\"" + strings.ReplaceAll(filepath.ToSlash(trust), "%", "%%") + "\"", "ForwardAgent=no", "ClearAllForwardings=yes", "ForwardX11=no", "PermitLocalCommand=no", "ConnectTimeout=10", "ServerAliveInterval=20", "ServerAliveCountMax=3", "EscapeChar=none"} {
+	for _, x := range []string{"HostKeyAlias=" + alias, "HostKeyAlgorithms=ssh-ed25519", "CheckHostIP=no", "BatchMode=yes", "IdentitiesOnly=yes", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "GlobalKnownHostsFile=none", "UserKnownHostsFile=\"" + strings.ReplaceAll(filepath.ToSlash(trust), "%", "%%") + "\"", "ForwardAgent=no", "ClearAllForwardings=yes", "ForwardX11=no", "PermitLocalCommand=no", "ConnectTimeout=" + strconv.Itoa(policy(ctx).Timeout), "ServerAliveInterval=" + strconv.Itoa(policy(ctx).Heartbeat), "ServerAliveCountMax=3", "EscapeChar=none"} {
 		args = append(args, "-o", x)
 	}
 	switch mode {
