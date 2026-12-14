@@ -34,6 +34,12 @@ func hstring(s string) (uintptr, error) {
 	return h, result(hr)
 }
 func hello(hwnd uintptr) (int32, error) {
+	if hwnd == 0 {
+		return -1, errors.New("missing owner")
+	}
+	return requestConsent(hwnd, false)
+}
+func requestConsent(hwnd uintptr, availabilityOnly bool) (int32, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	hr, _, _ := base.NewProc("RoInitialize").Call(1)
@@ -54,20 +60,33 @@ func hello(hwnd uintptr) (int32, error) {
 	iid, _ := windows.GUIDFromString("{39E050C3-4E74-441A-8DC0-B81104DF949C}")
 	asyncIID, _ := windows.GUIDFromString("{FD596FFD-2318-558F-9DBE-D21DF43764A5}")
 	infoIID, _ := windows.GUIDFromString("{00000036-0000-0000-C000-000000000046}")
+	if availabilityOnly {
+		iid, _ = windows.GUIDFromString("{AF4F3F91-564C-4DDC-B8B5-973447627C65}")
+	}
 	var factory, op, info *object
 	hr, _, _ = base.NewProc("RoGetActivationFactory").Call(class, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&factory)))
 	if e = result(hr); e != nil {
 		return -1, e
 	}
 	defer factory.release()
-	hr, _, _ = syscall.SyscallN(factory.methods[6], uintptr(unsafe.Pointer(factory)), hwnd, message, uintptr(unsafe.Pointer(&asyncIID)), uintptr(unsafe.Pointer(&op)))
+	if availabilityOnly {
+		hr, _, _ = syscall.SyscallN(factory.methods[6], uintptr(unsafe.Pointer(factory)), uintptr(unsafe.Pointer(&op)))
+	} else {
+		hr, _, _ = syscall.SyscallN(factory.methods[6], uintptr(unsafe.Pointer(factory)), hwnd, message, uintptr(unsafe.Pointer(&asyncIID)), uintptr(unsafe.Pointer(&op)))
+	}
 	if e = result(hr); e != nil {
 		return -1, e
+	}
+	if op == nil {
+		return -1, errors.New("no async operation")
 	}
 	defer op.release()
 	hr, _, _ = syscall.SyscallN(op.methods[0], uintptr(unsafe.Pointer(op)), uintptr(unsafe.Pointer(&infoIID)), uintptr(unsafe.Pointer(&info)))
 	if e = result(hr); e != nil {
 		return -1, e
+	}
+	if info == nil {
+		return -1, errors.New("no operation status")
 	}
 	defer info.release()
 	for until := time.Now().Add(75 * time.Second); time.Now().Before(until); time.Sleep(80 * time.Millisecond) {
@@ -79,11 +98,17 @@ func hello(hwnd uintptr) (int32, error) {
 		if status == 0 {
 			continue
 		}
+		if status == 2 {
+			return 6, nil
+		}
 		if status != 1 {
 			return -1, fmt.Errorf("async status %d", status)
 		}
 		value := int32(-1)
 		hr, _, _ = syscall.SyscallN(op.methods[8], uintptr(unsafe.Pointer(op)), uintptr(unsafe.Pointer(&value)))
+		if uint32(hr) == 0x800704c7 {
+			return 6, nil
+		}
 		return value, result(hr)
 	}
 	syscall.SyscallN(info.methods[9], uintptr(unsafe.Pointer(info)))

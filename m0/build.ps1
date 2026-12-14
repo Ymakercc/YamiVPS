@@ -6,7 +6,7 @@ try {
     $build = New-Item -ItemType Directory -Force -Path 'build'
     $scratch=$null
     $flags = @('-tags','production','-trimpath','-buildvcs=false')
-    $name='YamiVPS-M0.exe'
+    $name='YamiVPS-M0.2.exe'
     if ($Baseline) {
         $name='baseline.exe'
     } else {
@@ -34,9 +34,20 @@ if readErr != nil || err != nil || reqUri.User != nil || reqUri.Scheme != f.star
         $scratch=New-Item -ItemType Directory -Path (Join-Path $build.FullName ([guid]::NewGuid().ToString('N')))
         $fork=Join-Path $scratch.FullName 'wails'
         Copy-Item -LiteralPath $dir -Destination $fork -Recurse
+        $target=Join-Path $fork 'internal\frontend\desktop\windows\m0host'
+        New-Item -Type Directory -Path $target | Out-Null
+        Copy-Item -LiteralPath 'm0\host\policy_windows.go' -Destination $target
         $replacement=Join-Path $fork 'internal\frontend\desktop\windows\frontend.go'
         (Get-Item $replacement).IsReadOnly=$false
-        [IO.File]::WriteAllText($replacement, $source.Substring(0,$a)+$policy+[char]10+$source.Substring($b))
+        $patched=$source.Substring(0,$a)+$policy+[char]10+$source.Substring($b)
+        $patched=$patched.Replace('import (','import ('+[char]10+'host "github.com/wailsapp/wails/v2/internal/frontend/desktop/windows/m0host"')
+        $patched=$patched.Replace('chromium.Navigate(f.startURL.String())','host.Install(chromium,f.startURL.String())'+[char]10+'chromium.Navigate(f.startURL.String())')
+        [IO.File]::WriteAllText($replacement, $patched)
+        $wnd=Join-Path $fork 'internal\frontend\desktop\windows\window.go'
+        if ((Get-FileHash $wnd).Hash -ne '6350F93743864A887C9860528D30895E0B4DC577B18E9E764ACCA2DBA8B05C08') {throw 'Unexpected window implementation'}
+        (Get-Item $wnd).IsReadOnly=$false
+        $code=[IO.File]::ReadAllText($wnd).Replace('case win32.WM_POWERBROADCAST:', 'case 0x02B1: if w.OnSuspend != nil {w.OnSuspend()}' + [char]10 + 'case win32.WM_POWERBROADCAST:')
+        [IO.File]::WriteAllText($wnd,$code)
         $mod=Join-Path $scratch.FullName 'probe.mod'
         Copy-Item -LiteralPath go.mod -Destination $mod
         Copy-Item -LiteralPath go.sum -Destination (Join-Path $scratch.FullName 'probe.sum')
@@ -50,12 +61,18 @@ if readErr != nil || err != nil || reqUri.User != nil || reqUri.Scheme != f.star
     Get-FileHash $binary | Format-List Hash,Path
     & $binary --smoke
     if ($LASTEXITCODE) {throw 'Smoke failed'}
+    & $binary --check-cancel
+    if ($LASTEXITCODE) {throw 'Cancel regression failed'}
+    if (!$Baseline) {
+        & $binary --check-session
+        if ($LASTEXITCODE) {throw 'Session notification test failed'}
+    }
     $trace = & $binary --check-navigation
     if ($LASTEXITCODE) {throw 'Check failed'}
     $trace
     if ($Baseline) {
         if (!($trace -match '^BLOCK M1:')) {throw 'Baseline behavior changed'}
-    } elseif (($trace -match '^BLOCK M1:') -or !($trace -match '^M0: host returned local 403')) {
+    } elseif (($trace -match '^BLOCK M1:') -or !($trace -match '^M0 host: navigation cancelled') -or !($trace -match '^M0: original window active')) {
         throw 'Host policy regression or inconclusive result'
     }
 } finally {

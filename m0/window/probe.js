@@ -13,7 +13,13 @@ window.testTerminal = data => {
 }
 btn.onclick=async()=>{
  btn.disabled=true
- try {statusText.textContent=await window.go.main.Probe.Verify()}
+ statusText.textContent='请在 Windows 系统窗口中操作…'
+ try {
+  const result = await window.go.main.Probe.Verify()
+  statusText.textContent=result
+  if(result.startsWith('取消后')) btn.textContent='第二步 · 完成验证'
+  if(result.startsWith('两项验证通过')) {btn.textContent='已完成';btn.hidden=true}
+ }
  catch {statusText.textContent='调用失败，保持锁定'}
  finally {btn.disabled=false}
 }

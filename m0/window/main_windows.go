@@ -21,48 +21,13 @@ import (
 //go:embed index.html probe.js node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.css
 var ui embed.FS
 
-const windowClass = "YamiVPSM0Probe"
-
-type Probe struct {
-	busy atomic.Bool
-	step atomic.Uint32
-}
-
-func (p *Probe) Verify() string {
-	if !p.busy.CompareAndSwap(false, true) {
-		return "请等待当前验证结束"
-	}
-	defer p.busy.Store(false)
-	n := p.step.Load()
-	if n >= 2 {
-		return "已完成"
-	}
-	h, e := mainWindow()
-	if e != nil {
-		fmt.Println(e)
-		return "窗口不匹配，保持锁定"
-	}
-	v, e := hello(h)
-	if e != nil {
-		fmt.Println("hello error", e)
-		return "未通过，保持锁定"
-	}
-	fmt.Printf("hello step=%d result=%d\n", n, v)
-	if n == 0 && v == 6 {
-		p.step.Store(1)
-		return "取消后保持锁定。请再次点击并完成验证"
-	}
-	if n == 1 && v == 0 {
-		p.step.Store(2)
-		return "两项验证通过，测试结束。可关闭窗口"
-	}
-	if n == 0 {
-		return "请再次点击，在系统窗口选择取消"
-	}
-	return "保持锁定。请点击重试并完成验证"
-}
-
 func main() {
+	if len(os.Args) == 3 && (os.Args[1] == "--native-hello" || os.Args[1] == "--synthetic-cancel") {
+		// Wails initializes its main thread as STA. Keep the WinRT worker on a separate MTA thread.
+		finished := make(chan int, 1)
+		go func() { finished <- runWorker(os.Args[2]) }()
+		os.Exit(<-finished)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--terminal-child" {
 		emit()
 		return
@@ -91,32 +56,56 @@ func main() {
 	}()
 	smoke := len(os.Args) == 2 && os.Args[1] == "--smoke"
 	navigation := len(os.Args) == 2 && os.Args[1] == "--check-navigation"
-	smoke = smoke || navigation
-	var loaded, rendered, navReached atomic.Bool
+	checkCancel := len(os.Args) == 2 && os.Args[1] == "--check-cancel"
+	session := len(os.Args) == 2 && os.Args[1] == "--check-session"
+	smoke = smoke || navigation || checkCancel || session
+	var watched atomic.Uintptr
+	var sessionTested atomic.Bool
+	var loaded, rendered, navReached, originalActive atomic.Bool
 	var fixtureURL string
 	if navigation {
 		fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/fixture" {
-				navReached.Store(true)
-			}
+			navReached.Store(true)
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, "Local navigation test")
 		}))
 		defer fixture.Close()
 		fixtureURL = fixture.URL + "/fixture"
 	}
-	p := new(Probe)
+	p := &Probe{ctx: context.Background(), record: func(string) {}}
+	if !smoke {
+		record, closeLog := statusRecorder()
+		p.record = record
+		defer closeLog()
+		p.record("ready-locked")
+	}
+	ctx0, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	p.ctx = ctx0
+	p.ask = p.native
+	p.cancelOnly = checkCancel
+	var cancelObserved atomic.Bool
 	e = wails.Run(&options.App{Title: "YamiVPS · M0 本机验证", Width: 640, Height: 420, DisableResize: true,
 		BackgroundColour: options.NewRGB(24, 27, 34), StartHidden: smoke,
-		Windows:     &win.Options{WindowClassName: windowClass, WebviewUserDataPath: profile},
+		Windows:     &win.Options{WindowClassName: windowClass, OnSuspend: p.reset, OnResume: p.reset, WebviewUserDataPath: profile},
 		AssetServer: &assetserver.Options{Assets: ui}, DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
 		Bind: []interface{}{p},
+		OnBeforeClose: func(ctx context.Context) bool {
+			if !smoke && p.busy.Load() {
+				p.record("close-while-verifying-ignored")
+				return true
+			}
+			unwatchSession(watched.Swap(0))
+			shutdown()
+			p.record("window-close")
+			return false
+		},
 		OnStartup: func(ctx context.Context) {
+			if !smoke {
+				return
+			}
 			go func() {
-				wait := 4 * time.Minute
-				if smoke {
-					wait = 14 * time.Second
-				}
+				wait := 14 * time.Second
 				select {
 				case <-ctx.Done():
 					return
@@ -131,18 +120,51 @@ func main() {
 			}
 			h, e := mainWindow()
 			fmt.Println("window-owner", h != 0, e)
+			if err := watchSession(h); err != nil {
+				panic(err)
+			}
+			watched.Store(h)
+			if checkCancel {
+				rt.EventsOn(ctx, "cancel-check", func(d ...interface{}) {
+					p.mu.Lock()
+					ok := p.step == 1 && len(d) == 1 && d[0] == true && !p.busy.Load()
+					p.mu.Unlock()
+					if ok {
+						cancelObserved.Store(true)
+						fmt.Println("M0: two simulated cancels; locked UI and retry button remain active")
+					}
+					go rt.Quit(ctx)
+				})
+			}
 			rt.EventsOn(ctx, "probe", func(d ...interface{}) {
 				if len(d) != 1 || d[0] != "rendered" {
 					fmt.Println("render failed")
-					go rt.Quit(ctx)
+					if smoke {
+						go rt.Quit(ctx)
+					}
 					return
 				}
 				if len(d) == 1 && d[0] == "rendered" {
 					rendered.Store(h != 0 && e == nil)
 					fmt.Println("xterm UTF8 OK")
 				}
-				if navigation {
-					rt.WindowExecJS(ctx, fmt.Sprintf("location.assign(%q)", fixtureURL))
+				if session {
+					p.checkSession(h)
+					sessionTested.Store(true)
+					go rt.Quit(ctx)
+				} else if checkCancel {
+					rt.WindowExecJS(ctx, `(async()=>{const b=document.getElementById('verify'),s=document.getElementById('state');let ok=true;for(let n=0;n<2;n++){await b.onclick();ok=ok&&s.textContent.startsWith('取消后保持锁定')&&!b.disabled&&!b.hidden}window.runtime.EventsEmit('cancel-check',ok)})()`)
+				} else if navigation {
+					rt.EventsOn(ctx, "still-here", func(data ...interface{}) {
+						if len(data) == 1 && data[0] == true {
+							originalActive.Store(true)
+						}
+					})
+					rt.WindowExecJS(ctx, fmt.Sprintf(`window.m0Root=document.documentElement;location.assign(%q)`, fixtureURL))
+					go func() {
+						time.Sleep(650 * time.Millisecond)
+						rt.WindowExecJS(ctx, `if(window.m0Root===document.documentElement && document.getElementById('verify') && window.runtime)window.runtime.EventsEmit('still-here',true)`)
+					}()
 					go func() { time.Sleep(1500 * time.Millisecond); rt.Quit(ctx) }()
 				} else if smoke {
 					go rt.Quit(ctx)
@@ -155,6 +177,12 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
+	if session && !sessionTested.Load() {
+		panic("no session test")
+	}
+	if checkCancel && !cancelObserved.Load() {
+		panic("cancel regression")
+	}
 	if smoke && !rendered.Load() {
 		panic("M0 render failed")
 	}
@@ -162,7 +190,11 @@ func main() {
 		if navReached.Load() {
 			fmt.Println("BLOCK M1: cross-origin loopback document requested")
 		} else {
-			fmt.Println("No loopback request observed; inspect navigation event")
+			if originalActive.Load() {
+				fmt.Println("M0: original window active; no loopback request")
+			} else {
+				fmt.Println("M0: navigation result inconclusive")
+			}
 		}
 	}
 }
