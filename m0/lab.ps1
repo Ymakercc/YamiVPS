@@ -1,7 +1,8 @@
 # PowerShell 7. Uses a staging directory under build/, never installs a package.
-param([switch]$Desktop)
+param([switch]$Desktop,[switch]$Outages)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot)
+$oldOutages=$env:YAMI_OUTAGES
 $oldLab=$env:YAMI_LAB
 $oldDeb=$env:YAMI_DEB
 try {
@@ -22,6 +23,7 @@ try {
         wsl.exe -d Ubuntu --cd $linux -- dpkg-deb -x $name deb
         if ($LASTEXITCODE) {throw "Extract failed for $name"}
     }
+    $env:YAMI_OUTAGES=$null
     $env:YAMI_LAB='1'
     $env:YAMI_DEB="$linux/deb"
     go test -timeout 180s -count=3 -v ./m0
@@ -30,7 +32,13 @@ try {
         go test -tags production -timeout 100s -count=1 -v ./m1
         if ($LASTEXITCODE) {throw 'M1 desktop fixture failed'}
     }
+    if ($Outages) {
+        $env:YAMI_OUTAGES='1'
+        go test -tags production -timeout 160s -count=1 -run '^TestDesktopLab$' -v ./m1
+        if ($LASTEXITCODE) {throw 'M1 outage test failed'}
+    }
 } finally {
+    $env:YAMI_OUTAGES=$oldOutages
     $env:YAMI_LAB=$oldLab
     $env:YAMI_DEB=$oldDeb
     Pop-Location

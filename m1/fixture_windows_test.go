@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,7 +73,12 @@ func TestDesktopLab(t *testing.T) {
 			go func(conn net.Conn) { defer conn.Close(); _ = agent.ServeAgent(ag, conn) }(c)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Second)
+	duration := 85 * time.Second
+	extended := os.Getenv("YAMI_OUTAGES") == "1"
+	if extended {
+		duration = 148 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()
 	portNum, err := rand.Int(rand.Reader, big.NewInt(35000))
 	check(t, err)
@@ -125,7 +131,8 @@ func TestDesktopLab(t *testing.T) {
 	defer func() { localAgentPipe = old }()
 	b, _ := testBackend(t)
 	defer b.Lock()
-	b.now = time.Now
+	var offset atomic.Int64
+	b.now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 	p := fixture()
 	p.Address = "127.0.0.1"
 	p.Port, _ = strconv.Atoi(port)
@@ -135,6 +142,10 @@ func TestDesktopLab(t *testing.T) {
 	p.AdminKey = fps["demo"]
 	p.FilesUser = "files"
 	p.FilesKey = fps["files"]
+	if extended {
+		testOutages(t, b, p, host)
+		return
+	}
 	id, err := b.Save(p)
 	check(t, err)
 	got, err := b.Inspect(id)
@@ -192,6 +203,33 @@ func TestDesktopLab(t *testing.T) {
 	if b.Send(id, nonce, "test") != stale {
 		t.Fatal("revoked console accepted input")
 	}
+	// Advance a test-only clock while keeping the workspace active. Authorization
+	// must expire independently of the five-minute idle timer.
+	nonce, err = b.OpenTerminal(id, tokenID, 90, 25)
+	check(t, err)
+	readUntil("READY_PTY")
+	until := b.State().Tabs[id].Until
+	if d := time.Until(time.UnixMilli(until)); d < 9*time.Minute || d > 10*time.Minute {
+		t.Fatalf("unexpected lifetime %v", d)
+	}
+	advance := func(at int64) {
+		b.mu.Lock()
+		offset.Store(int64(time.Until(time.UnixMilli(at))))
+		b.last = b.now()
+		b.mu.Unlock()
+	}
+	advance(until - 5000)
+	if b.State().Tabs[id].Until != until {
+		t.Fatal("premature expiration")
+	}
+	advance(until)
+	if b.Send(id, nonce, "test") != stale || b.State().Tabs[id].Until != 0 || b.State().Locked {
+		t.Fatal("expiration did not revoke just the terminal")
+	}
+	if _, err = b.ReadTerminal(id, nonce); err != stale {
+		t.Fatal("expired terminal still readable")
+	}
+	t.Log("interactive session revoked at simulated 10-minute deadline")
 	files, err := b.Browse(id, tokenID, "", false)
 	check(t, err)
 	if files.Path != "/shared" || len(files.Rows) != 1 {
