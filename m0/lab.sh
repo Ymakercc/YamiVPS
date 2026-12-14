@@ -49,14 +49,44 @@ for name in view files; do
     printf 'restrict %s\n' "$pub" >etc/$name.pub
 done
 if [[ ${4:-} == m1 ]]; then
-    mkdir home/demo
+    mkdir -p home/demo home/writer/YamiVPS
+    echo 'writer:x:20104:20104:fixture:/home/writer:/bin/sh' >>etc/passwd
+    echo 'writer:x:20104:' >>etc/group
+    printf 'original\n' >home/writer/YamiVPS/sample.txt
+    ln -s /etc/passwd home/writer/YamiVPS/link.txt
+    chmod 750 home/writer home/writer/YamiVPS
+    chown -R 20104:20104 home/writer
     echo 'demo:x:20103:20103:fixture:/home/demo:/bin/sh' >>etc/passwd
     echo 'demo:x:20103:' >>etc/group
     read -r pub
     [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
     printf 'restrict,pty %s\n' "$pub" >etc/demo.pub
+    read -r pub
+    [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
+    printf 'restrict %s\n' "$pub" >etc/writer.pub
     cat >bin/echo-only <<'END'
 #!/bin/sh
+# A fixed service simulator. The fixture never evaluates client-provided shell text.
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    *'systemctl --no-pager show --property=Id,LoadState,ActiveState,SubState,InvocationID,ActiveEnterTimestampMonotonic,UnitFileState -- demo.service')
+        n=1
+        if [ -f /tmp/newid ]; then read -r n </tmp/newid; fi
+        printf 'Id=demo.service\nLoadState=loaded\nActiveState=active\nSubState=running\nInvocationID=%s\nActiveEnterTimestampMonotonic=1\nUnitFileState=enabled\n' "$n"
+        exit 0 ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; systemctl --no-ask-password restart -- demo.service')
+        if [ -f /tmp/newid ]; then printf '3\n' >/tmp/newid; exit 255; fi
+        printf '2\n' >/tmp/newid; exit 0 ;;
+    *'docker --host unix:///var/run/docker.sock container inspect --format '*" 1111111111111111111111111111111111111111111111111111111111111111")
+        state=running
+        if [ -f /tmp/container-state ]; then read -r state </tmp/container-state; fi
+        printf '1111111111111111111111111111111111111111111111111111111111111111|/api-demo|%s|2026-12-14T01:00:00Z|zero|none\n' "$state"
+        exit 0 ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; docker --host unix:///var/run/docker.sock container stop 1111111111111111111111111111111111111111111111111111111111111111')
+        printf 'exited\n' >/tmp/container-state
+        exit 0 ;;
+    '') ;;
+    *) exit 77 ;;
+esac
 printf 'READY_PTY\n'
 while IFS= read -r line; do
     if [ "$line" = '验收' ]; then printf '已收到中文\n'; fi
@@ -129,11 +159,13 @@ Match User files
     ForceCommand internal-sftp -R -d /shared
 END
 if [[ ${4:-} == m1 ]]; then
-    sed -i 's/^AllowUsers view files$/AllowUsers view files demo/' etc/ssh/sshd_config
+    sed -i 's/^AllowUsers view files$/AllowUsers view files demo writer/' etc/ssh/sshd_config
     cat >>etc/ssh/sshd_config <<'END'
 Match User demo
     PermitTTY yes
     ForceCommand /bin/echo-only
+Match User writer
+    ForceCommand internal-sftp -d /home/writer -u 0077
 END
 fi
 chroot /tmp /usr/sbin/sshd -t

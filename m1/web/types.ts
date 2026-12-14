@@ -1,10 +1,13 @@
-export type Host={ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,Favorite:boolean,Group:string}
+export type Host={ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
-export type Tab={Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
-export type State={Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
+export type Tab={Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
+export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string}
+export type Shortcut={ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}
+export type Change={ID:string,Host:string,At:number,Action:string,Status:string,Target:string,Destination:string}
+export type State={Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
-export type Listing={Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
-export const blank=():Host=>({ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',Favorite:false})
+export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
+export const blank=():Host=>({ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})
 export const bridge=()=> (window as any).go.main.Backend
 export const native=()=> (window as any).runtime
 export const date=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{hour12:false})

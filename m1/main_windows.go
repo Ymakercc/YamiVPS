@@ -119,7 +119,7 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
-	root := filepath.Join(base, "YamiVPS", "Desktop")
+	root := filepath.Join(base, "YamiVPS", "Desktop-M2")
 	profile, e := os.MkdirTemp("", "YamiVPS-web-")
 	if e != nil {
 		panic(e)
@@ -148,6 +148,7 @@ func main() {
 		Bind: []interface{}{b},
 		OnStartup: func(ctx context.Context) {
 			b.mu.Lock()
+			b.ui = ctx
 			b.onLock = func() { rt.EventsEmit(ctx, "locked") }
 			b.mu.Unlock()
 			go func() {

@@ -17,18 +17,20 @@ import (
 )
 
 type Profile struct {
-	ID        string
-	Name      string
-	Group     string
-	Address   string
-	Port      int
-	User      string
-	Identity  string
-	FilesUser string
-	FilesKey  string
-	Admin     string
-	AdminKey  string
-	Favorite  bool
+	ID              string
+	Name            string
+	Group           string
+	Address         string
+	Port            int
+	User            string
+	Identity        string
+	FilesUser       string
+	FilesKey        string
+	Admin           string
+	AdminKey        string
+	ServiceAccess   string
+	ContainerAccess string
+	Favorite        bool
 }
 type saved struct {
 	Profile
@@ -41,6 +43,8 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Changes   []Record
+	Shortcuts []Shortcut
 	Favorites []string
 	Hosts     []saved
 	Events    []Event

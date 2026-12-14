@@ -242,7 +242,7 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	if mode == "sftp" && h.FilesUser != "" {
 		user, want = h.FilesUser, h.FilesKey
 	}
-	if mode == "pty" {
+	if mode == "pty" || mode == "manage" || mode == "writefiles" {
 		user, want = h.Admin, h.AdminKey
 		if user == "" {
 			return nil, denied
@@ -281,9 +281,9 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	switch mode {
 	case "pty":
 		args = append(args, "-tt", h.Address)
-	case "sftp":
+	case "sftp", "writefiles":
 		args = append(args, "-T", "-s", h.Address, "sftp")
-	case "query":
+	case "query", "manage":
 		args = append(args, "-T", h.Address, query)
 	default:
 		return nil, SSHError

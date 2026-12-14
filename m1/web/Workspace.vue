@@ -6,6 +6,11 @@ import {Terminal} from '@xterm/xterm'
 import {FitAddon} from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import Trend from './Trend.vue'
+import Approval from './Approval.vue'
+import Resources from './Resources.vue'
+import FileAction from './FileAction.vue'
+import './management.css'
+import type {Action,Shortcut} from './types'
 const p=defineProps<{host:Host,tab:Tab}>()
 const emit=defineEmits<{error:[message:string],retry:[],disconnect:[]}>()
 const id=p.host.ID,token=p.tab.Token
@@ -17,7 +22,50 @@ const data=computed(()=>(p.tab.Samples||[]).filter(x=>x.At>=clock.value-period.v
 const sample=computed(()=>p.tab.Samples?.at(-1))
 const count=(ms:number)=>Math.max(0,Math.ceil((ms-clock.value)/1000))
 const elapsed=computed(()=>{const v=count(p.tab.Until);return String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0')})
-const panes=['概览','终端','文件','服务','日志']
+const panes=['概览','终端','文件','服务','Docker','日志']
+const request=ref<Action>(),draft=ref<Action>(),initial=ref<Shortcut>(),resources=ref<InstanceType<typeof Resources>>()
+const editError=ref(''),privateView=ref(false),readTarget=ref<string>()
+async function readWork(){
+ const name=readTarget.value
+ if(name===undefined||waiting.value)return
+ waiting.value=true;readTarget.value=undefined
+ try{
+  const result=await bridge().ReviewFiles(id,token,name)
+  if(!alive)return
+  privateView.value=true
+  if(name)preview.value=result
+  else{preview.value=undefined;list.value=result;filter.value=''}
+ }catch(e){fail(e)}finally{waiting.value=false}
+}
+const download=ref<Entry>(),downloading=ref(false),instance=ref(0),notice=ref('')
+const writable=computed(()=>privateView.value&&!!p.host.Admin&&p.host.Admin!=='root'&&list.value?.Path==='/home/'+p.host.Admin+'/YamiVPS')
+function edit(action:string,entry?:Entry){
+ if(!list.value)return
+ editError.value=''
+ const Target=entry?pathOf(entry):action==='edit'?preview.value!.Path:list.value.Path
+ const Name=action==='edit'?'副本-'+Target.split('/').pop():action==='rename'?entry?.Name:''
+ const r={Kind:'file',Action:action,Target,Name}
+ if(action==='restore'||action==='trash')request.value=r
+ else draft.value=r
+}
+function pathOf(x:Entry){return (list.value?.Path==='/'?'':list.value?.Path)+'/'+x.Name}
+function complete(done:boolean,msg:string){
+ request.value=undefined
+ if(done){draft.value=undefined;if(view.value==='文件'){if(privateView.value){list.value=undefined;preview.value=undefined;privateView.value=false}else browse(list.value!.Path)}else resources.value?.reload()}
+ if(msg){notice.value=msg;if(!done&&draft.value)editError.value=msg}
+}
+async function transfer(){
+ const x=download.value
+ if(!x||downloading.value)return
+ downloading.value=true
+ try{await bridge().Download(id,token,pathOf(x),x.Bytes,x.Modified);notice.value='下载完成，已核对文件摘要'}
+ catch(e){notice.value=String(e)}
+ finally{downloading.value=false;download.value=undefined}
+}
+function jump(q:Shortcut){
+ if(q.Host!==id||nonce.value||!online.value||waiting.value||request.value||draft.value)return
+ pause();initial.value={...q};view.value='日志';instance.value++
+}
 const metrics=computed(()=>{
  const s=sample.value
  if(!s)return []
@@ -40,21 +88,23 @@ function pause(){
 async function run(key:string){
  if(!online.value||waiting.value)return
  if(nonce.value){emit('error','请先结束临时管理，再运行只读查询');return}
+ if(draft.value||request.value||download.value)return
  if(key!=='tmux')pause()
  if(key!=='logs')follow.value=false
  waiting.value=true;label.value=commands.find(q=>q[0]===key)?.[1]||'查询'
- if(view.value!=='概览')view.value=key==='services'?'服务':key==='logs'?'日志':'终端'
+ if(view.value!=='概览')view.value='终端'
  if(!watching.value)text.value=''
  try{const result=await bridge().Query(id,token,key);if(alive){watching.value=key==='tmux';text.value=result||'查询完成，无输出'}}catch(e){watching.value=false;text.value='';fail(e)}finally{waiting.value=false}
 }
-defineExpose({run})
+defineExpose({run,jump})
 function change(pane:string){
  if(nonce.value&&pane!=='终端'){emit('error','切换前请先结束临时管理');return}
  if(waiting.value)return
- if(pane==='文件')pause()
+ if(['文件','服务','Docker','日志'].includes(pane))pause()
+ initial.value=undefined;instance.value++;notice.value=''
  view.value=pane;filter.value='';preview.value=undefined;follow.value=false
  if(pane==='文件'&&!list.value)browse('')
- if(pane==='服务'||pane==='日志')run(pane==='服务'?'services':'logs')
+
 }
 async function browse(path:string,file=false){
  if(waiting.value||!online.value)return
@@ -62,11 +112,12 @@ async function browse(path:string,file=false){
  try{
   const out:Listing=await bridge().Browse(id,token,path,file)
   if(!alive)return
+  privateView.value=false
   if(file)preview.value=out
   else{list.value=out;filter.value='';preview.value=undefined}
  }catch(e){fail(e)}finally{waiting.value=false}
 }
-function go(entry:Entry){if(entry.Link)return;const path=(list.value?.Path==='/'?'':list.value?.Path)+'/'+entry.Name;browse(path,!entry.Directory)}
+function go(entry:Entry){if(entry.Link)return;if(privateView.value){if(!entry.Directory)readTarget.value=entry.Name;else notice.value='仅允许管理目录顶层的普通文件';return}const path=(list.value?.Path==='/'?'':list.value?.Path)+'/'+entry.Name;browse(path,!entry.Directory)}
 function up(){browse('/'+crumbs.value.slice(0,-1).join('/'))}
 function clear(){text.value='';term?.clear()}
 async function copy(){
@@ -129,6 +180,7 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
 </div>
 <div class="subtabs"><button v-for="pane in panes" :key="pane" @click="change(pane)" :class="{active:view===pane}">{{pane}}</button></div>
 <div v-if="!online" class="statusnote">{{tab.Message||'正在建立加密通道…'}} {{tab.Next?'· '+count(tab.Next)+' 秒后重试':''}} {{sample?'· 最后更新 '+date(sample.At):''}}</div>
+<div class="notice" v-if="notice">{{notice}}<button @click="notice=''"><X/></button></div>
 <div v-if="online||sample" class="desktop" :class="{wide:view!=='概览'}">
  <div class="center">
   <template v-if="view==='概览'">
@@ -143,17 +195,24 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
     <div class="row"><small>{{data[0]?new Date(data[0].At).toLocaleTimeString():'采集中'}}</small><span class="grow"/><small>{{data.length}} 个采样点</small><span class="grow"/><small>{{sample?new Date(sample.At).toLocaleTimeString():''}}</small></div>
    </section>
   </template>
-  <section class="remote" v-if="view==='文件'">
-   <div class="bar"><button class="icon" title="上级目录" @click="up"><ArrowUp/></button><button @click="browse('/')">/</button>
+  <Resources v-if="online&&['服务','Docker','日志'].includes(view)" :key="instance" ref="resources" :host="host" :tab="tab" :pane="view" :initial="initial" @ask="v=>request=v" @error="m=>notice=m"/>
+  <section class="remote" v-else-if="view==='文件'">
+   <div class="bar"><button v-if="host.Admin&&host.Admin!=='root'" @click="readTarget=''" :disabled="!online||waiting"><KeyRound/>管理目录</button>
+   <template v-if="privateView"><span class="ellipsis">{{host.Admin}} · {{list?.Path}}</span><button @click="browse('')">返回日常目录</button></template>
+   <template v-else><button class="icon" title="上级目录" @click="up"><ArrowUp/></button><button @click="browse('/')">/</button>
     <div class="crumbs"><button v-for="(part,i) in crumbs" @click="browse('/'+crumbs.slice(0,i+1).join('/'))">{{part}} <ChevronRight/></button></div>
-    <span class="grow"/><label><input type="checkbox" v-model="showHidden"> 隐藏项</label><button class="icon" @click="browse(list?.Path||'')"><RefreshCw/></button></div>
-   <div class="bar"><input placeholder="在当前目录查找" v-model="filter"><span class="grow"/>{{waiting?'正在读取…':entries.length+' 项'}}{{list?.Truncated?' · 部分项已省略':''}}</div>
-   <div class="scroll"><table><thead><tr><th>名称</th><th>大小</th><th>权限</th><th>修改时间</th></tr></thead>
+    </template><span class="grow"/><label><input type="checkbox" v-model="showHidden"> 隐藏项</label><button class="icon" @click="privateView?readTarget='':browse(list?.Path||'')"><RefreshCw/></button></div>
+   <div class="bar"><input placeholder="在当前目录查找" v-model="filter"><button @click="edit('upload')" :disabled="!writable||waiting||!online" class="line"><ArrowUp/>上传</button><button :disabled="!writable||waiting||!online" @click="edit('new')"><FileText/>新建文本</button><small v-if="!writable">{{host.Admin&&host.Admin!=='root'?'点击管理目录进入 /home/'+host.Admin+'/YamiVPS':'需独立非 root 管理账户'}}</small><span class="grow"/>{{waiting?'正在读取…':entries.length+' 项'}}{{list?.Truncated?' · 部分项已省略':''}}</div>
+   <div class="scroll"><table><thead><tr><th>名称</th><th>大小</th><th>权限</th><th>修改时间</th><th>操作</th></tr></thead>
    <tbody><tr v-for="entry in entries" :key="entry.Name" @dblclick="go(entry)">
     <td><button @click="go(entry)" :disabled="entry.Link||!online" :title="entry.Name"><Folder v-if="entry.Directory" color="#ebbe70"/><Link v-else-if="entry.Link"/><File v-else/>{{entry.Name}}</button></td>
     <td>{{entry.Directory?'—':bytes(entry.Bytes)}}</td><td>{{entry.Mode}}</td><td>{{date(entry.Modified)}}</td>
+    <td @dblclick.stop><div class="file-tools" v-if="!entry.Directory&&!entry.Link&&online&&!waiting">
+     <button v-if="entry.Name.startsWith('.yv-trash-')&&writable" @click="edit('restore',entry)">恢复</button>
+     <template v-else><button v-if="!privateView" @click="download=entry">下载</button><template v-if="writable&&!entry.Name.startsWith('.')"><button @click="edit('rename',entry)">改名</button><button @click="edit('trash',entry)">回收</button></template></template>
+    </div></td>
    </tr></tbody></table></div>
-   <div class="preview" v-if="preview"><div class="bar">{{preview.Path}}<span class="grow"/><button @click="preview=undefined"><X/></button></div><pre>{{preview.Text}}</pre></div>
+   <div class="preview" v-if="preview"><div class="bar">{{preview.Path}}<span class="grow"/><button v-if="writable" @click="edit('edit')">编辑与对比</button><button @click="preview=undefined"><X/></button></div><pre>{{preview.Text}}</pre></div>
   </section>
   <section v-else class="output">
    <div class="bar"><SquareTerminal/>{{nonce?'交互终端 · '+host.Admin:label}}
@@ -179,6 +238,19 @@ onUnmounted(()=>{alive=false;clearInterval(timer);end()})
   </button>
  </div>
 </div>
+<div class="backdrop" v-if="readTarget!==undefined"><section class="dialog"><div class="dialoghead">单次读取管理目录</div><div class="dialogbody">
+<div class="target-card">{{host.Name}} · {{host.Admin}}@{{host.Address}}:{{host.Port}}</div>
+<code>/home/{{host.Admin}}/YamiVPS/{{readTarget}}</code>
+<p>仅列出该目录或预览指定文本。每次读取均需 Windows Hello，文件变更需再次验证并确认。目录须已存在，客户端不会创建或修改权限。</p>
+<div class="actions"><button @click="readTarget=undefined">取消</button><button class="primary" @click="readWork">验证并读取</button></div></div></section></div>
+<FileAction v-if="draft" :host="host" :initial="draft" :source="preview" :error="editError" @ask="v=>request=v" @close="draft=undefined"/>
+<Approval v-if="request" :host="host" :tab="tab" :request="request" @closed="complete"/>
+<div class="backdrop" v-if="download"><section class="dialog">
+ <div class="dialoghead">下载文件</div>
+ <div class="dialogbody"><p>{{host.Name}} · {{bytes(download.Bytes)}}</p><code>{{pathOf(download)}}</code>
+ <p>{{downloading?(tab.Progress||'正在准备传输…'):'请选择新的本地路径。保留同名原件，文件仅在摘要核对通过后发布。'}}</p>
+ <div class="actions"><button @click="downloading?bridge().CancelAction(id,token):download=undefined">取消</button><button class="primary" @click="transfer" :disabled="downloading">选择保存位置</button></div>
+ </div></section></div>
 <div class="backdrop" v-if="modal"><section class="dialog">
  <div class="dialoghead">临时管理授权<button class="icon" @click="modal=''"><X/></button></div>
  <div class="dialogbody">

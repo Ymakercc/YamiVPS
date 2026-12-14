@@ -27,6 +27,7 @@ type Listing struct {
 	Path      string
 	Rows      []Entry
 	Text      string
+	Revision  string
 	Truncated bool
 }
 
@@ -146,6 +147,7 @@ func browse(ctx context.Context, client *sftp.Client, p string, preview bool) (v
 			return v, errors.New("内容为二进制或超过预览限制")
 		}
 		v.Text = string(data)
+		v.Revision = revision(actual, digest(data))
 		return v, nil
 	}
 	if !info.IsDir() {

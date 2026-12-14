@@ -25,10 +25,16 @@ function move(by:number){
 const visible=computed(()=>hosts.value.filter(x=>[x.Name,x.Address,x.Group].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
 const groups=computed(()=>[...new Set(visible.value.map(x=>x.Group||'未分组'))].map(s=>({label:s,items:visible.value.filter(x=>(x.Group||'未分组')===s)})))
 const lists=computed(()=>[{label:'收藏',items:visible.value.filter(x=>x.Favorite)},...groups.value])
+const savedQueries=computed(()=>(state.value?.Shortcuts||[]).filter(q=>q.Host===live.value?.ID))
+const evidence=ref('')
+function recheck(key:string){
+ const h=live.value,t=current.value;if(!h||!t)return
+ act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
+}
 const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 function reset(){
- generation++;state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
+ generation++;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
  keys.value=[];draft.value=blank();target.value=blank();fingerprint.value='';typed.value='';busy.value=false
 }
 async function refresh(){
@@ -59,7 +65,7 @@ async function unlock(){if(pass.value)return;pass.value=true;error.value=''
 function lock(){reset();void bridge().Lock()}
 function touch(e:Event){if(e.isTrusted&&!locked.value&&Date.now()-lastActivity>800){lastActivity=Date.now();void bridge().Touch()}}
 function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=>x!==s):[...fold.value,s]}
-function close(){modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
+function close(){evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
 function show(name:string,h?:Host){
  close();cursor.value=0;modal.value=name
  if(h)target.value={...h}
@@ -87,6 +93,7 @@ function remove(){act(async()=>{await bridge().Remove(target.value.ID);close()})
 function disconnect(id:string){act(()=>bridge().Disconnect(id))}
 function active(id:string){close();selected.value=id;act(()=>bridge().Select(id))}
 function navSelect(e:KeyboardEvent){
+ if(document.querySelector('.shield-layer'))return
  if(e.key==='Escape')close()
  if(e.ctrlKey&&e.key.toLowerCase()==='k'&&!locked.value){e.preventDefault();show('快速查找')}
 }
@@ -121,7 +128,7 @@ onMounted(()=>{
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M1 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M2 测试版</small>
 </section>
 <template v-else>
 <div class="layout">
@@ -172,7 +179,7 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M1 测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M2 测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
  <section class="dialog" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>
@@ -191,6 +198,9 @@ onMounted(()=>{
   <details :open="!!draft.Admin"><summary>交互终端使用的独立管理身份（可选）</summary>
    <label>管理账户<input v-model.trim="draft.Admin" placeholder="建议使用受限 sudo 账户"></label>
    <label>管理公钥指纹<input v-model.trim="draft.AdminKey" list="keys" placeholder="不同于日常密钥"></label>
+   <label>允许管理的服务<input v-model.trim="draft.ServiceAccess" placeholder="例如 my-app.service，留空仅查询"></label>
+   <label>允许管理的容器<input v-model.trim="draft.ContainerAccess" placeholder="填写容器名称，留空仅查询"></label>
+   <p class="muted">多个名称用英文逗号分隔。只对明确列入的目标开放单次变更，服务器权限仍需独立配置。</p>
   </details>
   <div class="actions"><button type="button" @click="close">取消</button><button class="primary" :disabled="busy"><Check/>保存档案</button></div>
  </form>
@@ -234,10 +244,24 @@ onMounted(()=>{
   <button class="line" @click="show('安全中心')"><ShieldCheck/>安全中心</button>
  </template>
  <template v-else-if="modal==='连接历史'">
+  <h3>操作记录</h3>
+  <p v-if="evidence" class="notice">{{evidence}}</p>
+  <p v-if="!state?.Changes?.length">尚无管理操作。</p>
+  <div v-for="r in state?.Changes" :key="r.ID" class="item">
+   <div class="grow ellipsis"><span :class="{warn:r.Status==='结果未知'}">{{r.Action}} · {{r.Status}}</span>
+    <small>{{hosts.find(h=>h.ID===r.Host)?.Name||'已移除'}} · {{date(r.At)}}</small>
+    <small class="ellipsis" :title="r.Target">{{r.Target}} {{r.Destination?' → '+r.Destination:''}}</small></div>
+   <button :disabled="busy||live?.ID!==r.Host||current?.Status!=='在线'" class="line" @click="recheck(r.ID)">只读核实</button>
+  </div><h3>连接与授权</h3>
   <div v-for="(x,i) in state?.History" :key="i" class="item"><div class="grow">{{x.Action}} · {{x.Result}}<small>{{x.Target?(hosts.find(h=>h.ID===x.Target)?.Name||'已移除的主机'):'工作区'}}</small></div><small>{{date(x.At)}}</small></div>
  </template>
  <template v-else-if="modal==='命令库'">
   <p>当前目标　{{live?.Name||'未选择'}} · {{current?.Status||'未连接'}}</p>
+  <button class="line" :disabled="current?.Status!=='在线'" @click="close();live&&workspace?.jump({ID:'',Host:live.ID,Name:'',Kind:'journal',Target:'',Level:'',Period:'',Lines:50})"><Plus/>配置日志查询</button>
+  <h3 v-if="savedQueries.length">本机快捷命令</h3>
+  <div v-for="q in savedQueries" class="row" :key="q.ID"><span class="grow ellipsis">{{q.Name}}<small>{{q.Target||'系统日志'}} {{q.Kind==='service'?'状态':' · '+q.Lines+' 行'}}</small></span>
+   <button class="line" @click="close();workspace?.jump(q)" :disabled="current?.Status!=='在线'">运行</button>
+   <button @click="act(()=>bridge().RemoveShortcut(q.Host,q.ID))" title="移除快捷命令"><Trash2/></button></div>
   <template v-for="group in library" :key="group.name">
    <h3 v-if="group.items.length">{{group.name}}</h3>
    <div class="row" v-for="q in group.items" :key="q[0]">

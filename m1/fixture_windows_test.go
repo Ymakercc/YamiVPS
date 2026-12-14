@@ -44,7 +44,7 @@ func TestDesktopLab(t *testing.T) {
 	pubs := map[string]string{}
 	fps := map[string]string{}
 
-	for _, name := range []string{"decoy", "view", "files", "demo"} {
+	for _, name := range []string{"decoy", "view", "files", "demo", "writer"} {
 		pk, sk, err := ed25519.GenerateKey(rand.Reader)
 		check(t, err)
 		check(t, ag.Add(agent.AddedKey{PrivateKey: sk}))
@@ -104,7 +104,7 @@ func TestDesktopLab(t *testing.T) {
 			t.Log(strings.ReplaceAll(s, "\x00", ""))
 		}
 	}()
-	_, err = fmt.Fprintln(input, pubs["view"]+"\n"+pubs["files"]+"\n"+pubs["demo"])
+	_, err = fmt.Fprintln(input, pubs["view"]+"\n"+pubs["files"]+"\n"+pubs["demo"]+"\n"+pubs["writer"])
 	check(t, err)
 	scan := bufio.NewScanner(output)
 	if !scan.Scan() {
@@ -138,6 +138,8 @@ func TestDesktopLab(t *testing.T) {
 	p.Port, _ = strconv.Atoi(port)
 	p.User = "view"
 	p.Identity = fps["view"]
+	p.ServiceAccess = "demo.service"
+	p.ContainerAccess = "api-demo"
 	p.Admin = "demo"
 	p.AdminKey = fps["demo"]
 	p.FilesUser = "files"
@@ -303,6 +305,7 @@ func TestDesktopLab(t *testing.T) {
 			t.Fatal("unverified tmux resumed")
 		}
 	}
+	testChanges(t, b, id, tokenID, p, host, fps["writer"])
 	check(t, b.Disconnect(id))
 	if _, err = b.Query(id, tokenID, "memory"); err != stale {
 		t.Fatal("stale request accepted")

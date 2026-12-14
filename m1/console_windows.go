@@ -177,7 +177,7 @@ func size(cols, rows int) windows.Coord {
 func (b *Backend) OpenTerminal(id, token string, cols, rows int) (string, error) {
 	b.mu.Lock()
 	t := b.match(id, token)
-	if t == nil || t.Admin == "" || b.busy || t.terminal != nil {
+	if t == nil || t.Admin == "" || t.pending || t.ticket != nil || b.busy || t.terminal != nil {
 		b.mu.Unlock()
 		return "", denied
 	}

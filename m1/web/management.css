@@ -1,0 +1,37 @@
+.manager .bar{flex-shrink:0;gap:8px}
+.manager-head{padding:9px 14px}
+.manager-head button,.manager .inspector button{border-radius:5px;padding:4px 9px;border:1px solid transparent}
+.manager .bar button.chosen,.manager .bar button:hover:not(:disabled){color:#e2e5ff;background:#2c3248;border-color:#485073}
+.manager .bar select{min-height:26px;border:1px solid #363b47;background:#252933;border-radius:5px;color:var(--ink);font-size:12px;padding:2px 6px}
+.manager td,.manager th{max-width:320px;overflow:hidden;text-overflow:ellipsis;padding:9px 12px}
+.manager .scroll tbody tr{cursor:pointer}
+.manager .scroll tr.selected{background:#292f43;box-shadow:inset 3px 0 #94a0ff}
+.manager .inspector{display:flex;flex-direction:column;min-height:155px;height:42%;border-top:1px solid #383f50}
+.manager pre,.dialog pre.export-preview{margin:0;color:#dee4f0;padding:14px 16px;min-height:0;flex:1;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:13px/1.6 Consolas,"Microsoft YaHei UI",monospace}
+.manager .logbody{background:#101217}
+.manager .inspector pre{background:#14171d}
+.manager .bar button:not(.chosen):disabled{opacity:.46}
+.manager .inspector .bar:last-child button{background:#292e39;border:1px solid #3a4050}
+.manager .inspector .bar:last-child button:last-child:not(:disabled){color:#ffd9af;border-color:#654e38;background:#372d24}
+.manager .inspector b{max-width:43%}
+.notice{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 16px;color:#ffce92;background:#29241e;font-size:12px;overflow-wrap:anywhere}
+.notice button{padding:0}
+.notice svg{height:16px;width:16px}
+.shield-layer{z-index:15}
+.shield-layer .dialog{border-top:2px solid #be9962}
+.dialog .target-card{background:#252a35;border:1px solid #343b4b;padding:12px;border-radius:6px;display:flex;align-items:center;gap:12px;margin-bottom:16px;overflow-wrap:anywhere}
+.target-card svg{color:#9da8ff;flex-shrink:0;width:21px;height:21px}
+.target-card small{margin-top:3px;display:block;color:#afbacb}
+.dialog.editor{width:min(1020px,92vw)}
+.editor-grid{display:flex;gap:12px;margin-top:10px}
+.editor-grid label{min-width:0}
+.editor-grid textarea{display:block;resize:none;color:#d8eadd;background:#111719;border:1px solid #32584f;border-radius:6px;margin-top:6px;padding:12px;font:13px/1.6 Consolas,"Microsoft YaHei UI",monospace;width:100%;height:clamp(100px,calc(100vh - 495px),410px);tab-size:4;user-select:text;outline-color:#8894ef}
+.editor-grid textarea[readonly]{background:#16171c;color:#bbc3d1;border-color:#393d49}
+.editor-grid+ p{margin:0}
+.dialog pre.export-preview{height:220px;max-height:35vh;flex:auto;background:#101217;border-radius:5px}
+.file-tools{display:flex;gap:12px}
+.file-tools button{color:#aab8ff!important;font-size:12px}
+.file-tools button:last-child:not(:first-child){color:#ffbca7!important}
+.manager .dialogbody{white-space:normal}
+.dialog .actions button:focus-visible{outline:2px solid #abb3ff}
+@media(max-width:1080px){.manager-head{gap:4px}.manager-head input{max-width:130px}.manager-head button{padding-inline:5px}.manager td,.manager th{padding:7px 9px;max-width:185px}}

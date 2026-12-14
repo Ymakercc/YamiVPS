@@ -1,8 +1,9 @@
 # YamiVPS
 
-个人 Windows 桌面 VPS 管理工具，简体中文。M0 已通过，当前开展 M1 隔离开发，不连接真实主机。
+个人 Windows 桌面 VPS 管理工具，简体中文。M0 已通过，当前提供 M2 隔离测试版，不连接真实主机。
 
-- [M1 桌面测试版使用说明、边界与复测](m1/README.md)　隔离测试阶段
+- [M2 日常管理与验收记录](docs/M2.md)　当前桌面版本
+- [M1 桌面测试版使用说明、边界与复测](m1/README.md)　历史版本 0d85f0d
 - [M0 技术验证记录与复测方法](docs/M0.md)　已放行 M1
 - [产品需求与验收](docs/YamiVPS-PRD.md)
 - [技术架构与测试方案](docs/YamiVPS-Technical-Design.md)

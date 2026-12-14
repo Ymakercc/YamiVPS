@@ -254,7 +254,7 @@ func (b *Backend) claim(id, token string) (*tab, error) {
 	if t == nil {
 		return nil, stale
 	}
-	if t.pending {
+	if t.pending || t.ticket != nil {
 		return nil, errors.New("请等待当前查询完成")
 	}
 	t.pending = true

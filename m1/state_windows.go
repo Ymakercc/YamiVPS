@@ -43,6 +43,9 @@ func normalize(p Profile) (Profile, error) {
 			return p, errors.New("管理账户与公钥都须独立，未使用时请同时留空")
 		}
 	}
+	if !validAccess(p.ServiceAccess, false) || !validAccess(p.ContainerAccess, true) {
+		return p, errors.New("请检查授权名单。服务需带 .service，多个名称用英文逗号分隔，不能包含关键服务")
+	}
 	if p.ID != "" && !idPattern.MatchString(p.ID) {
 		return p, invalid
 	}
@@ -68,6 +71,8 @@ func normalize(p Profile) (Profile, error) {
 type State struct {
 	Favorites []string
 	Commands  map[string]string
+	Shortcuts []Shortcut
+	Changes   []Record
 	Locked    bool
 	Hosts     []Profile
 	Trust     map[string]string
@@ -83,6 +88,7 @@ type Summary struct {
 	Until    int64
 	Samples  []Sample
 	Watching bool
+	Progress string
 }
 type tab struct {
 	Summary
@@ -91,6 +97,8 @@ type tab struct {
 	stop       context.CancelFunc
 	terminal   *console
 	pending    bool
+	ticket     *proposal
+	cancelJob  context.CancelFunc
 	boot, pane string
 }
 type Backend struct {
@@ -107,9 +115,11 @@ type Backend struct {
 	verify func(context.Context) bool
 	onLock func()
 	now    func() time.Time
+	ui     context.Context
 }
 
 func (b *Backend) revoke(t *tab) {
+	t.cancelWork()
 	if t.terminal != nil {
 		t.terminal.close()
 		t.terminal = nil
@@ -150,6 +160,9 @@ func (b *Backend) alive() bool {
 		return false
 	}
 	for _, t := range b.tabs {
+		if t.ticket != nil && now.UnixMilli() >= t.ticket.Expires {
+			t.cancelWork()
+		}
 		if t.Until > 0 && now.UnixMilli() >= t.Until {
 			b.revoke(t)
 		}
@@ -226,7 +239,7 @@ func (b *Backend) State() State {
 	if !b.alive() {
 		return State{Locked: true}
 	}
-	s := State{Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	s := State{Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
 	for _, h := range b.data.Hosts {
 		s.Hosts = append(s.Hosts, h.Profile)
 		s.Trust[h.ID] = fingerprint(h.Pin)
@@ -284,7 +297,7 @@ func (b *Backend) Save(p Profile) (string, error) {
 		if old.Address == p.Address && old.Port == p.Port {
 			h.Pin = old.Pin
 		}
-		if old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey {
+		if old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
 		}
 		b.data.Hosts[i] = h
