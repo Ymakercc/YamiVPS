@@ -68,6 +68,8 @@ func (x snapshot) restore(d book) (book, error) {
 	d.Settings = x.Settings
 	// Restored profiles have no trusted pin or registration provenance.
 	d.Inspections, d.KeyDates = nil, nil
+	d.Performance.Days = 0
+	d.Performance.Streams = nil
 	prior := d.Hosts
 	d.Hosts = nil
 	seen := map[string]bool{}
@@ -408,6 +410,8 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 		return unavailable
 	}
 	b.epoch++
+	b.hist.tracks = nil
+	b.startHistory()
 	b.alerts = alertStore{}
 	b.billing = billingSession{}
 	b.invalidateBills()

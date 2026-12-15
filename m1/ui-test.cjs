@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m64-dpi/'+scale:'m64-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m65-dpi/'+scale:'m65-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -103,6 +103,22 @@ await p.addInitScript(()=>{
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
  backend.DesktopState=backend.State
+ window.histReads=[];window.histActions=[];window.keepDays=7
+ backend.PerformanceHistory=async(id,hours,focus)=>{
+  window.histReads.push([id,hours,focus])
+  const To=focus||now,From=To-hours*3600000,dt=(To-From)/400
+  const Points=Array.from({length:400},(_,i)=>{
+   const cpu=26+6*Math.sin(i*.14)+8*Math.sin(i*.031)+3*Math.cos(i*.6)+31*Math.exp(-Math.pow((i-251)/11,2))
+   const Mean=[cpu,45+3*Math.cos(i*.04),52+i*.01,124000,550000]
+   return {From:From+i*dt,To:From+(i+1)*dt,Mean,Peak:[i===251?89:cpu+7,...Mean.slice(1)]}
+  }).filter((p,i)=>i<100||i>=118&&i<317||i>=323)
+  return {Revision:'r-'+id,Days:window.keepDays,From,To,Online:376*dt,Lost:6*dt,Step:hours===1?3000:hours===24?60000:hours===168?900000:3600000,
+   Coverage:95.5,Availability:100*376/382,Peaks:[89,48,56,124000,550000],PeakTimes:[From+251*dt,From,To-dt,From,From],
+   Points,Gaps:[{From:From+100*dt,To:From+118*dt,State:'工作区锁定'},{From:From+317*dt,To:From+323*dt,State:'连接丢失',Recovered:true}],
+   Marks:[{At:From+317*dt,Rule:'link'},{At:From+251*dt,Rule:'cpu'}],Problem:'',
+   Forecast:focus?null:{Days:5,From:To-5*86400000,To:To-86400000,Remaining:16*1048576,Daily:2*1048576,DaysLeft:8}}
+ }
+ backend.ChangeHistory=async(...args)=>{window.histActions.push(args);window.keepDays=args[3]}
  window.inspections=[];window.holdScan=false
  const inspectionRows=[
  ['日常密钥','符合本项','代理认证成功 · 当前档案库共绑定 1 次','各主机和身份宜使用独立密钥。','未变化'],
@@ -184,11 +200,36 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m64-lock.png')})
+await p.screenshot({path:path.join(output,'m65-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m64-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m65-'+file+'.png')})}
 await snap('overview')
+assert.deepEqual(await p.evaluate(()=>window.histReads),[])
+await p.keyboard.press('Control+k')
+await p.locator('.dialog input').fill('历史分析')
+await p.keyboard.press('Enter')
+const perf=p.locator('.perfDialog')
+await perf.getByText('监控连接可用率').waitFor()
+for(const label of ['7 天','30 天','24 小时'])await perf.getByRole('button',{name:label,exact:true}).click()
+await perf.getByText(/1 分钟聚合/).waitFor()
+await snap('performance')
+assert.ok(await perf.locator('.dialogbody').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+assert.deepEqual(await p.evaluate(()=>window.histReads.map(r=>r[1])),[1,168,720,24])
+await perf.getByRole('button',{name:'内存',exact:true}).click()
+await perf.getByRole('button',{name:/定位/}).first().click()
+await perf.getByText(/定位事件/).waitFor()
+await button('返回最近时段').click()
+await button('历史设置').click()
+await p.getByLabel('保留天数').selectOption('1')
+await button('更改保留策略').click()
+await button('取消').click()
+assert.deepEqual(await p.evaluate(()=>window.histActions),[])
+await button('清除当前主机历史').click()
+await snap('performance-confirm')
+await button('确认更改').click()
+assert.deepEqual(await p.evaluate(()=>window.histActions),[['a','r-a','one',7]])
+await button('关闭对话框').click()
 if(scale===1.5){
  await p.keyboard.press('Control+k')
  await p.locator('.dialog input').fill('安全巡检')
@@ -279,6 +320,11 @@ await center.locator('article').nth(2).waitFor()
 const fitsAlert=async()=>assert.equal(await center.locator('.dialogbody').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
 await fitsAlert()
 await snap('alerts')
+await button('查看当时曲线').click()
+await perf.getByText(/定位事件/).waitFor()
+await button('关闭对话框').click()
+await button('事件中心').click()
+await center.locator('article').nth(2).waitFor()
 await button('查看依据').click()
 await center.getByText(/首次触发/).waitFor()
 await center.locator('article').first().getByRole('button',{name:'确认',exact:true}).click()

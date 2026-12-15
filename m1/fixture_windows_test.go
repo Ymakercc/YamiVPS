@@ -437,6 +437,8 @@ func TestDesktopLab(t *testing.T) {
 	if _, err = b.Query(id, tokenID, "memory"); err != stale {
 		t.Fatal("stale request accepted")
 	}
+	perf := historyView(t, b, id, 1)
+	check(t, b.ChangeHistory(id, perf.Revision, "policy", 7))
 	check(t, b.ConnectExtended(id))
 	extendedView := awaitOnline(t, b, id)
 	scope, err := b.PreviewInspection(id, extendedView.Token)
@@ -448,7 +450,7 @@ func TestDesktopLab(t *testing.T) {
 		!strings.Contains(inspection.Rows[5].Detail, "UID 0 账户 1 个") || inspection.Rows[6].Status != needsReview {
 		t.Fatal("synthetic inspection", inspection.Rows)
 	}
-	t.Log("M6.4 isolated aggregate inspection passed")
+	t.Log("M6.5 isolated aggregate inspection passed")
 	check(t, b.EnterFleet(id, extendedView.Token))
 	row := b.FleetSnapshot().Rows[0]
 	if !row.Extended || !row.Fresh || row.Swap == nil || row.At <= 0 || row.DiskAt <= 0 {
@@ -477,6 +479,11 @@ func TestDesktopLab(t *testing.T) {
 	if _, e := b.Query(id, extendedView.Token, "memory"); e != stale {
 		t.Fatal("old token accepted after fleet")
 	}
+	perf = historyView(t, b, id, 1)
+	if perf.Online <= 0 || perf.Days != 7 || len(perf.Points) == 0 {
+		t.Fatal("missing performance data")
+	}
+	t.Log("M6.5 history reused monitored samples")
 	b.Lock()
 	check(t, b.Unlock())
 	awaitOnline(t, b, id)
@@ -490,7 +497,7 @@ func TestDesktopLab(t *testing.T) {
 	if panel.Enabled || panel.Total != 0 {
 		t.Fatal("unapproved watches resumed")
 	}
-	t.Log("M6.4 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
+	t.Log("M6.5 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
 	b.Lock()
 	check(t, b.Unlock())
 	if len(b.State().Tabs) != 0 {

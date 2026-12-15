@@ -10,6 +10,13 @@ import FleetOverview from './FleetOverview.vue'
 import AlertCenter from './AlertCenter.vue'
 const alerts=ref<InstanceType<typeof AlertCenter>>()
 import Billing from './Billing.vue'
+import Performance from './Performance.vue'
+import {ChartNoAxesCombined} from '@lucide/vue'
+const eventTime=ref(0)
+function viewHistory(id:string,at:number){
+ const h=hosts.value.find(x=>x.ID===id)
+ if(h){show('历史分析',h);eventTime.value=at}
+}
 const billing=ref<InstanceType<typeof Billing>>()
 const removal=ref<{Revision:string,HasBill:boolean,Transfers:number,Alerts:number}>()
 import {LayoutGrid,Bell,Wallet} from '@lucide/vue'
@@ -86,7 +93,7 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','安全巡检','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['历史分析','事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','安全巡检','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 const keyPending=ref(false)
 const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
@@ -168,7 +175,7 @@ function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=
 function close(){if(keyPending.value)return;clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
 function show(name:string,h?:Host){
  if(keyPending.value)return
- close();cursor.value=0;modal.value=name
+ close();eventTime.value=0;cursor.value=0;modal.value=name
  if(name==='费用与到期')void dismissDue()
  if(name==='移除档案'&&h){
   removal.value=undefined
@@ -286,9 +293,9 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.4 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.5 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M6.4 本机测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M6.5 本机测试版</small>
 </section>
 <template v-else>
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -298,6 +305,7 @@ onMounted(()=>{
    <button class="primary" @click="show('接入向导')"><Plus/>添加服务器</button>
   </div>
   <button class="fleetEntry" :aria-pressed="inFleet" @click="goFleet"><LayoutGrid/>全部主机<span class="grow"/>{{hosts.length}}</button>
+  <button class="fleetEntry" aria-label="历史分析" @click="show('历史分析')"><ChartNoAxesCombined/>历史分析</button>
   <button class="fleetEntry" aria-label="打开费用清单" @click="show('费用与到期')"><Wallet/>费用与到期<span class="grow"/><small v-if="dueCount" style="color:#f3c371">{{dueCount}} 待核对</small></button>
   <div class="tree grow">
    <section v-for="(group,j) in lists" :key="j+group.label">
@@ -349,13 +357,14 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.4 本机测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.5 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
- <section class="dialog" :class="{costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
- <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
+ <section class="dialog" :class="{perfDialog:modal==='历史分析',costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
+ <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'||modal==='历史分析'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
- <Billing v-if="modal==='费用与到期'" ref="billing" :key="target.ID" :initial="target.ID" :hosts="hosts" @updated="refresh" @lock="lock"/>
- <AlertCenter v-else-if="modal==='事件中心'" ref="alerts" :key="target.ID" :initial="target.ID" :hosts="hosts" @lock="lock"/>
+ <Performance v-if="modal==='历史分析'" :initial="target.ID||live?.ID||selected" :hosts="hosts" :at="eventTime"/>
+ <Billing v-else-if="modal==='费用与到期'" ref="billing" :key="target.ID" :initial="target.ID" :hosts="hosts" @updated="refresh" @lock="lock"/>
+ <AlertCenter v-else-if="modal==='事件中心'" @history="viewHistory" ref="alerts" :key="target.ID" :initial="target.ID" :hosts="hosts" @lock="lock"/>
  <Onboarding v-else-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
   @pending="keyPending=$event" @close="close" @save="finishSetup" @advanced="show($event.ID?'编辑服务器':'添加服务器',$event)" @edit="show('接入向导',$event)"/>
  <form v-else-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">
@@ -421,6 +430,7 @@ onMounted(()=>{
   <button class="item" @click="open(target)"><ArrowRight/>连接服务器</button>
   <button class="item" @click="show('连接诊断',target)"><ShieldCheck/>连接诊断</button>
   <button class="item" @click="show('接入向导',target)"><KeyRound/>身份与密钥</button>
+  <button class="item" @click="show('历史分析',target)"><ChartNoAxesCombined/>历史分析</button>
   <button class="item" @click="show('费用与到期',target)"><Wallet/>费用与到期</button>
   <button class="item" @click="show('编辑服务器',target)"><Pencil/>编辑档案</button>
   <button class="item" @click="star(target);close()"><Star/>{{target.Favorite?'取消收藏':'添加到收藏'}}</button>
@@ -428,7 +438,7 @@ onMounted(()=>{
  </template>
  <template v-else-if="modal==='移除档案'">
   <p>移除「{{target.Name}}」并断开现有连接？本地信任记录将清除，服务器及系统密钥不受影响。</p>
-  <p v-if="removal" class="warn">{{removal.HasBill?'将一并清除本机账单及提醒。':'没有关联账单。'}}同步移除 {{removal.Transfers}} 条传输记录、{{removal.Alerts}} 条活动告警及单机规则。已有备份不受影响。</p>
+  <p v-if="removal" class="warn">{{removal.HasBill?'将一并清除本机账单及提醒。':'没有关联账单。'}}同步移除 {{removal.Transfers}} 条传输记录、{{removal.Alerts}} 条活动告警、单机规则、巡检基准与本机性能历史。已有备份不受影响。</p>
   <div class="actions"><button @click="close">取消</button><button class="danger" :disabled="busy||!removal" @click="remove">移除档案</button></div>
  </template>
  <template v-else-if="modal==='核对主机指纹'">

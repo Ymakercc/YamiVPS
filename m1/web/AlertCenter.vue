@@ -7,7 +7,7 @@ type Rule={Off:boolean,High:number,Low:number,Hold:number,Clear:number,Severe:nu
 type Incident={ID:string,Host:string,Rule:string,Object:string,Evidence:string,State:string,Action:string,Level:number,Count:number,Seconds:number,First:number,Last:number,Changed:number,Muted:number,Peak:number,Ack:boolean}
 type Panel={Isolated:string[]|null,Revision:string,Status:string,Delivery:string,Rules:Record<string,Rule>,Overrides:string[]|null,Plan:{Services:string[]|null,Containers:string[]|null,SSH:boolean},Enabled:boolean,Notify:boolean,Connection:number,Unknown:string[]|null,Entries:Incident[]|null,Total:number,Active:number,Merged:number}
 const p=defineProps<{hosts:Host[],initial:string}>()
-const emit=defineEmits<{lock:[]}>()
+const emit=defineEmits<{lock:[],history:[id:string,at:number]}>()
 const tabs=['当前告警','事件记录','告警规则','定期探测']
 const modes=[Activity,History,SlidersHorizontal,Radio]
 const levels=['未知','信息','需关注','需立即核实']
@@ -110,7 +110,7 @@ function notify(){
    <p v-if="e.Object" class="obj">{{e.Object}}</p>
    <div class="readout">{{e.Evidence}}</div>
    <div class="line2"><Clock3/>{{clock(tab===0?e.Last:e.Changed)}} <span v-if="e.Seconds">· 越界 {{e.Seconds}} 秒</span> <span v-if="e.Muted>Date.now()">· 静默至 {{clock(e.Muted)}}</span>
-    <span class="grow"/><button @click="expanded=expanded===e.ID+n?'':e.ID+n">{{expanded===e.ID+n?'收起':'查看依据'}}</button>
+    <span class="grow"/><button @click="emit('history',e.Host,tab===0?e.Last:e.Changed)">查看当时曲线</button><button @click="expanded=expanded===e.ID+n?'':e.ID+n">{{expanded===e.ID+n?'收起':'查看依据'}}</button>
     <template v-if="tab===0">
      <button v-if="e.Muted>Date.now()" @click="action(e,'解除静默')" :disabled="busy">解除静默</button>
      <template v-else-if="e.Rule!=='oom'"><button @click="action(e,'静默15分钟')" :disabled="busy">静默 15 分钟</button><button @click="action(e,'静默1小时')" :disabled="busy">静默 1 小时</button></template>

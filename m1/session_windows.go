@@ -191,6 +191,11 @@ func (b *Backend) manage(t *tab) {
 		if b.now().Sub(since)+pause > 180*time.Second {
 			pause = 0
 		}
+		state := hStopped
+		if tr := b.hist.tracks[t.ID]; pause > 0 && tr != nil && (tr.state == hOnline || tr.state == hDown) {
+			state = hDown
+		}
+		b.recordHistory(t.ID, state, b.now().UnixMilli(), Sample{})
 		t.Message = err.Error()
 		t.Failure = issueCode(err)
 		if err == changed {
@@ -302,6 +307,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		t.Failure = ""
 		t.Next = 0
 		online = true
+		b.recordHistory(t.ID, hOnline, a.At, a)
 		t.Samples = append(t.Samples, a)
 		assess := b.cycle(t, now)
 		assess.sample(a, c.boot, c.extra)

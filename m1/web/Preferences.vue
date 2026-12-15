@@ -53,7 +53,7 @@ async function act(kind:string){
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <div v-if="!rows.length"><p>还没有可恢复的配置。</p></div>
 <div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3','M3.1','M4','M5'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{date(r.At)}}</small></div><button class="line" :disabled="waiting" @click="preview(r.ID)">选择恢复</button></div>
-<div v-if="selected&&review" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。
+<div v-if="selected&&review" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。恢复会关闭并清除本机性能历史，清空巡检基准与密钥登记日期。这些数据不在配置备份中。
 <p v-if="review.IncludesBills" class="warn">确认后会先将现有 {{review.Current}} 份账单一并加密备份，再整批替换为备份中的 {{review.Incoming}} 份账单。</p>
 <p v-else>此备份不含账单。保留原有 {{review.Current}} 份账单，端点改变时需复核。</p>
 <div class="actions"><button @click="selected=''" :disabled="waiting">取消</button><button class="danger" :disabled="waiting" @click="act('restore')">验证并恢复</button></div></div>

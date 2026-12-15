@@ -205,13 +205,20 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 	if confirm != fp || fp == "" {
 		return "", changed
 	}
-	if b.data.Hosts[i].Pin != key {
+	rotate := b.data.Hosts[i].Pin != key
+	if rotate {
+		b.forgetSeries(id)
+		b.syncSeries()
 		delete(b.data.Inspections, id)
 		b.forgetAlerts(id)
 	}
 	b.data.Hosts[i].Pin = key
 	delete(b.isolated, id)
-	return fp, b.audit(id, "首次核对", "已保存指纹")
+	err := b.audit(id, "首次核对", "已保存指纹")
+	if err == nil && rotate && b.data.Performance.Days > 0 {
+		b.startHistory()
+	}
+	return fp, err
 }
 func (b *Backend) Inspect(id string) (string, error) { return b.inspect(id, "") }
 func (b *Backend) Trust(id, typed string) error {

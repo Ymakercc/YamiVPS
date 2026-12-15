@@ -133,6 +133,10 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	hist           historySession
+	histIO         sync.Mutex
+	histLockedAt   int64
+	histLocked     map[string]string
 	billing        billingSession
 	alerts         alertStore
 	nextConnection uint64
@@ -174,6 +178,16 @@ func (b *Backend) revoke(t *tab) {
 	t.Until = 0
 }
 func (b *Backend) lock() {
+	if b.data != nil {
+		b.histLockedAt = b.now().UnixMilli()
+		b.histLocked = map[string]string{}
+		for id := range b.tabs {
+			if stream := b.data.Performance.Streams[id]; stream != "" {
+				b.histLocked[id] = stream
+			}
+		}
+	}
+	b.stopHistory()
 	b.billing = billingSession{}
 	b.alerts = alertStore{}
 	b.epoch++
@@ -277,6 +291,24 @@ func (b *Backend) Unlock() error {
 		return e
 	}
 	b.refreshBills(b.now(), true)
+	if b.data == nil {
+		return unavailable
+	}
+	if b.data.Performance.valid() {
+		b.startHistory()
+		for id, s := range b.histLocked {
+			if b.data.Performance.Streams[id] == s {
+				t := b.track(id)
+				t.at = b.histLockedAt
+				t.state = hLocked
+				b.recordHistory(id, hStopped, b.now().UnixMilli(), Sample{})
+			}
+		}
+	} else {
+		b.hist.problem = historyBroken
+		b.hist.token = randomID()
+	}
+	b.histLocked = nil
 	resume, last := b.resume, b.lastHost
 	b.resume = nil
 	b.lastHost = ""
@@ -383,6 +415,7 @@ func (b *Backend) Save(p Profile) (string, error) {
 		return "", e
 	}
 	h := saved{Profile: p}
+	changedSeries := p.ID == ""
 	var newKeys []string
 	for _, key := range []string{p.Identity, p.AdminKey, p.FilesKey} {
 		if key != "" && !b.data.hasKey(key) {
@@ -411,6 +444,8 @@ func (b *Backend) Save(p Profile) (string, error) {
 		if !old.sameRoute(p) || old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
 			if binding(old) != binding(h) {
+				changedSeries = true
+				b.forgetSeries(p.ID)
 				delete(b.data.Inspections, p.ID)
 				b.forgetAlerts(p.ID)
 			}
@@ -431,8 +466,14 @@ func (b *Backend) Save(p Profile) (string, error) {
 		b.data.KeyDates[key] = b.now().UnixMilli()
 	}
 	b.data.pruneKeyDates()
+	if changedSeries {
+		b.syncSeries()
+	}
 	if err := b.audit(h.ID, "保存档案", "完成"); err != nil {
 		return "", err
+	}
+	if changedSeries && b.data.Performance.Days > 0 {
+		b.startHistory()
 	}
 	b.invalidateBills()
 	return h.ID, nil
@@ -473,6 +514,7 @@ func (b *Backend) removeHost(id, rev string) error {
 		return billConflict
 	}
 	delete(b.data.Bills, id)
+	b.forgetSeries(id)
 	delete(b.data.Inspections, id)
 	b.drop(id)
 	b.forgetAlerts(id)
@@ -483,6 +525,9 @@ func (b *Backend) removeHost(id, rev string) error {
 	if err := b.audit(id, "移除本地档案", "完成"); err != nil {
 		return err
 	}
+	if b.data.Performance.File != "" {
+		b.startHistory()
+	}
 	b.invalidateBills()
 	return nil
 }
@@ -491,6 +536,9 @@ func (b *Backend) Disconnect(id string) error {
 	defer b.mu.Unlock()
 	if !b.alive() {
 		return locked
+	}
+	if b.tabs[id] != nil {
+		b.recordHistory(id, hManual, b.now().UnixMilli(), Sample{})
 	}
 	b.drop(id)
 	return b.audit(id, "断开", "已停止自动重连")

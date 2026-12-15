@@ -41,6 +41,7 @@ func (b *Backend) commit(c *cycle) {
 				}
 			}
 		}
+		b.historyEvent(i)
 		b.alerts.recent = append(b.alerts.recent, i)
 		if len(b.alerts.recent) > 500 {
 			b.alerts.recent = slices.Clone(b.alerts.recent[1:])

@@ -45,6 +45,7 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Performance historyPolicy               `json:",omitempty"`
 	Inspections map[string]inspectionRecord `json:",omitempty"`
 	KeyDates    map[string]int64            `json:",omitempty"`
 	Bills       map[string]billRecord       `json:",omitempty"`

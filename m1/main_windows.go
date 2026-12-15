@@ -168,6 +168,7 @@ func main() {
 					case <-timer.C:
 						b.mu.Lock()
 						if b.alive() {
+							b.trimHistory(b.now().UnixMilli())
 							b.refreshBills(b.now(), false)
 						}
 						b.mu.Unlock()

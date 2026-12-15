@@ -61,7 +61,7 @@ sealed class Installer
     void CheckPaths()
     {
         Local(Root); Local(App); Local(previous); Local(receipt); Local(Link);
-        if(File.Exists(previous)) throw new InvalidDataException("发现未清理的上一版，请先按 M6.4 指南核对并恢复，禁止覆盖。");
+        if(File.Exists(previous)) throw new InvalidDataException("发现未清理的上一版，请先按 M6.5 指南核对并恢复，禁止覆盖。");
     }
     static void Match(string actual,string expected)
     {
@@ -175,7 +175,7 @@ sealed class Installer
         Local(Database);
         foreach(string ext in new[]{"-wal","-shm","-journal"}) {
             Local(Database+ext);
-            if(File.Exists(Database+ext)) throw new InvalidDataException("工作区存在事务文件，请先退出 M6.4 并核实数据。");
+            if(File.Exists(Database+ext)) throw new InvalidDataException("工作区存在事务文件，请先退出 M6.5 并核实数据。");
         }
         if(!File.Exists(Database)) return null;
         var db=new FileStream(Database,FileMode.Open,FileAccess.Read,FileShare.None);
