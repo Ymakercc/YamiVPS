@@ -230,6 +230,13 @@ func TestDesktopLab(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	memory, err := b.MemoryHealth(id, tokenID)
+	check(t, err)
+	if memory.Total == 0 || memory.Scanned == 0 || memory.Seconds < 1 || memory.InKiB < 0 || memory.OutKiB < 0 ||
+		memory.JournalLines != 3 || len(memory.Kills) != 2 || memory.Kills[0] != 1700000003000 || memory.Kills[1] != 1700000001000 {
+		t.Fatal("invalid memory diagnostics or journal timestamps")
+	}
+	t.Log("read-only memory sampling and redacted OOM timeline passed")
 	b.verify = func(context.Context) bool { return false }
 	if _, err = b.OpenTerminal(id, tokenID, 90, 25); err != denied {
 		t.Fatal("cancelled consent accepted")

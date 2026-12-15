@@ -6,6 +6,8 @@ import Grip from './Grip.vue'
 import ConsolePane from './ConsolePane.vue'
 import type {Prefs,ViewCache} from './types'
 import Trend from './Trend.vue'
+import MemoryHealth from './MemoryHealth.vue'
+import {MemoryStick} from '@lucide/vue'
 import Approval from './Approval.vue'
 import Resources from './Resources.vue'
 import FileAction from './FileAction.vue'
@@ -23,7 +25,7 @@ const data=computed(()=>(p.tab.Samples||[]).filter(x=>x.At>=clock.value-period.v
 const sample=computed(()=>p.tab.Samples?.at(-1))
 const count=(ms:number)=>Math.max(0,Math.ceil((ms-clock.value)/1000))
 const elapsed=computed(()=>{const v=count(p.tab.Until);return String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0')})
-const panes=['概览','终端','文件','服务','Docker','日志']
+const panes=['概览','终端','文件','服务','Docker','日志','内存诊断']
 const request=ref<Action>(),draft=ref<Action>(),initial=ref<Shortcut>(),resources=ref<InstanceType<typeof Resources>>()
 const editError=ref(''),privateView=ref(false),readTarget=ref<string>()
 async function reloadOriginal(){
@@ -114,6 +116,7 @@ async function run(key:string){
  if(!online.value||waiting.value)return
  if(nonce.value){emit('error','请先结束临时管理，再运行只读查询');return}
  if(draft.value||request.value||download.value)return
+ if(key==='memory-health'){change('内存诊断');return}
  if(key!=='tmux')pause()
  if(key!=='logs')follow.value=false
  waiting.value=true;label.value=commands.find(q=>q[0]===key)?.[1]||'查询'
@@ -124,8 +127,8 @@ async function run(key:string){
 defineExpose({run,jump,hasPending:()=>!!(draft.value||request.value||download.value||nonce.value||authenticating.value)})
 function change(pane:string){
  if(nonce.value&&pane!=='终端'){emit('error','切换前请先结束临时管理');return}
- if(waiting.value)return
- if(['文件','服务','Docker','日志'].includes(pane))pause()
+ if(waiting.value||authenticating.value||pane==='内存诊断'&&(!online.value||view.value===pane))return
+ if(['文件','服务','Docker','日志','内存诊断'].includes(pane))pause()
  initial.value=undefined;instance.value++;notice.value=''
  view.value=pane;filter.value='';preview.value=undefined;follow.value=false
  if(pane==='文件'&&!list.value)browse('')
@@ -195,14 +198,14 @@ onBeforeUnmount(()=>{
  <button v-if="nonce" class="danger" @click="end"><LockKeyhole/>结束管理 {{elapsed}}</button>
  <button class="danger" @click="emit('disconnect')"><Unplug/>{{tab.Next?'取消重连':'断开连接'}}</button>
 </div>
-<div class="subtabs"><button v-for="pane in panes" :key="pane" @click="change(pane)" :class="{active:view===pane}">{{pane}}</button></div>
+<div class="subtabs"><button v-for="pane in panes" :key="pane" @click="change(pane)" :disabled="pane==='内存诊断'&&(!online||waiting||authenticating||!!nonce)" :class="{active:view===pane}">{{pane}}</button></div>
 <div v-if="!online" class="statusnote">{{tab.Message||'正在建立加密通道…'}} {{tab.Next?'· '+count(tab.Next)+' 秒后重试':''}} {{sample?'· 最后更新 '+date(sample.At):''}}</div>
 <div class="notice" v-if="notice">{{notice}}<button @click="notice=''"><X/></button></div>
 <div v-if="online||sample" class="desktop" :style="{'--tools':settings.Tools+'px','--term':settings.Font+'px'}" :class="{wide:view!=='概览'}">
  <div class="center">
   <template v-if="view==='概览'">
    <div class="cards">
-    <section v-for="m in metrics" :key="m.key"><span>{{m.title}}</span><strong>{{m.num}}</strong><small class="ellipsis">{{m.sub}}</small>
+    <section v-for="m in metrics" :key="m.key"><span>{{m.title}}</span><button v-if="m.key==='Memory'" class="memOpen" aria-label="内存健康诊断" title="查看内存健康诊断" :disabled="!online||waiting||authenticating" @click="run('memory-health')"><ArrowRight/></button><strong>{{m.num}}</strong><small class="ellipsis">{{m.sub}}</small>
      <Trend :mini="true" :values="data.slice(-35)" :fields="[m.key]"/></section>
    </div>
    <section class="performance" :style="{'--graph':settings.Graph+'px'}">
@@ -213,7 +216,9 @@ onBeforeUnmount(()=>{
    </section>
    <Grip row label="调整监控高度" :min="45" :max="230" :value="settings.Graph" @move="emit('adjust','Graph',$event)" @save="emit('persist')"/>
   </template>
-  <Resources v-if="online&&['服务','Docker','日志'].includes(view)" :key="instance" ref="resources" :host="host" :tab="tab" :pane="view" :initial="initial" @ask="v=>request=v" @error="m=>notice=m"/>
+  <MemoryHealth v-if="view==='内存诊断'&&online" :id="id" :token="token"/>
+  <div v-else-if="view==='内存诊断'" class="muted">连接已断开，诊断结果已清除。</div>
+  <Resources v-else-if="online&&['服务','Docker','日志'].includes(view)" :key="instance" ref="resources" :host="host" :tab="tab" :pane="view" :initial="initial" @ask="v=>request=v" @error="m=>notice=m"/>
   <section class="remote" v-else-if="view==='文件'">
    <div class="bar"><button v-if="host.Admin&&host.Admin!=='root'" @click="readTarget=''" :disabled="!online||waiting"><KeyRound/>管理目录</button>
    <template v-if="privateView"><span class="ellipsis">{{host.Admin}} · {{list?.Path}}</span><button @click="browse('')">返回日常目录</button></template>
@@ -260,6 +265,7 @@ onBeforeUnmount(()=>{
  <Grip v-if="view==='概览'" class="toolGrip" reverse label="调整快捷工具宽度" :min="190" :max="320" :value="settings.Tools" @move="emit('adjust','Tools',$event)" @save="emit('persist')"/>
  <div class="tools" v-if="view==='概览'">
   <h3>快捷工具</h3>
+  <button :disabled="!online||waiting||authenticating" @click="run('memory-health')"><span class="toolicon"><MemoryStick/></span><span class="grow">内存健康诊断<small>Swap、内存压力与 OOM</small></span><ArrowRight/></button>
   <button v-for="(q,i) in commands.slice(0,6)" :key="q[0]" :disabled="!online||waiting" @click="run(q[0])">
    <span class="toolicon"><component :is="colors[i]"/></span><span class="grow">{{q[1]}}<small>{{q[2]}}</small></span><ArrowRight/>
   </button>

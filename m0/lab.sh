@@ -26,7 +26,7 @@ cp "$sshd" usr/sbin/
 cp "$deb/usr/lib/x86_64-linux-gnu/libwrap.so.0.7.6" lib/x86_64-linux-gnu/libwrap.so.0
 echo '95b291d957f87dd200796c4986c97b6f4d970e26ad620ec9174e69c13ec5c137  usr/sbin/sshd' | sha256sum -c --status
 echo 'bf170759385436eaa60892f5422fb16412f7b449b2875a42b6c6a7ad5239791a  lib/x86_64-linux-gnu/libwrap.so.0' | sha256sum -c --status
-tools=(/usr/bin/{tmux,dash,sleep,awk,uname,cat,cut,df,free,id})
+tools=(/usr/bin/{tmux,dash,sleep,awk,uname,cat,cut,df,free,id,getconf})
 cp -L "${tools[@]}" bin/
 ln -s dash bin/sh
 for b in /tmp/usr/sbin/sshd "${tools[@]}"; do
@@ -112,6 +112,15 @@ case "$SSH_ORIGINAL_COMMAND" in
             /bin/sleep "$1"
         }
         . /bin/monitor.sh ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; # One bounded,'*)
+        [ "$SSH_ORIGINAL_COMMAND" = "export LC_ALL=C SYSTEMD_COLORS=0; $(cat /bin/memory.sh)" ] || exit 77
+        # Synthetic journal only. Check that messages and unrelated entries never leave the fixture.
+        journalctl() {
+            printf '%s\n' '1700000001.000010 host kernel: Out of memory: Killed process 155 (private-data)' \
+                          '1700000002.000000 host kernel: another entry' \
+                          '1700000003.000000 host kernel: Memory cgroup out of memory: Killed process 812 (private-data)'
+        }
+        . /bin/memory.sh ;;
     'export LC_ALL=C SYSTEMD_COLORS=0; set -eu'*)
         [ "$SSH_ORIGINAL_COMMAND" = "export LC_ALL=C SYSTEMD_COLORS=0; $(cat /bin/tmux.sh)" ] || exit 77
         exec /bin/sh /bin/tmux.sh ;;
@@ -134,7 +143,7 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 END
 if [[ ${4:-} == m1 ]]; then
-    cp "$base"/../m1/scripts/{monitor,tmux}.sh bin/
+    cp "$base"/../m1/scripts/{monitor,tmux,memory}.sh bin/
 fi
 chmod 755 bin/query
 ssh-keygen -q -t ed25519 -N '' -f etc/host

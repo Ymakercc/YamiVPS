@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m4-dpi/'+scale:'m4-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m41-dpi/'+scale:'m41-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -38,6 +38,24 @@ await p.addInitScript(()=>{
  }
  backend.Resize=()=>{}
  backend.Send=async(id,n,s)=>window.sent.push([n,s])
+ window.memCalls=0
+ window.memoryScenario='full'
+ window.setOnline=v=>{state.Tabs={...state.Tabs,a:{...state.Tabs.a,Status:v?'在线':'等待重连'}}}
+ backend.MemoryHealth=async (id,token)=>{
+  window.memCalls++
+  if(id!=='a'||token!=='gen')throw Error('诊断目标不符')
+  const x={At:Date.now(),Total:4194304,Available:2228224,SwapTotal:1048576,SwapFree:128,Seconds:2.01,InKiB:0,OutKiB:0,Some:[0,0,0],Full:[0,0,0],OOM:0,OOMDelta:0,JournalLines:0,Kills:null,Scanned:183,Skipped:1,Capped:false,
+   Owners:[['worker',4,411648],['node',3,307200],['postgres',6,157496],['web-server',1,74440],['docker',1,46688],['python3',3,27528]].map(([Name,Count,KiB])=>({Name,Count,KiB}))}
+  switch(window.memoryScenario){
+   case 'partial':return {...x,Some:null,Full:null,Owners:null,InKiB:-1,OutKiB:-1,OOM:-1,OOMDelta:-1,Scanned:0}
+   case 'none':return {...x,SwapTotal:0,SwapFree:0,Owners:null,Skipped:0}
+   case 'pressure':return {...x,SwapFree:40960,Some:[9.62,5.23,1.2],Full:[4.45,1.72,0.42],InKiB:384,OutKiB:8192,JournalLines:2000,OOM:2,Kills:[Date.now()-3600000]}
+   case 'oom':return {...x,OOM:5,OOMDelta:1,JournalLines:1500,Kills:[Date.now()]}
+   case 'error':throw Error('模拟超时')
+   case 'delayed':await new Promise(resolve=>window.finishMemory=resolve);break
+  }
+  return x
+ }
  const mockKey=c=>({Fingerprint:'SHA256:'+c.repeat(43),PublicKey:'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI'+c.repeat(43),Algorithm:'ssh-ed25519'})
  const keyring=[mockKey('A'),mockKey('B')]
  window.generated=0;window.hostSaved=0
@@ -90,11 +108,64 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m4-lock.png')})
+await p.screenshot({path:path.join(output,'m41-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m4-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m41-'+file+'.png')})}
 await snap('overview')
+assert.equal(await p.evaluate(()=>window.memCalls),0)
+await button('内存健康诊断').click()
+await p.getByText('Swap 余量不足',{exact:true}).waitFor()
+await p.getByText('worker',{exact:true}).waitFor()
+const memoryFits=async()=>assert.equal(await p.locator('.memoryPage').evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.parentNode.scrollWidth<=node.parentNode.clientWidth+1),true)
+await memoryFits()
+await snap('memory')
+const scenario=async (v,label)=>{
+ await p.evaluate(v=>window.memoryScenario=v,v)
+ await button('重新诊断').click()
+ await p.getByText(label,{exact:true}).waitFor()
+ await memoryFits()
+}
+await scenario('pressure','最近 10 秒存在内存等待')
+await p.getByText('8.0 MiB/s',{exact:true}).waitFor()
+await snap('pressure')
+await scenario('oom','采样期间发生内存不足终止')
+await scenario('none','当前未见明显内存压力')
+await p.getByText('未启用',{exact:true}).waitFor()
+await scenario('partial','部分指标不可用')
+await snap('partial')
+await scenario('error','Error: 模拟超时')
+assert.equal(await p.getByText('worker',{exact:true}).count(),0)
+await p.evaluate(()=>window.memoryScenario='delayed')
+await button('重新诊断').click()
+await p.waitForFunction(()=>!!window.finishMemory)
+await p.evaluate(()=>window.setOnline(false))
+await p.getByText('连接已断开，诊断结果已清除。').waitFor()
+await button('概览').click()
+await p.evaluate(()=>{window.finishMemory();window.memoryScenario='full';window.setOnline(true)})
+await p.locator('.cards .memOpen:enabled').waitFor()
+assert.equal(await p.getByText('worker',{exact:true}).count(),0)
+assert.equal(await p.evaluate(()=>window.memCalls),7)
+await button('内存诊断').click()
+await p.getByText('Swap 余量不足',{exact:true}).waitFor()
+await p.locator('.tab').getByRole('button',{name:'Tokyo-Dev'}).click()
+await p.locator('.tab.active').getByText('Tokyo-Dev').waitFor()
+assert.equal(await p.locator('.memoryPage').count(),0)
+await p.locator('.tab').getByRole('button',{name:'CC-4GB'}).click()
+await p.locator('.tab.active').getByText('CC-4GB').waitFor()
+await p.locator('.cards .memOpen:enabled').waitFor()
+assert.equal(await p.locator('.memoryPage').count(),0)
+assert.equal(await p.evaluate(()=>window.memCalls),8)
+await p.keyboard.press('Control+k')
+await p.getByPlaceholder('输入主机、命令或功能名称').fill('PSI')
+await p.keyboard.press('Enter')
+await p.getByText('Swap 余量不足',{exact:true}).waitFor()
+await p.locator('.frame [title="锁定工作区"]').click()
+await p.waitForSelector('.lock')
+assert.equal(await p.locator('.memoryPage').count(),0)
+await button('解锁工作区').click()
+await p.locator('.cards .memOpen:enabled').waitFor()
+assert.equal(await p.evaluate(()=>window.memCalls),9)
 assert.equal(await p.evaluate(()=>window.devicePixelRatio),scale)
 const expand=p.getByTitle('展开服务器栏',{exact:true})
 assert.equal(await expand.count(),viewport.width<1000?1:0)
