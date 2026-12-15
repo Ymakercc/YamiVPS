@@ -130,6 +130,15 @@ case "$SSH_ORIGINAL_COMMAND" in
             /bin/sleep "$1"
         }
         . /bin/monitor.sh ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; ('*)
+        [ "$SSH_ORIGINAL_COMMAND" = "export LC_ALL=C SYSTEMD_COLORS=0; $(cat /bin/inspection.sh)" ] || exit 77
+        # Fixed synthetic sources in the disposable chroot.
+        journalctl() { printf '%s\n' 'Failed password for synthetic-only' 'Accepted publickey for synthetic-only'; }
+        apt() { printf '%s\n' 'Listing...' 'pkg/test-security 1.0 amd64'; }
+        stat() { echo 1700000000; }
+        date() { echo 1700000100; }
+        systemctl() { printf '%s\n' 'LoadState=loaded' 'ActiveState=failed'; }
+        . /bin/inspection.sh ;;
     'export LC_ALL=C SYSTEMD_COLORS=0; # One bounded,'*)
         [ "$SSH_ORIGINAL_COMMAND" = "export LC_ALL=C SYSTEMD_COLORS=0; $(cat /bin/memory.sh)" ] || exit 77
         # Synthetic journal only. Check that messages and unrelated entries never leave the fixture.
@@ -161,7 +170,7 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 END
 if [[ ${4:-} == m1 ]]; then
-    cp "$base"/../m1/scripts/{monitor,monitor2,tmux,memory}.sh bin/
+    cp "$base"/../m1/scripts/{monitor,monitor2,tmux,memory,inspection}.sh bin/
 fi
 chmod 755 bin/query
 ssh-keygen -q -t ed25519 -N '' -f etc/host

@@ -439,6 +439,16 @@ func TestDesktopLab(t *testing.T) {
 	}
 	check(t, b.ConnectExtended(id))
 	extendedView := awaitOnline(t, b, id)
+	scope, err := b.PreviewInspection(id, extendedView.Token)
+	check(t, err)
+	inspection, err := b.RunInspection(id, extendedView.Token, scope.Nonce)
+	check(t, err)
+	if len(inspection.Rows) != 7 || !strings.Contains(inspection.Rows[3].Detail, "2 条中有 1 条") ||
+		!strings.Contains(inspection.Rows[4].Detail, "安全来源线索 1 项") ||
+		!strings.Contains(inspection.Rows[5].Detail, "UID 0 账户 1 个") || inspection.Rows[6].Status != needsReview {
+		t.Fatal("synthetic inspection", inspection.Rows)
+	}
+	t.Log("M6.4 isolated aggregate inspection passed")
 	check(t, b.EnterFleet(id, extendedView.Token))
 	row := b.FleetSnapshot().Rows[0]
 	if !row.Extended || !row.Fresh || row.Swap == nil || row.At <= 0 || row.DiskAt <= 0 {
@@ -480,7 +490,7 @@ func TestDesktopLab(t *testing.T) {
 	if panel.Enabled || panel.Total != 0 {
 		t.Fatal("unapproved watches resumed")
 	}
-	t.Log("M6.3 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
+	t.Log("M6.4 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
 	b.Lock()
 	check(t, b.Unlock())
 	if len(b.State().Tabs) != 0 {

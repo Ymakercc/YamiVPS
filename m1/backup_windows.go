@@ -66,6 +66,8 @@ func (x snapshot) restore(d book) (book, error) {
 		return book{}, corrupt
 	}
 	d.Settings = x.Settings
+	// Restored profiles have no trusted pin or registration provenance.
+	d.Inspections, d.KeyDates = nil, nil
 	prior := d.Hosts
 	d.Hosts = nil
 	seen := map[string]bool{}

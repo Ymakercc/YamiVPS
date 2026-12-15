@@ -86,7 +86,7 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','安全巡检','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 const keyPending=ref(false)
 const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
@@ -286,9 +286,9 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.3 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.4 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M6.3 本机测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M6.4 本机测试版</small>
 </section>
 <template v-else>
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -349,9 +349,9 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.3 本机测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.4 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
- <section class="dialog" :class="{costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
+ <section class="dialog" :class="{costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
  <Billing v-if="modal==='费用与到期'" ref="billing" :key="target.ID" :initial="target.ID" :hosts="hosts" @updated="refresh" @lock="lock"/>
@@ -445,7 +445,7 @@ onMounted(()=>{
   <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>原 ED25519 指纹</small><code>{{state?.Trust[target.ID]}}</code></div>
   <div class="actions"><button @click="native().ClipboardSetText(state?.Trust[target.ID])"><Copy/>复制原指纹</button><button @click="close">关闭</button></div>
  </template>
- <SafetyCenter v-else-if="state&&['安全中心','连接诊断','接入帮助'].includes(modal)" :key="modal" :state="state" :initial="modal" :selected="target.ID||live?.ID||selected" @open="show"/>
+ <SafetyCenter v-else-if="state&&['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal)" :key="modal" :state="state" :initial="modal" :selected="target.ID||live?.ID||selected" @open="show"/>
  <Preferences v-else-if="modal==='设置'||modal==='迁移旧版配置'" :migrate="modal==='迁移旧版配置'" :settings="settings" @security="show('安全中心')" @changed="override=undefined;close();refresh()"/>
  <template v-else-if="modal==='连接历史'">
   <h3>操作记录</h3>

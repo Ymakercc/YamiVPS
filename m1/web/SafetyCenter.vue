@@ -4,7 +4,8 @@ import {ShieldCheck,KeyRound,Copy,RefreshCw,ArrowRight} from '@lucide/vue'
 import {bridge,native,date,defaults,type State,type Host,type Report,type Setup} from './types'
 const props=defineProps<{state:State,selected?:string,initial:string}>()
 const emit=defineEmits<{open:[name:string,h?:Host]}>()
-const pages=['安全概况','连接诊断','授权记录','接入帮助']
+import Inspection from './Inspection.vue'
+const pages=['安全概况','连接诊断','授权记录','接入帮助','安全巡检']
 const page=ref(props.initial==='安全中心'?pages[0]:props.initial)
 const hosts=computed(()=>props.state.Hosts||[])
 const id=ref(hosts.value.find(h=>h.ID===props.selected)?.ID||hosts.value[0]?.ID||'')
@@ -70,7 +71,7 @@ const events=computed(()=>(props.state.History||[]).filter(e=>
  ['解锁','临时管理','单次授权','变更授权','生成密钥','首次核对','主机指纹变化','指纹异常','关闭分屏','恢复配置','迁移配置'].includes(e.Action)||e.Result==='指纹异常'))
 // Construct a new allowlist-only string. No raw identifiers, free text, or check details.
 const summary=computed(()=>[
- 'YamiVPS M6.3 · '+(host.value?.SOCKS?'本机 SOCKS5':'直连'),
+ 'YamiVPS M6.4 · '+(host.value?.SOCKS?'本机 SOCKS5':'直连'),
  '本机检查 '+(env.value?checks.value.map(c=>c.join(' ')).join(' / '):'未知'),
  '会话 '+(session.value||(tab.value?.Status==='在线'?'在线':'未确认'))+' · 最近操作 '+(operation.value||'无已知故障'),
  '预检 '+(probeIssue.value||(!report.value?'未执行':report.value.Ready?'已收到公钥':'需检查配置'))+
@@ -87,6 +88,7 @@ async function copy(){
 <template>
 <div class="safety">
  <nav><button v-for="p in pages" :key="p" :aria-pressed="page===p" @click="page=p">{{p}}</button></nav>
+ <Inspection v-if="page==='安全巡检'" :key="state.Current+'-'+state.Tabs[state.Current]?.Token" :state="state"/>
  <template v-if="page===pages[0]||page===pages[3]">
   <div class="secure"><ShieldCheck/>Windows Hello 已验证<span class="grow"/>闲置 {{(state.Settings||defaults()).Idle}} 分钟锁定 · 临时管理最长 10 分钟</div>
   <div class="checks"><div v-for="c in checks" :key="c[0]">{{c[0]}}<strong>{{reading?'检查中':env?c[1]:'未知'}}</strong></div></div>
@@ -128,7 +130,7 @@ async function copy(){
   <h3>常见问题</h3>
   <details><summary>找不到 OpenSSH 或代理不可用</summary><p>在 Windows 可选功能中确认已安装 OpenSSH 客户端，请设备管理员检查 OpenSSH Authentication Agent 服务，再重新检测。程序不会修改服务。</p></details>
   <details><summary>认证失败或文件不可访问</summary><p>先检查对应账户的公钥是否已加载并在远端授权，再核对 SFTP、目标目录和读写权限。不要发送私钥、口令或 PIN。</p></details>
-  <details><summary>升级或迁移后需要重新核对指纹</summary><p>旧版迁移会清除原信任和写入名单。请独立核对指纹，有冲突时暂停连接。手动升级前请退出 M6.3 并保留加密备份。</p></details>
+  <details><summary>升级或迁移后需要重新核对指纹</summary><p>旧版迁移会清除原信任和写入名单。请独立核对指纹，有冲突时暂停连接。手动升级前请退出 M6.4 并保留加密备份。</p></details>
  </template>
 </div>
 </template>
@@ -136,7 +138,8 @@ async function copy(){
 :global(.dialog.safetyDialog){width:min(670px,92vw)}
 .safety{display:grid;gap:13px;grid-template-columns:minmax(0,1fr)}
 nav,.secure,.pick,.audit,.checks{display:flex;align-items:center;gap:10px}
-nav{border-bottom:1px solid var(--line);gap:2px}
+nav{border-bottom:1px solid var(--line);gap:2px;flex-wrap:wrap}
+:global(.dialog.safetyDialog:has(.inspection)){width:min(820px,94vw)}
 nav button{color:var(--dim);padding:7px 14px;border-radius:0;border:0;border-bottom:2px solid transparent;background:transparent}
 nav button[aria-pressed=true]{border-color:var(--blue);color:var(--ink)}
 .secure{color:var(--green)}.secure span{color:var(--dim)}

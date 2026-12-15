@@ -206,6 +206,7 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 		return "", changed
 	}
 	if b.data.Hosts[i].Pin != key {
+		delete(b.data.Inspections, id)
 		b.forgetAlerts(id)
 	}
 	b.data.Hosts[i].Pin = key

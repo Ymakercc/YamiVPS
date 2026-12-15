@@ -108,6 +108,7 @@ type Summary struct {
 	Progress           string
 }
 type tab struct {
+	inspection          *inspectionGrant
 	engine              engine
 	watching            bool
 	watchVersion        uint64
@@ -159,6 +160,7 @@ type Backend struct {
 }
 
 func (b *Backend) revoke(t *tab) {
+	t.clearInspection()
 	t.cancelProbe()
 	t.cancelWork()
 	if t.terminal != nil {
@@ -381,6 +383,12 @@ func (b *Backend) Save(p Profile) (string, error) {
 		return "", e
 	}
 	h := saved{Profile: p}
+	var newKeys []string
+	for _, key := range []string{p.Identity, p.AdminKey, p.FilesKey} {
+		if key != "" && !b.data.hasKey(key) {
+			newKeys = append(newKeys, key)
+		}
+	}
 	if p.ID == "" {
 		if len(b.data.Hosts) >= 200 {
 			return "", errors.New("档案数量已达上限")
@@ -403,6 +411,7 @@ func (b *Backend) Save(p Profile) (string, error) {
 		if !old.sameRoute(p) || old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
 			if binding(old) != binding(h) {
+				delete(b.data.Inspections, p.ID)
 				b.forgetAlerts(p.ID)
 			}
 			if old.Address != p.Address || old.Port != p.Port {
@@ -415,6 +424,13 @@ func (b *Backend) Save(p Profile) (string, error) {
 		}
 		b.data.Hosts[i] = h
 	}
+	for _, key := range newKeys {
+		if b.data.KeyDates == nil {
+			b.data.KeyDates = map[string]int64{}
+		}
+		b.data.KeyDates[key] = b.now().UnixMilli()
+	}
+	b.data.pruneKeyDates()
 	if err := b.audit(h.ID, "保存档案", "完成"); err != nil {
 		return "", err
 	}
@@ -457,10 +473,12 @@ func (b *Backend) removeHost(id, rev string) error {
 		return billConflict
 	}
 	delete(b.data.Bills, id)
+	delete(b.data.Inspections, id)
 	b.drop(id)
 	b.forgetAlerts(id)
 	delete(b.isolated, id)
 	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
+	b.data.pruneKeyDates()
 	b.data.Transfers = slices.DeleteFunc(b.data.Transfers, func(j transfer) bool { return j.Host == id })
 	if err := b.audit(id, "移除本地档案", "完成"); err != nil {
 		return err

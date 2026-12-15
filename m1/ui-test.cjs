@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m63-dpi/'+scale:'m63-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m64-dpi/'+scale:'m64-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -103,6 +103,23 @@ await p.addInitScript(()=>{
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
  backend.DesktopState=backend.State
+ window.inspections=[];window.holdScan=false
+ const inspectionRows=[
+ ['日常密钥','符合本项','代理认证成功 · 当前档案库共绑定 1 次','各主机和身份宜使用独立密钥。','未变化'],
+ ['登记时长','需关注','本机连续登记 186 天 · 非密钥生成时间','满 180 天建议复核用途及备用登录方式。','依据变化'],
+ ['SSH 策略','无法核实','配置含条件、外部引用或读取未完成','核对实际启动参数、条件配置及替代认证方式。','证据减少'],
+ ['失败登录','需关注','近 24 小时 · 可见 206 条中有 3 条认证失败','可见记录不代表完整日志。失败事件不等于入侵。','依据变化'],
+ ['系统更新','需关注','可升级 7 项 · 安全来源线索 2 项','依据已有 APT 索引及来源标签，请核对发行版公告。','依据变化'],
+ ['高权限账户','无法核实','UID 0 账户 1 个 · sudo / wheel 成员条目 0 条','仅本地记录，未覆盖目录服务、主组与实际授权。','未变化'],
+ ['防火墙','无法核实','UFW 活动 · nftables 未活动 · firewalld 不可用','仅服务状态，需另查实际过滤规则及云端策略。','未变化']
+ ].map(([Title,Status,Detail,Advice,Change])=>({Title,Status,Detail,Advice,Change,Previous:Title==='失败登录'?'近 24 小时 · 可见 188 条中有 1 条认证失败':''}))
+ const summary=inspectionRows.map(r=>r.Title+' · '+r.Status).join('\n')
+ const scan={At:now,Rows:inspectionRows,ComparedTo:now-86400000,Redacted:summary}
+ let baseline={...scan,At:now-86400000,ComparedTo:0}
+ backend.PreviewInspection=async()=>({Nonce:'once',Saved:baseline})
+ backend.RunInspection=async(...args)=>{window.inspections.push(args);if(window.holdScan)await new Promise(r=>window.lateScan=r);return scan}
+ backend.RetainInspection=async(...args)=>{window.inspections.push(args);baseline=args[3]?scan:null}
+ backend.CancelInspection=async()=>{window.cancelled=true}
  window.billsChanged=[]
  window.billReads=0
  const billingDate=d=>new Date(Date.UTC(2026,11,15+d)).toISOString().slice(0,10)
@@ -167,11 +184,47 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m63-lock.png')})
+await p.screenshot({path:path.join(output,'m64-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m63-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m64-'+file+'.png')})}
 await snap('overview')
+if(scale===1.5){
+ await p.keyboard.press('Control+k')
+ await p.locator('.dialog input').fill('安全巡检')
+ await p.keyboard.press('Enter')
+}else{
+ await button('安全中心').click()
+ await button('安全巡检').click()
+}
+await button('开始只读巡检').waitFor()
+await snap('security-scope')
+assert.deepEqual(await p.evaluate(()=>window.inspections),[])
+await button('开始只读巡检').click()
+await p.getByText('证据减少',{exact:true}).waitFor()
+await snap('security-audit')
+await p.getByText('对比上次依据').click()
+assert.equal(await p.getByText(/可见 188 条中有 1 条/).isVisible(),true)
+assert.equal(await p.locator('.inspection').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true)
+await button('脱敏预览').click()
+assert.equal(await p.evaluate(()=>window.lastPublic),undefined)
+await button('确认复制').click()
+assert.match(await p.evaluate(()=>window.lastPublic),/失败登录 · 需关注/)
+await button('关闭预览').click()
+await button('加密保存').click()
+await button('确认保存').click()
+await button('返回预览').click()
+await p.getByRole('button',{name:/上次保存/}).click()
+await button('删除已保存结论').click()
+await button('确认删除').click()
+assert.deepEqual(await p.evaluate(()=>window.inspections),[['a','gen','once'],['a','gen','once',true],['a','gen','once',false]])
+await p.evaluate(()=>{window.holdScan=true;window.cancelled=false})
+await button('开始只读巡检').click()
+await button('取消巡检').click()
+await p.evaluate(()=>window.lateScan())
+assert.equal(await p.evaluate(()=>window.cancelled),true)
+assert.equal(await p.locator('.inspection article').count(),0)
+await p.keyboard.press('Escape')
 await p.evaluate(()=>window.fleetMode('demo'))
 await p.locator('button.fleetEntry:visible,button.tab:visible').filter({hasText:'全部主机'}).first().click()
 const fleet=p.locator('.fleet')

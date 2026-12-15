@@ -45,15 +45,17 @@ type Event struct {
 	Result string
 }
 type book struct {
-	Bills     map[string]billRecord `json:",omitempty"`
-	Alerts    AlertConfig
-	Settings  Preferences
-	Transfers []transfer
-	Changes   []Record
-	Shortcuts []Shortcut
-	Favorites []string
-	Hosts     []saved
-	Events    []Event
+	Inspections map[string]inspectionRecord `json:",omitempty"`
+	KeyDates    map[string]int64            `json:",omitempty"`
+	Bills       map[string]billRecord       `json:",omitempty"`
+	Alerts      AlertConfig
+	Settings    Preferences
+	Transfers   []transfer
+	Changes     []Record
+	Shortcuts   []Shortcut
+	Favorites   []string
+	Hosts       []saved
+	Events      []Event
 }
 type vault struct {
 	db  *sql.DB
@@ -201,7 +203,7 @@ func openVault(dir string) (*vault, error) {
 	if v.Settings == (Preferences{}) {
 		v.Settings = defaults()
 	}
-	if !v.Settings.valid() || !v.Alerts.valid() || !validBills(v.Hosts, v.Bills) {
+	if !v.Settings.valid() || !v.Alerts.valid() || !validBills(v.Hosts, v.Bills) || !v.validInspections() {
 		return nil, invalid
 	}
 	ok = true
