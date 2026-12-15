@@ -149,7 +149,7 @@ func TestDesktopLab(t *testing.T) {
 	p.AdminKey = fps["demo"]
 	p.FilesUser = "files"
 	p.FilesKey = fps["files"]
-	if os.Getenv("YAMI_SOCKS") == "1" {
+	if mode != "endurance" && os.Getenv("YAMI_SOCKS") == "1" {
 		hits := fixtureSOCKS(t, &p)
 		defer func() {
 			t.Logf("SOCKS5 fixture connections: %d", hits.Load())
@@ -437,6 +437,30 @@ func TestDesktopLab(t *testing.T) {
 	if _, err = b.Query(id, tokenID, "memory"); err != stale {
 		t.Fatal("stale request accepted")
 	}
+	check(t, b.ConnectExtended(id))
+	extendedView := awaitOnline(t, b, id)
+	check(t, b.EnterFleet(id, extendedView.Token))
+	row := b.FleetSnapshot().Rows[0]
+	if !row.Extended || !row.Fresh || row.Swap == nil || row.At <= 0 || row.DiskAt <= 0 {
+		t.Fatal("extended stream", row)
+	}
+	check(t, b.MeasureSSH(id, row.Connection))
+	if b.FleetSnapshot().Rows[0].Latency <= 0 || b.MeasureSSH(id, row.Connection) == nil {
+		t.Fatal("SSH probe bounds")
+	}
+	check(t, b.Select(id))
+	if _, e := b.Query(id, extendedView.Token, "memory"); e != stale {
+		t.Fatal("old token accepted after fleet")
+	}
+	b.Lock()
+	check(t, b.Unlock())
+	awaitOnline(t, b, id)
+	row2 := b.FleetSnapshot().Rows[0]
+	if row2.Extended || row2.Connection == row.Connection || row2.Swap != nil {
+		t.Fatal("extended consent resumed")
+	}
+	check(t, b.Disconnect(id))
+	t.Log("M6.1 extended stream, explicit SSH timing, switch and lock revocation passed")
 	b.Lock()
 	check(t, b.Unlock())
 	if len(b.State().Tabs) != 0 {

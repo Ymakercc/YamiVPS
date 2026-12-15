@@ -32,7 +32,7 @@ func TestM3Preferences(t *testing.T) {
 	}
 }
 func TestM3Recovery(t *testing.T) {
-	for _, id := range []string{"M2.1", "M3", "M3.1", "M4"} {
+	for _, id := range []string{"M2.1", "M3", "M3.1", "M4", "M5"} {
 		t.Run(id, func(t *testing.T) { testMigration(t, id) })
 	}
 }
@@ -40,7 +40,7 @@ func testMigration(t *testing.T, version string) {
 	b, _ := testBackend(t)
 	root := t.TempDir()
 	b.Lock()
-	b.dir = filepath.Join(root, "Desktop-M5")
+	b.dir = filepath.Join(root, "Desktop-M6")
 	check(t, b.Unlock())
 	old, err := openVault(filepath.Join(root, "Desktop-"+version))
 	check(t, err)
@@ -52,6 +52,21 @@ func testMigration(t *testing.T, version string) {
 	old.close()
 	before, e := os.ReadFile(legacyPath(b.dir, version))
 	check(t, e)
+	if version == "M5" {
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			file := legacyPath(b.dir, version) + suffix
+			check(t, os.WriteFile(file, []byte("pending"), 0600))
+			if b.RestoreConfig(version) != corrupt || len(b.State().Hosts) != 0 {
+				t.Fatal("unsafe source accepted")
+			}
+			check(t, os.Remove(file))
+		}
+		b.verify = func(context.Context) bool { return false }
+		if b.RestoreConfig(version) != denied || len(b.State().Hosts) != 0 {
+			t.Fatal("cancelled import")
+		}
+		b.verify = func(context.Context) bool { return true }
+	}
 	check(t, b.RestoreConfig(version))
 	after, e := os.ReadFile(legacyPath(b.dir, version))
 	check(t, e)

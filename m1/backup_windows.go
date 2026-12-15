@@ -85,7 +85,7 @@ func (x snapshot) restore(d book) (book, error) {
 }
 func backupDir(dir string) string { return filepath.Join(dir, "Backups") }
 func legacyPath(dir, id string) string {
-	if id != "M4" && id != "M3.1" && id != "M3" && id != "M2.1" {
+	if id != "M5" && id != "M4" && id != "M3.1" && id != "M3" && id != "M2.1" {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(dir), "Desktop-"+id, "workspace.db")
@@ -111,7 +111,7 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].At > rows[j].At })
-	for _, id := range []string{"M4", "M3.1", "M3", "M2.1"} {
+	for _, id := range []string{"M5", "M4", "M3.1", "M3", "M2.1"} {
 		if s, e := os.Lstat(legacyPath(b.dir, id)); e == nil && s.Mode().IsRegular() {
 			rows = append(rows, BackupInfo{id, s.ModTime().UnixMilli()})
 		}
@@ -178,6 +178,13 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		st, e := os.Stat(path)
 		if e != nil || st.Size() > 16<<20 || !st.Mode().IsRegular() {
 			return x, corrupt
+		}
+		// A live or interrupted SQLite workspace must be recovered by its
+		// owning version. Do not follow sidecars or run recovery on import.
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) {
+				return x, corrupt
+			}
 		}
 		u := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=trusted_schema(OFF)"}
 		db, e := sql.Open("sqlite", u.String())
@@ -286,6 +293,8 @@ func (b *Backend) RestoreConfig(id string) error {
 		return unavailable
 	}
 	b.epoch++
+	b.isolated = nil
+	b.resume = nil
 	return nil
 }
 func (b *Backend) EnableShortcut(host, id string) error {

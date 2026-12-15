@@ -206,6 +206,7 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 		return "", changed
 	}
 	b.data.Hosts[i].Pin = key
+	delete(b.isolated, id)
 	return fp, b.audit(id, "首次核对", "已保存指纹")
 }
 func (b *Backend) Inspect(id string) (string, error) { return b.inspect(id, "") }
@@ -229,6 +230,14 @@ func (b *Backend) Trust(id, typed string) error {
 	return nil
 }
 func (b *Backend) quarantine(h saved) {
+	if b.isolated == nil {
+		b.isolated = make(map[string]bool)
+	}
+	for _, other := range b.data.Hosts {
+		if other.Address == h.Address && other.Port == h.Port {
+			b.isolated[other.ID] = true
+		}
+	}
 	for id, t := range b.tabs {
 		if t.Address == h.Address && t.Port == h.Port {
 			b.drop(id)

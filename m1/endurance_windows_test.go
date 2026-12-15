@@ -83,6 +83,17 @@ func testEndurance(t *testing.T, b *Backend, p Profile, host string) {
 		gates = append(gates, gate)
 		profile := p
 		profile.Port = gate.port
+		// Each fault-injection gate has its own ephemeral port. Keep the
+		// proxy pinned to exactly that local gate and check it was used.
+		if os.Getenv("YAMI_SOCKS") == "1" {
+			hits := fixtureSOCKS(t, &profile)
+			defer func() {
+				t.Logf("isolated SOCKS5 gate: %d connections", hits.Load())
+				if hits.Load() < 2 {
+					t.Error("proxy gate bypassed")
+				}
+			}()
+		}
 		profile.Name = fmt.Sprintf("local-%d", i)
 		id, e := b.Save(profile)
 		check(t, e)
@@ -160,6 +171,9 @@ func testEndurance(t *testing.T, b *Backend, p Profile, host string) {
 	idle, _ := testBackend(t)
 	idle.now = time.Now
 	defer idle.Lock()
+	if os.Getenv("YAMI_SOCKS") == "1" {
+		fixtureSOCKS(t, &p)
+	}
 	id, e := idle.Save(p)
 	check(t, e)
 	check(t, idle.Trust(id, fingerprint(host)))

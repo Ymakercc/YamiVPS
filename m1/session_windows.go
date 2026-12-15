@@ -14,6 +14,8 @@ import (
 )
 
 type Sample struct {
+	Swap   *SwapUsage `json:",omitempty"`
+	DiskAt int64
 	At     int64
 	CPU    float64
 	Memory float64
@@ -37,13 +39,16 @@ var monitorScript string
 //go:embed scripts/tmux.sh
 var captureScript string
 
+//go:embed scripts/monitor2.sh
+var extendedScript string
+
 var monitor = strings.TrimSpace(monitorScript)
 var panePattern = regexp.MustCompile("^[0-9a-f-]{36}:[0-9]+:[0-9]+:[0-9]+:[$][0-9]+:[0-9]+:%[0-9]+$")
 
 func parseSample(s string, prev counters, now time.Time) (Sample, counters, error) {
 	f := strings.Fields(s)
 	fail := sampleAccessErr
-	if len(f) < 13 || len(f[1]) != 36 || f[0] != "YV1" {
+	if len(s) > 4096 || strings.IndexFunc(s, func(r rune) bool { return r < 32 || r == 127 }) >= 0 || len(f) < 13 || !bootPattern.MatchString(f[1]) || (f[0] != "YV1" && f[0] != "YV2") {
 		return Sample{}, prev, fail
 	}
 	var x [9]uint64
@@ -58,9 +63,30 @@ func parseSample(s string, prev counters, now time.Time) (Sample, counters, erro
 		return Sample{}, prev, fail
 	}
 	c := counters{f[1], x[0], x[1], x[6], x[7], now}
-	a := Sample{At: now.UnixMilli(), CPU: -1, Up: -1, Down: -1, Total: x[2], Size: x[4], Memory: 100 * float64(x[2]-x[3]) / float64(x[2]), Disk: 100 * float64(x[5]) / float64(x[4]), Uptime: x[8], System: strings.Join(f[11:], " ")}
-	if c.boot == prev.boot && !prev.at.IsZero() && c.cpu > prev.cpu && c.idle >= prev.idle {
-		a.CPU = math.Max(0, 100-100*float64(c.idle-prev.idle)/float64(c.cpu-prev.cpu))
+	a := Sample{DiskAt: now.UnixMilli(), At: now.UnixMilli(), CPU: -1, Up: -1, Down: -1, Total: x[2], Size: x[4], Memory: 100 * float64(x[2]-x[3]) / float64(x[2]), Disk: 100 * float64(x[5]) / float64(x[4]), Uptime: x[8], System: strings.Join(f[11:], " ")}
+	if f[0] == "YV2" {
+		if len(f) != 16 {
+			return Sample{}, prev, fail
+		}
+		a.System = strings.Join(f[14:], " ")
+		age, e := strconv.ParseUint(f[13], 10, 16)
+		if e != nil || age > x[8] {
+			return Sample{}, prev, fail
+		}
+		a.DiskAt -= int64(age) * 1000
+		if age > 65 {
+			a.Disk = -1
+		}
+		total, e1 := strconv.ParseUint(f[11], 10, 53)
+		free, e2 := strconv.ParseUint(f[12], 10, 53)
+		if e1 == nil && e2 == nil && free <= total {
+			a.Swap = &SwapUsage{Total: total, Used: total - free}
+		}
+	}
+	if c.boot == prev.boot && !prev.at.IsZero() && now.After(prev.at) && now.Sub(prev.at) <= 10*time.Second {
+		if c.cpu > prev.cpu && c.idle >= prev.idle && c.idle-prev.idle <= c.cpu-prev.cpu {
+			a.CPU = math.Max(0, 100-100*float64(c.idle-prev.idle)/float64(c.cpu-prev.cpu))
+		}
 		dt := now.Sub(prev.at).Seconds()
 		if dt > 0 && c.rx >= prev.rx && c.tx >= prev.tx {
 			a.Down = float64(c.rx-prev.rx) / dt
@@ -74,7 +100,8 @@ func (b *Backend) Connect(id string) error {
 	defer b.mu.Unlock()
 	return b.connect(id, "")
 }
-func (b *Backend) connect(id, boot string) error {
+func (b *Backend) connect(id, boot string) error { return b.startMonitor(id, boot, false) }
+func (b *Backend) startMonitor(id, boot string, extended bool) error {
 	if !b.alive() {
 		return locked
 	}
@@ -83,21 +110,28 @@ func (b *Backend) connect(id, boot string) error {
 		return stale
 	}
 	h := b.data.Hosts[i]
+	if b.isolated[id] {
+		return changed
+	}
 	if h.Pin == "" {
 		return errors.New("首次连接请先核对主机指纹")
 	}
 	if t := b.tabs[id]; t != nil {
 		if t.Status != "已停止" {
+			if extended {
+				return errors.New("请先断开已有会话再启用扩展采集")
+			}
 			b.selectTab(id)
 			return nil
 		}
 		b.drop(id)
 	}
-	if len(b.tabs) >= 5 {
+	if len(b.tabs) >= fleetLimit {
 		return errors.New("请先断开一个会话，当前最多同时打开五台")
 	}
 	ctx, cancel := context.WithCancel(configured(b.ctx, b.data.Settings))
-	t := &tab{Summary: Summary{Token: randomID(), Status: "连接中"}, saved: h, ctx: ctx, stop: cancel}
+	b.nextConnection++
+	t := &tab{extended: extended, connection: b.nextConnection, Summary: Summary{Token: randomID(), Status: "连接中"}, saved: h, ctx: ctx, stop: cancel}
 	b.tabs[id] = t
 	b.selectTab(id)
 	if e := b.audit(id, "连接", "正在核验"); e != nil {
@@ -169,6 +203,10 @@ func (b *Backend) manage(t *tab) {
 			b.mu.Unlock()
 			return
 		}
+		b.nextConnection++
+		t.connection = b.nextConnection
+		t.measuredAt = time.Time{}
+		t.Samples = nil
 		t.Status = "重连中"
 		t.Next = 0
 		b.mu.Unlock()
@@ -177,7 +215,11 @@ func (b *Backend) manage(t *tab) {
 func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 	ctx, cancel := context.WithCancel(t.ctx)
 	defer cancel()
-	ch, e := dial(ctx, t.saved, "query", monitor)
+	script := monitor
+	if t.extended {
+		script = strings.TrimSpace(extendedScript)
+	}
+	ch, e := dial(ctx, t.saved, "query", script)
 	if e != nil {
 		return e, false
 	}
@@ -196,7 +238,12 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 	var bad error
 	for sc.Scan() {
 		now := b.now()
-		a, c, e := parseSample(sc.Text(), prev, now)
+		line := sc.Text()
+		if (t.extended && !strings.HasPrefix(line, "YV2 ")) || (!t.extended && !strings.HasPrefix(line, "YV1 ")) {
+			bad = sampleAccessErr
+			break
+		}
+		a, c, e := parseSample(line, prev, now)
 		if e != nil {
 			bad = e
 			break
@@ -234,6 +281,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		cancel()
 	}
 	e = ch.cmd.Wait()
+	sampled := online
 	online = online && b.now().Sub(first) >= time.Minute
 	if bad != nil {
 		return bad, online
@@ -242,9 +290,19 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		return netErr, online
 	}
 	if e != nil {
-		return ch.failure(), online
+		return monitorFailure(ch.failure(), sampled, ch.cmd.ProcessState.ExitCode(), ch.link), online
 	}
 	return errors.New("采集已结束，请手动重新连接"), online
+}
+
+// Only a previously sampled read-only stream can be retried after a verified
+// proxy EOF. Never promote setup, identity or command errors to network errors.
+func monitorFailure(failure error, sampled bool, exitCode int, link *localLink) error {
+	// Windows OpenSSH can report DWORD(-1) rather than 255 on transport loss.
+	if failure == SSHError && sampled && (exitCode == 255 || exitCode == 0xffffffff) && link != nil && link.upstreamClosed.Load() && !link.failed.Load() {
+		return netErr
+	}
+	return failure
 }
 
 var queries = map[string]string{

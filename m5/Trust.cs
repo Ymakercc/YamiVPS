@@ -71,8 +71,8 @@ static class Trust
         var v=FileVersionInfo.GetVersionInfo(file.Name);
         Version version;
         if(v.ProductName!="YamiVPS" || v.FileDescription!="YamiVPS Desktop" ||
-           !Version.TryParse(v.FileVersion,out version) || version.Revision<0 || version.Major!=5)
-            throw new InvalidDataException("文件不是兼容的 YamiVPS M5 桌面程序。");
+           !Version.TryParse(v.FileVersion,out version) || version.Revision<0 || version.Major!=6)
+            throw new InvalidDataException("文件不是兼容的 YamiVPS M6.1 桌面程序。");
         return version;
     }
 

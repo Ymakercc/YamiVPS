@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m5-dpi/'+scale:'m5-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m61-dpi/'+scale:'m61-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -102,17 +102,99 @@ await p.addInitScript(()=>{
  const data={units:hosts.map((n,i)=>n+'.service loaded '+(i===6?'failed failed':i===7?'inactive dead':'active running')+' '+n).join('\n'),enabled:hosts.map(n=>n+'.service enabled').join('\n'),service:'Id=nginx.service\nDescription=A high performance web server and a reverse proxy server\nActiveState=active\nSubState=running\nMainPID=12409\nUnitFileState=enabled',containers:['api-prod','front-end','postgres-db','redis-cache','worker-prod','metrics-agent'].map((name,i)=>(i+1).toString().repeat(64)+'|'+name+'|'+['node:22-alpine','nginx:stable','postgres:16','redis:7','worker:stable','exporter:latest'][i]+'|'+(i===4?'exited|Exited (0) 2 hours ago|':'running|Up 3 days (healthy)|127.0.0.1:'+[8000,8080,5432,6379,7901,9100][i])).join('\n'),journal:Array.from({length:34},(_,i)=>'2026-12-14T13:56:'+String(i+10)+'+0800    CC-4GB    '+['systemd[1]: Started Daily system checks.','nginx[12409]: Configuration file syntax is ok.','cron[201]: Session closed.','systemd[1]: Finished Log rotation.'][i%4]).join('\n')}
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
+ backend.DesktopState=backend.State
+ window.fleetCalls=0
+ window.probes=[]
+ backend.MeasureSSH=async (id,g)=>window.probes.push([id,g])
+ backend.ConnectExtended=async ()=>{window.loginAttempts++;throw Error('unexpected extended stream')}
+ backend.EnterFleet=async (id,token)=>{
+  if(state.Current!==id||state.Tabs[id].Token!==token)throw Error('stale foreground')
+  state.Current=''
+ }
+ backend.FleetSnapshot=async()=>{
+  window.fleetCalls++
+  return {At:now,Current:state.Current,Locked:state.Locked,Rows:state.Hosts.map((h,i)=>{
+   const active=state.Tabs[h.ID],fresh=active?.Status==='在线'
+   return {ID:h.ID,Occupied:!!active,Extended:fresh,Connection:i+1,Status:active?.Status||'未连接',Fresh:fresh,At:active?now-(fresh?2300:16000):0,
+    DiskAt:now-10000,CPU:fresh?[32,17.8,93,12][i]??3:-1,Memory:fresh?[68,46,72,21][i]??12:-1,Disk:fresh?[42,37,64,47][i]??10:-1,
+    Up:fresh?147456*(i+1):-1,Down:fresh?1353952*(i+1):-1,Swap:fresh?{Used:i?104:1024,Total:1024}:null,
+    MeasuredAt:fresh?now-6000:0,Latency:128+i*11,NextProbe:0}
+  })}
+ }
+ window.fleetMode=mode=>{
+  state.Hosts=hosts.slice()
+  for(const k of Object.keys(state.Tabs))if(!['a','b'].includes(k))delete state.Tabs[k]
+  if(mode==='base'){state.Trust.d='trusted';return}
+  state.Hosts.push(h('e','Frankfurt-02','192.0.2.33','生产环境'),h('f','Tokyo-Dev','192.0.2.88','开发测试'))
+  for(const id of ['c','d','e'])state.Tabs[id]={Token:'g'+id,Status:id==='e'?'等待重连':'在线',Until:0}
+  if(mode==='large')for(let i=6;i<200;i++)state.Hosts.push(h('x'+i,'上海开发环境与测试服务器'.repeat(3)+i,'192.0.2.'+i,'长分组名'.repeat(10)))
+ }
  window.firstRun=()=>{state.Hosts=[];state.Tabs={};state.Current='';state.Trust={};keyring.splice(0)}
  window.go={main:{Backend:backend}};window.runtime={EventsOn:()=>{},EventsEmit:()=>{},ClipboardSetText:async value=>{window.lastPublic=value;return true}}
 })
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m5-lock.png')})
+await p.screenshot({path:path.join(output,'m61-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m5-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m61-'+file+'.png')})}
 await snap('overview')
+await p.evaluate(()=>window.fleetMode('demo'))
+await p.locator('button.fleetEntry:visible,button.tab:visible').filter({hasText:'全部主机'}).first().click()
+const fleet=p.locator('.fleet')
+await fleet.locator('article').nth(5).waitFor()
+await snap('fleet')
+assert.deepEqual(await fleet.locator('article').evaluateAll(nodes=>nodes.slice(0,2).map(a=>a.dataset.host).sort()),['c','e'])
+assert.equal(await p.evaluate(()=>window.loginAttempts),0)
+await p.getByLabel('连接状态筛选').selectOption('正常')
+assert.equal(await fleet.locator('article').count(),3)
+await p.getByLabel('连接状态筛选').selectOption('提醒')
+assert.equal(await fleet.locator('article').count(),2)
+await p.getByLabel('连接状态筛选').selectOption('未观测')
+assert.equal(await fleet.locator('article').count(),1)
+await p.getByLabel('连接状态筛选').selectOption('')
+await button('列表视图').click()
+await snap('fleet-list')
+await p.getByLabel('主机排序').selectOption('CPU')
+assert.equal(await fleet.locator('article').first().getAttribute('data-host'),'c')
+await p.getByLabel('搜索全部主机').fill('Tokyo-Dev')
+assert.equal(await fleet.locator('article').count(),2)
+await fleet.locator('[data-host=f] .jump').click()
+await p.getByRole('dialog',{name:'会话已满'}).waitFor()
+assert.equal(await p.evaluate(()=>window.loginAttempts),0)
+await button('关闭对话框').click()
+await p.getByLabel('搜索全部主机').fill('')
+await button('仅看收藏').click()
+assert.equal(await fleet.locator('article').count(),1)
+await button('仅看收藏').click()
+const fitFleet=async()=>assert.equal(await fleet.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&[...n.querySelectorAll('article')].every(a=>a.scrollWidth<=a.clientWidth+1)),true)
+await fitFleet()
+await p.evaluate(()=>window.fleetMode('large'))
+await fleet.locator('article').nth(199).waitFor()
+await fitFleet()
+await button('卡片视图').click()
+await fitFleet()
+await p.evaluate(()=>window.fleetMode('base'))
+await p.waitForFunction(()=>document.querySelectorAll('.fleet article').length===4)
+assert.deepEqual(await p.evaluate(()=>window.probes),[])
+await fleet.locator('[data-host=a] .detailsBtn').click()
+await button('连接诊断').waitFor()
+p.once('dialog',d=>d.dismiss())
+await button('测量 SSH 耗时').click()
+assert.deepEqual(await p.evaluate(()=>window.probes),[])
+p.once('dialog',d=>d.accept())
+await button('测量 SSH 耗时').click()
+await p.waitForFunction(()=>window.probes.length===1)
+assert.deepEqual(await p.evaluate(()=>window.probes),[['a',1]])
+await fleet.locator('[data-host=d] .detailsBtn').click()
+await button('扩展采集').click()
+await button('连接并启用扩展').waitFor()
+await button('取消').click()
+assert.equal(await p.evaluate(()=>window.loginAttempts),0)
+await fleet.locator('[data-host=a] .jump').click()
+await p.locator('.tab.active').getByText('CC-4GB').waitFor()
+assert.equal(await p.evaluate(()=>window.loginAttempts),0)
 await p.keyboard.press('Control+k')
 await p.locator('.dialog input').fill('安全中心')
 await p.keyboard.press('Enter')

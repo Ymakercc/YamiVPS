@@ -106,6 +106,11 @@ type Summary struct {
 	Progress           string
 }
 type tab struct {
+	extended            bool
+	connection          uint64
+	probeCancel         context.CancelFunc
+	probeAt, measuredAt time.Time
+	latency             int64
 	Summary
 	saved
 	ctx        context.Context
@@ -119,28 +124,32 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
-	checking     bool
-	reviewAgent  bool
-	agentVersion uint64
-	resume       []reconnectTarget
-	lastHost     string
-	mu           sync.Mutex
-	dir          string
-	data         *vault
-	ctx          context.Context
-	cancel       context.CancelFunc
-	epoch        uint64
-	last         time.Time
-	busy         bool
-	active       string
-	tabs         map[string]*tab
-	verify       func(context.Context) bool
-	onLock       func()
-	now          func() time.Time
-	ui           context.Context
+	nextConnection uint64
+	isolated       map[string]bool
+	probes         int
+	checking       bool
+	reviewAgent    bool
+	agentVersion   uint64
+	resume         []reconnectTarget
+	lastHost       string
+	mu             sync.Mutex
+	dir            string
+	data           *vault
+	ctx            context.Context
+	cancel         context.CancelFunc
+	epoch          uint64
+	last           time.Time
+	busy           bool
+	active         string
+	tabs           map[string]*tab
+	verify         func(context.Context) bool
+	onLock         func()
+	now            func() time.Time
+	ui             context.Context
 }
 
 func (b *Backend) revoke(t *tab) {
+	t.cancelProbe()
 	t.cancelWork()
 	if t.terminal != nil {
 		t.terminal.close()
@@ -172,6 +181,7 @@ func (b *Backend) lock() {
 	}
 	b.active = ""
 	b.tabs = nil
+	b.isolated = nil
 	if b.data != nil {
 		b.data.close()
 		b.data = nil
@@ -259,7 +269,7 @@ func (b *Backend) Unlock() error {
 			}
 		}
 	}
-	if b.tabs[last] != nil {
+	if b.tabs[last] != nil || last == "" {
 		b.selectTab(last)
 	}
 	return nil
@@ -287,7 +297,11 @@ func fingerprint(pin string) string {
 	}
 	return ssh.FingerprintSHA256(k)
 }
-func (b *Backend) State() State {
+func (b *Backend) State() State { return b.snapshot(false) }
+
+// Used on desktop transitions. Inactive sessions never need full curves here.
+func (b *Backend) DesktopState() State { return b.snapshot(true) }
+func (b *Backend) snapshot(light bool) State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() {
@@ -312,7 +326,10 @@ func (b *Backend) State() State {
 	}
 	for id, t := range b.tabs {
 		v := t.Summary
-		v.Samples = slices.Clone(t.Samples)
+		v.Samples = nil
+		if !light || id == b.active {
+			v.Samples = slices.Clone(t.Samples)
+		}
 		s.Tabs[id] = v
 	}
 	return s
@@ -369,6 +386,9 @@ func (b *Backend) Save(p Profile) (string, error) {
 		}
 		if !old.sameRoute(p) || old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
+			if old.Address != p.Address || old.Port != p.Port {
+				delete(b.isolated, p.ID)
+			}
 		}
 		b.data.Hosts[i] = h
 	}
@@ -396,6 +416,7 @@ func (b *Backend) Remove(id string) error {
 		return stale
 	}
 	b.drop(id)
+	delete(b.isolated, id)
 	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
 	b.data.Transfers = slices.DeleteFunc(b.data.Transfers, func(j transfer) bool { return j.Host == id })
 	return b.audit(id, "移除本地档案", "完成")
@@ -412,6 +433,11 @@ func (b *Backend) Disconnect(id string) error {
 func (b *Backend) selectTab(id string) {
 	if b.active == id {
 		return
+	}
+	if b.active == "" {
+		for _, t := range b.tabs {
+			t.cancelProbe()
+		}
 	}
 	if t := b.tabs[b.active]; t != nil {
 		b.revoke(t)

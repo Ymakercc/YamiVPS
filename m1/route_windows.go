@@ -143,11 +143,12 @@ func ownsSocket(source, destination int, pid uint32) bool {
 }
 
 type localLink struct {
-	listener *net.TCPListener
-	upstream net.Conn
-	ctx      context.Context
-	stop     context.CancelFunc
-	failed   atomic.Bool
+	listener       *net.TCPListener
+	upstream       net.Conn
+	ctx            context.Context
+	stop           context.CancelFunc
+	failed         atomic.Bool
+	upstreamClosed atomic.Bool
 }
 
 func newLink(ctx context.Context, p Profile) (*localLink, error) {
@@ -191,7 +192,12 @@ func (l *localLink) serve(pid uint32) {
 		cancel := context.AfterFunc(l.ctx, func() { conn.Close() })
 		defer cancel()
 		go func() { _, _ = io.Copy(l.upstream, conn); l.stop() }()
-		_, _ = io.Copy(conn, l.upstream)
+		_, readErr := io.Copy(conn, l.upstream)
+		// A closed upstream looks like a clean loopback EOF to OpenSSH.
+		// Record the transport fact before shutting down the local socket.
+		if l.ctx.Err() == nil && (readErr == nil || errors.Is(readErr, windows.WSAECONNRESET)) {
+			l.upstreamClosed.Store(true)
+		}
 		return
 	}
 }

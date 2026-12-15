@@ -1,5 +1,7 @@
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
+export type FleetRow={ID:string,Status:string,Connection:number,Extended:boolean,Occupied:boolean,Fresh:boolean,Measuring:boolean,At:number,DiskAt:number,MeasuredAt:number,Latency:number,NextProbe:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Swap?:{Total:number,Used:number}|null}
+export type Fleet={Locked:boolean,Current:string,At:number,Rows:FleetRow[]}
 export type Tab={Failure?:string,LastIssue?:string,Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}
 export type Shortcut={Disabled?:boolean,ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}

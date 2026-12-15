@@ -13,10 +13,10 @@ sealed class Installer
     readonly string receipt, previous;
     internal Installer(string local,string menu)
     {
-        Root=Path.Combine(local,"Programs","YamiVPS");
+        Root=Path.Combine(local,"Programs","YamiVPS M6");
         App=Path.Combine(Root,"YamiVPS.exe");
-        Link=Path.Combine(menu,"YamiVPS.lnk");
-        Database=Path.Combine(local,"YamiVPS","Desktop-M5","workspace.db");
+        Link=Path.Combine(menu,"YamiVPS M6.lnk");
+        Database=Path.Combine(local,"YamiVPS","Desktop-M6","workspace.db");
         receipt=Path.Combine(Root,"menu.sha256");
         previous=Path.Combine(Root,"previous.exe");
     }
@@ -61,7 +61,7 @@ sealed class Installer
     void CheckPaths()
     {
         Local(Root); Local(App); Local(previous); Local(receipt); Local(Link);
-        if(File.Exists(previous)) throw new InvalidDataException("发现未清理的上一版，请先按 M5 指南核对并恢复，禁止覆盖。");
+        if(File.Exists(previous)) throw new InvalidDataException("发现未清理的上一版，请先按 M6.1 指南核对并恢复，禁止覆盖。");
     }
     static void Match(string actual,string expected)
     {
@@ -175,7 +175,7 @@ sealed class Installer
         Local(Database);
         foreach(string ext in new[]{"-wal","-shm","-journal"}) {
             Local(Database+ext);
-            if(File.Exists(Database+ext)) throw new InvalidDataException("工作区存在事务文件，请先退出 M5 并核实数据。");
+            if(File.Exists(Database+ext)) throw new InvalidDataException("工作区存在事务文件，请先退出 M6.1 并核实数据。");
         }
         if(!File.Exists(Database)) return null;
         var db=new FileStream(Database,FileMode.Open,FileAccess.Read,FileShare.None);

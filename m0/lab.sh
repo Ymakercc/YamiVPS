@@ -116,6 +116,10 @@ cat >bin/query <<'END'
 set -eu
 export PATH=/bin
 case "$SSH_ORIGINAL_COMMAND" in
+    'export LC_ALL=C SYSTEMD_COLORS=0; printf YV-PONG') printf YV-PONG ;;
+    '# YV2 opt-in:'*)
+        [ "$SSH_ORIGINAL_COMMAND" = "$(cat /bin/monitor2.sh)" ] || exit 77
+        . /bin/monitor2.sh ;;
     'export LC_ALL=C;'*)
         [ "$SSH_ORIGINAL_COMMAND" = "$(cat /bin/monitor.sh)" ] || exit 77
         sleep() {
@@ -154,7 +158,7 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 END
 if [[ ${4:-} == m1 ]]; then
-    cp "$base"/../m1/scripts/{monitor,tmux,memory}.sh bin/
+    cp "$base"/../m1/scripts/{monitor,monitor2,tmux,memory}.sh bin/
 fi
 chmod 755 bin/query
 ssh-keygen -q -t ed25519 -N '' -f etc/host
