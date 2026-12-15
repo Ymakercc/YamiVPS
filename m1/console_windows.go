@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,10 +20,12 @@ type console struct {
 	nonce   string
 	mu      sync.Mutex
 	pc, job windows.Handle
-	writer  *os.File
+	writer  io.WriteCloser
 	buffer  bytes.Buffer
 	closed  bool
 	ended   bool
+	drained bool
+	sending bool // protected by Backend.mu, never wait for a previous input write
 }
 
 func (c *console) close() {
@@ -32,12 +35,19 @@ func (c *console) close() {
 		return
 	}
 	c.closed = true
-	windows.CloseHandle(c.job)
+	if c.job != 0 {
+		windows.CloseHandle(c.job)
+	}
 	go c.writer.Close()
 	c.buffer.Reset()
 }
 func (c *console) drain(r *os.File) {
 	defer r.Close()
+	defer func() {
+		c.mu.Lock()
+		c.drained = true
+		c.mu.Unlock()
+	}()
 	buf := make([]byte, 16384)
 	for {
 		n, e := r.Read(buf)
@@ -239,6 +249,9 @@ func (t *tab) canOpenPane(parent string) bool {
 func (b *Backend) EndTerminal(id, nonce string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.endTerminal(id, nonce)
+}
+func (b *Backend) endTerminal(id, nonce string) {
 	if t := b.tabs[id]; t != nil && t.secondary != nil && t.secondary.nonce == nonce {
 		t.secondary.close()
 		t.secondary = nil
@@ -274,7 +287,7 @@ func (b *Backend) ReadTerminal(id, nonce string) (string, error) {
 		return "", stale
 	}
 	c.mu.Lock()
-	if c.ended && c.buffer.Len() == 0 {
+	if c.ended && c.drained && c.buffer.Len() == 0 {
 		c.mu.Unlock()
 		if t := b.tabs[id]; t.secondary == c {
 			c.close()
@@ -291,12 +304,30 @@ func (b *Backend) ReadTerminal(id, nonce string) (string, error) {
 func (b *Backend) Send(id, nonce, text string) error {
 	b.mu.Lock()
 	c := b.term(id, nonce)
-	if c == nil || len(text) > 8192 {
+	if c == nil || c.sending || len(text) == 0 || len(text) > 8192 || !utf8.ValidString(text) {
 		b.mu.Unlock()
 		return stale
 	}
+	c.mu.Lock()
+	closed := c.closed || c.ended
+	c.mu.Unlock()
+	if closed {
+		b.mu.Unlock()
+		return stale
+	}
+	c.sending = true
 	b.mu.Unlock()
-	if _, e := io.WriteString(c.writer, text); e != nil {
+
+	// Pipe I/O must not hold the workspace lock. Never retry a partial write.
+	n, err := io.WriteString(c.writer, text)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c.sending = false
+	if b.term(id, nonce) != c {
+		return stale
+	}
+	if err != nil || n != len(text) {
+		b.endTerminal(id, nonce)
 		return stale
 	}
 	return nil

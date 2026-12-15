@@ -124,7 +124,7 @@ async function run(key:string){
  if(!watching.value)text.value=''
  try{const result=await bridge().Query(id,token,key);if(alive){watching.value=key==='tmux';text.value=result||'查询完成，无输出'}}catch(e){watching.value=false;text.value='';fail(e)}finally{waiting.value=false}
 }
-defineExpose({run,jump,hasPending:()=>!!(draft.value||request.value||download.value||nonce.value||authenticating.value)})
+defineExpose({run,jump,leaveTerminal:end,hasPending:()=>!!(draft.value||request.value||download.value||nonce.value||authenticating.value)})
 function change(pane:string){
  if(nonce.value&&pane!=='终端'){emit('error','切换前请先结束临时管理');return}
  if(waiting.value||authenticating.value||pane==='内存诊断'&&(!online.value||view.value===pane))return
@@ -155,22 +155,27 @@ async function copy(){
  const value=focused.value?.selection()||(!nonce.value?filtered.value:'')
  if(value&&!await (window as any).runtime.ClipboardSetText(value))emit('error','复制失败')
 }
+let paneGeneration=0
 function endSplit(){
+ secondPane.value?.stop()
  const n=secondary.value;secondary.value='';focus.value=0
  if(n)void bridge().EndTerminal(id,n)
  firstPane.value?.focus()
 }
 function end(){
+ paneGeneration++
+ firstPane.value?.stop()
+ secondPane.value?.stop()
  const n=nonce.value;nonce.value='';secondary.value='';focus.value=0;modal.value=''
  if(n)void bridge().EndTerminal(id,n)
 }
 async function open(){
- const parent=nonce.value,split=modal.value==='split'
+ const generation=paneGeneration,parent=nonce.value,split=modal.value==='split'
  if(split&&!parent)return
  pause();modal.value='';authenticating.value=true
  try{
   const n=split?await bridge().SplitTerminal(id,token,parent,60,24):await bridge().OpenTerminal(id,token,90,25)
-  if(!alive||!online.value||nonce.value!==parent){void bridge().EndTerminal(id,n);return}
+  if(!alive||generation!==paneGeneration||!online.value||nonce.value!==parent){void bridge().EndTerminal(id,n);return}
   if(split){secondary.value=n;focus.value=1}
   else{nonce.value=n;view.value='终端';text.value=''}
  }catch(e){fail(e)}finally{authenticating.value=false}

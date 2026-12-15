@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m41-dpi/'+scale:'m41-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m411-dpi/'+scale:'m411-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -108,10 +108,10 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m41-lock.png')})
+await p.screenshot({path:path.join(output,'m411-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m41-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m411-'+file+'.png')})}
 await snap('overview')
 assert.equal(await p.evaluate(()=>window.memCalls),0)
 await button('内存健康诊断').click()
@@ -296,7 +296,119 @@ for(const [i,c] of [[0,'a'],[1,'b']]){
 }
 await p.waitForTimeout(100)
 assert.deepEqual(await p.evaluate(()=>window.sent.filter(x=>['a','b'].includes(x[1]))),[['p1','a'],['p2','b']])
+// Hold one acknowledgement while the user types, then switch before the host RPC resolves.
+const blockNext=()=>p.evaluate(()=>{
+ const api=window.go.main.Backend
+ window.sent=[];window.ack=null
+ const emit=api.Send
+ api.Send=async(...args)=>{
+  api.Send=emit
+  await emit(...args)
+  await new Promise(resolve=>window.ack=resolve)
+ }
+})
+const enterBurst=async s=>{
+ await p.locator('.pty').first().click()
+ await p.keyboard.type(s)
+ await p.waitForFunction(()=>!!window.ack)
+}
+const inputSent=()=>p.evaluate(()=>window.sent.map(x=>x[1]).join(''))
+const openTestPane=async()=>{
+ await button('临时授权').click()
+ await button('验证并打开终端').click()
+ await p.locator('.pty').first().waitFor()
+}
+// A busy right pane cannot delay input to the left or send a suffix after closing.
+await blockNext()
+await p.locator('.pty').nth(1).click()
+await p.keyboard.type('right')
+await p.waitForFunction(()=>!!window.ack)
+await p.locator('.pty').first().click()
+await p.keyboard.type('left')
+await p.waitForFunction(()=>window.sent.filter(x=>x[0]==='p1').map(x=>x[1]).join('')==='left')
 await button('关闭右侧').click()
+await p.evaluate(()=>window.ack())
+await p.waitForTimeout(50)
+assert.deepEqual(await p.evaluate(()=>window.sent.filter(x=>x[0]==='p2')),[['p2','r']])
+// Cancelling the leave prompt keeps the pending bytes and their original order.
+await blockNext()
+await enterBurst('test-0123456789')
+await p.keyboard.insertText('中文')
+await p.keyboard.press('Enter')
+p.once('dialog',d=>d.dismiss())
+await p.locator('.tab').getByRole('button',{name:'Tokyo-Dev'}).click()
+await p.evaluate(()=>window.ack())
+await p.waitForFunction(()=>window.sent.length>1)
+assert.deepEqual(await p.evaluate(()=>window.sent),[['p1','t'],['p1','est-0123456789中文\r']])
+await p.locator('.pty').first().click()
+await p.keyboard.press('Control+k')
+await p.getByPlaceholder('输入主机、命令或功能名称').waitFor()
+await p.keyboard.press('Escape')
+assert.equal(await inputSent(),'test-0123456789中文\r')
+await blockNext()
+await enterBurst('abc')
+await p.evaluate(()=>{
+ const api=window.go.main.Backend,select=api.Select
+ api.Select=async id=>{
+  api.Select=select
+  await new Promise(resolve=>window.allowSwitch=resolve)
+  await select(id)
+ }
+})
+p.once('dialog',d=>d.accept())
+await p.locator('.tab').getByRole('button',{name:'Tokyo-Dev'}).click()
+await p.waitForFunction(()=>!!window.allowSwitch)
+await p.evaluate(()=>window.ack())
+await p.waitForTimeout(100)
+assert.equal(await inputSent(),'a','unsent input passed to SSH after confirming a host switch')
+await p.evaluate(()=>window.allowSwitch())
+await p.locator('.tab.active').getByText('Tokyo-Dev').waitFor()
+await p.locator('.tab').getByRole('button',{name:'CC-4GB'}).click()
+await p.locator('.tab.active').getByText('CC-4GB').waitFor()
+// Lock and simulated network loss each discard queued input, including Enter.
+await openTestPane()
+await blockNext()
+await enterBurst('lock')
+await p.keyboard.press('Enter')
+await p.locator('.frame [title="锁定工作区"]').click()
+await p.waitForSelector('.lock')
+await p.evaluate(()=>window.ack())
+await button('解锁工作区').click()
+await openTestPane()
+assert.equal(await inputSent(),'l')
+await blockNext()
+await enterBurst('network')
+await p.evaluate(()=>window.setOnline(false))
+await p.locator('.pty').waitFor({state:'detached'})
+await p.evaluate(()=>{window.ack();window.setOnline(true)})
+await openTestPane()
+assert.equal(await inputSent(),'n')
+// A failed write must not be retried or leak the rest of a burst.
+await p.evaluate(()=>{
+ window.sent=[]
+ const api=window.go.main.Backend,send=api.Send
+ api.Send=async(...args)=>{
+  api.Send=send
+  await send(...args)
+  await new Promise(resolve=>window.rejectWrite=resolve)
+  throw Error('test failure')
+ }
+})
+await p.locator('.pty').first().click()
+await p.keyboard.type('failure')
+await p.waitForFunction(()=>!!window.rejectWrite)
+await p.evaluate(()=>window.rejectWrite())
+await p.locator('.pty').waitFor({state:'detached'})
+assert.equal(await inputSent(),'f')
+await p.getByText(/输入结果未知/).first().waitFor()
+await openTestPane()
+await blockNext()
+await enterBurst('x')
+await p.keyboard.insertText('汉'.repeat(2800))
+await p.locator('.pty').waitFor({state:'detached'})
+await p.evaluate(()=>window.ack())
+assert.equal(await inputSent(),'x')
+await openTestPane()
 await p.getByRole('button',{name:/结束管理/}).click()
 await button('服务').click()
 await p.locator('.manager .inspector').waitFor()

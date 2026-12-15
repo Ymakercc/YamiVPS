@@ -90,8 +90,19 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     *) exit 77 ;;
 esac
 printf 'READY_PTY\n'
+count=0
+invalid=0
 while IFS= read -r line; do
-    if [ "$line" = '验收' ]; then printf '已收到中文\n'; fi
+    case "$line" in
+        '验收') printf '已收到中文\n' ;;
+        'BATCH-END')
+            printf 'CHECKED_%d_ERRORS_%d\n' "$count" "$invalid"
+            count=0
+            invalid=0 ;;
+        *)
+            count=$((count+1))
+            if [ "$line" != "row-$count-中文-Alpha09" ]; then invalid=$((invalid+1)); fi ;;
+    esac
 done
 END
     chmod 755 bin/echo-only

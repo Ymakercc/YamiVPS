@@ -8,14 +8,38 @@ const p=defineProps<{id:string,nonce:string,settings:Prefs}>()
 const emit=defineEmits<{failed:[msg:string],active:[]}>()
 const el=ref<HTMLElement>()
 let term:Terminal,fit:FitAddon,observer:ResizeObserver,alive=true,reading=false,timer=0
-let queue=Promise.resolve(),pending=0
-const {id,nonce}=p
-function fail(e:unknown){if(alive){alive=false;emit('failed',String(e))}}
+// A pane owns one in-flight write and one bounded UTF-8 buffer. Never retry a write.
+const {id,nonce}=p,encoder=new TextEncoder()
+let buffered='',pendingBytes=0,sending=false
+function stop(){
+ alive=false
+ buffered='';pendingBytes=0
+ clearInterval(timer)
+ observer?.disconnect()
+}
+function fail(e:unknown){if(alive){stop();emit('failed',String(e))}}
+async function flush(){
+ if(sending||!alive)return
+ sending=true
+ try{
+  while(alive&&buffered){
+   const batch=buffered
+   buffered=''
+   await bridge().Send(id,nonce,batch)
+   if(alive)pendingBytes-=encoder.encode(batch).length
+  }
+ }catch{
+  fail('输入结果未知，已关闭此终端并丢弃待发送内容。请先核实远端状态，避免重复执行。')
+ }finally{sending=false}
+}
 function send(s:string){
- if(!alive)return
- if(pending+s.length>8192){fail('输入积压，已关闭此终端');return}
- pending+=s.length
- queue=queue.then(async()=>{if(alive)await bridge().Send(id,nonce,s)}).catch(fail).finally(()=>pending-=s.length)
+ if(!alive||!s)return
+ if(s.length>8192){fail('单次输入过长，已关闭此终端');return}
+ const bytes=encoder.encode(s).length
+ if(pendingBytes+bytes>8192){fail('输入积压，已关闭此终端并丢弃待发送内容。请核实远端状态。');return}
+ pendingBytes+=bytes
+ buffered+=s
+ void flush()
 }
 async function read(){
  if(!alive||reading)return
@@ -33,13 +57,13 @@ onMounted(()=>{
  fit=new FitAddon();term.loadAddon(fit);term.open(el.value!)
  term.onResize(({cols,rows})=>bridge().Resize(id,nonce,cols,rows))
  term.onData(send)
- term.attachCustomKeyEventHandler(e=>!(e.ctrlKey&&e.key.toLowerCase()==='v'||e.shiftKey&&e.key==='Insert'))
+ term.attachCustomKeyEventHandler(e=>!(e.ctrlKey&&['v','k'].includes(e.key.toLowerCase())||e.shiftKey&&e.key==='Insert'))
  observer=new ResizeObserver(()=>{if(alive)fit.fit()});observer.observe(el.value!);fit.fit();term.focus()
  timer=window.setInterval(read,50)
  }catch(e){fail(e)}
 })
 watch(()=>[p.settings.Font,p.settings.Scrollback],()=>{if(alive){term.options.fontSize=p.settings.Font;term.options.scrollback=p.settings.Scrollback;fit.fit()}})
-onBeforeUnmount(()=>{alive=false;clearInterval(timer);observer?.disconnect();term?.dispose()})
-defineExpose({clear:()=>term.clear(),selection:()=>term.getSelection(),focus:()=>term.focus()})
+onBeforeUnmount(()=>{stop();term?.dispose()})
+defineExpose({stop,clear:()=>term.clear(),selection:()=>term.getSelection(),focus:()=>term.focus()})
 </script>
 <template><div class="pty" ref="el" @focusin="emit('active')" @pointerdown="emit('active')" @paste.capture.prevent.stop @drop.capture.prevent.stop></div></template>

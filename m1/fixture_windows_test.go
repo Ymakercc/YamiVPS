@@ -262,7 +262,24 @@ func TestDesktopLab(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
+	// The remote fixture checks exact content and order. Only its response has CHECKED_.
+	burst := func(lines int, singleKeys bool) {
+		var data strings.Builder
+		for i := 1; i <= lines; i++ {
+			fmt.Fprintf(&data, "row-%d-中文-Alpha09\r", i)
+		}
+		data.WriteString("BATCH-END\r")
+		if singleKeys {
+			for _, r := range data.String() {
+				check(t, b.Send(id, nonce, string(r)))
+			}
+		} else {
+			check(t, b.Send(id, nonce, data.String()))
+		}
+		readUntil(fmt.Sprintf("CHECKED_%d_ERRORS_0", lines))
+	}
 	readUntil("READY_PTY")
+	burst(40, true)
 	b.Resize(id, nonce, 110, 32)
 	primary := nonce
 	deadline := b.State().Tabs[id].Until
@@ -277,6 +294,7 @@ func TestDesktopLab(t *testing.T) {
 		t.Fatal("split authorization crossed")
 	}
 	readUntil("READY_PTY")
+	burst(80, false)
 	check(t, b.Send(id, nonce, "验收\r"))
 	readUntil("已收到中文")
 	if _, e := b.SplitTerminal(id, tokenID, primary, 60, 22); e != denied {
@@ -287,6 +305,8 @@ func TestDesktopLab(t *testing.T) {
 		t.Fatal("closed split still writable")
 	}
 	nonce = primary
+	burst(40, false)
+	t.Log("read-back verified 160 rapid UTF-8 lines across both panes without replay")
 	t.Log("split consent, separate ConPTYs, fixed deadline and pane revocation passed")
 	check(t, b.Send(id, nonce, "验收\r"))
 	readUntil("已收到中文")
@@ -298,7 +318,9 @@ func TestDesktopLab(t *testing.T) {
 	// must expire independently of the five-minute idle timer.
 	nonce, err = b.OpenTerminal(id, tokenID, 90, 25)
 	check(t, err)
-	readUntil("READY_PTY")
+	// Start typing before the fixture has printed its greeting.
+	burst(3, false)
+	t.Log("immediate post-open UTF-8 burst verified")
 	until := b.State().Tabs[id].Until
 	if d := time.Until(time.UnixMilli(until)); d < 9*time.Minute || d > 10*time.Minute {
 		t.Fatalf("unexpected lifetime %v", d)
