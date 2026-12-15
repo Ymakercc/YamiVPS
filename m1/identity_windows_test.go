@@ -29,6 +29,9 @@ func TestM4AgentRegistration(t *testing.T) {
 	if _, e := b.issueIdentity(b.verify, open); e != denied {
 		t.Fatal("cancel accepted")
 	}
+	if events := b.State().History; len(events) == 0 || events[0].Action != "生成密钥" || events[0].Result != "未通过本机验证" {
+		t.Fatal("missing denied enrollment audit")
+	}
 	if keys, e := ring.List(); e != nil || len(keys) != 0 {
 		t.Fatal("unexpected enrollment")
 	}

@@ -11,6 +11,7 @@ type CheckItem struct {
 	OK            bool
 }
 type PreflightReport struct {
+	Failure                      string
 	Route, Endpoint, Fingerprint string
 	Checks                       []CheckItem
 	Ready, Conflict              bool
@@ -61,6 +62,7 @@ func (b *Backend) Preflight(p Profile) (PreflightReport, error) {
 	errKeyOK := err == nil
 	result.Ready = true
 	if err != nil {
+		result.Failure = issueCode(err)
 		result.add("网络路径", err.Error(), false)
 	} else {
 		result.add("网络路径", "已收到 SSH 主机公钥", true)

@@ -216,11 +216,16 @@ func (b *Backend) openPane(id, token, parent string, cols, rows int) (string, er
 	defer b.mu.Unlock()
 	b.busy = false
 	if b.match(id, token) != t || b.epoch != epoch || !t.canOpenPane(parent) || !ok || ctx.Err() != nil {
+		if !ok && b.epoch == epoch && b.match(id, token) == t {
+			t.LastIssue = issueCode(denied)
+			_ = b.audit(id, "临时管理", "未通过本机验证")
+		}
 		if ch != nil {
 			ch.cleanup()
 		}
 		return "", denied
 	}
+	t.LastIssue = issueCode(err)
 	if err != nil {
 		return "", err
 	}

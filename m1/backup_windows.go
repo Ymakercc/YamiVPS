@@ -85,7 +85,7 @@ func (x snapshot) restore(d book) (book, error) {
 }
 func backupDir(dir string) string { return filepath.Join(dir, "Backups") }
 func legacyPath(dir, id string) string {
-	if id != "M3.1" && id != "M3" && id != "M2.1" {
+	if id != "M4" && id != "M3.1" && id != "M3" && id != "M2.1" {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(dir), "Desktop-"+id, "workspace.db")
@@ -111,7 +111,7 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].At > rows[j].At })
-	for _, id := range []string{"M3.1", "M3", "M2.1"} {
+	for _, id := range []string{"M4", "M3.1", "M3", "M2.1"} {
 		if s, e := os.Lstat(legacyPath(b.dir, id)); e == nil && s.Mode().IsRegular() {
 			rows = append(rows, BackupInfo{id, s.ModTime().UnixMilli()})
 		}

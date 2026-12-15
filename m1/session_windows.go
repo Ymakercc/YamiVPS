@@ -42,7 +42,7 @@ var panePattern = regexp.MustCompile("^[0-9a-f-]{36}:[0-9]+:[0-9]+:[0-9]+:[$][0-
 
 func parseSample(s string, prev counters, now time.Time) (Sample, counters, error) {
 	f := strings.Fields(s)
-	fail := errors.New("不支持该采样格式，请检查权限与 Linux 工具")
+	fail := sampleAccessErr
 	if len(f) < 13 || len(f[1]) != 36 || f[0] != "YV1" {
 		return Sample{}, prev, fail
 	}
@@ -140,6 +140,7 @@ func (b *Backend) manage(t *tab) {
 			pause = 0
 		}
 		t.Message = err.Error()
+		t.Failure = issueCode(err)
 		if err == changed {
 			b.quarantine(t.saved)
 			_ = b.audit(t.ID, "指纹异常", "已停止")
@@ -220,6 +221,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		t.boot = c.boot
 		t.Status = "在线"
 		t.Message = ""
+		t.Failure = ""
 		t.Next = 0
 		online = true
 		t.Samples = append(t.Samples, a)
@@ -285,6 +287,7 @@ func (b *Backend) finish(t *tab, token, action string, err error) error {
 	if b.match(t.ID, token) != t {
 		return stale
 	}
+	t.LastIssue = issueCode(err)
 	status := "成功"
 	if err != nil {
 		status = "未完成"
@@ -353,7 +356,7 @@ func execute(t *tab, cmd string) (string, error) {
 			return "", ch.failure()
 		}
 		if out.buf.Len() == 0 {
-			return "", errors.New("查询失败，可能缺少权限或对应工具")
+			return "", queryAccessErr
 		}
 	}
 	text := strings.ToValidUTF8(out.buf.String(), "�")

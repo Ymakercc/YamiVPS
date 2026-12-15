@@ -85,7 +85,7 @@ func request(ctx context.Context, h saved, cmd string, admin bool) (string, erro
 		if v := ch.failure(); v != SSHError {
 			return "", v
 		}
-		return "", errors.New("请求未完成，请检查主机工具和账户权限。不会自动提权")
+		return "", unitAccessErr
 	}
 	if out.buf.Len() >= out.n {
 		return "", errors.New("输出超过 256 KiB，请缩小查询范围")

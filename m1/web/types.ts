@@ -1,6 +1,6 @@
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
-export type Tab={Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
+export type Tab={Failure?:string,LastIssue?:string,Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}
 export type Shortcut={Disabled?:boolean,ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}
 export type Transfer={ID:string,Host:string,Name:string,Size:number,At:number,Upload:boolean}
@@ -14,7 +14,7 @@ export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,T
 export const blank=():Host=>({SOCKS:false,ProxyPort:0,ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})
 export type PublicIdentity={Fingerprint:string,Algorithm:string,PublicKey:string}
 export type Setup={OpenSSH:boolean,Agent:boolean,Detail:string,Keys:PublicIdentity[]}
-export type Report={Ready:boolean,Conflict:boolean,Route:string,Endpoint:string,Fingerprint:string,Checks:{Label:string,Detail:string,OK:boolean}[]}
+export type Report={Failure?:string,Ready:boolean,Conflict:boolean,Route:string,Endpoint:string,Fingerprint:string,Checks:{Label:string,Detail:string,OK:boolean}[]}
 export const routeName=(h:Host)=>h.SOCKS?'SOCKS5 · 127.0.0.1:'+h.ProxyPort:'直连'
 export const bridge=()=> (window as any).go.main.Backend
 export const native=()=> (window as any).runtime

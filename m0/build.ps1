@@ -85,10 +85,12 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $mod=Join-Path $scratch.FullName 'probe.mod'
         Copy-Item -LiteralPath go.mod -Destination $mod
         Copy-Item -LiteralPath go.sum -Destination (Join-Path $scratch.FullName 'probe.sum')
-        go mod edit "-modfile=$mod" "-replace=github.com/wailsapp/wails/v2=$fork"
+        # go version -m embeds replacement paths even with -trimpath.
+        $replacementPath="./build/$($scratch.Name)/wails"
+        go mod edit "-modfile=$mod" "-replace=github.com/wailsapp/wails/v2=$replacementPath"
         if ($LASTEXITCODE) {throw 'Staging failed'}
         $flags += "-modfile=$mod"
-        if ($Desktop) { $flags += '-ldflags=-H=windowsgui -X=main.hardened=1' }
+        if ($Desktop) { $flags += '-ldflags=-H=windowsgui -s -w -X=main.hardened=1' }
         else { $flags += '-ldflags=-X=main.hardened=1' }
     }
     $binary=Join-Path $build.FullName $name
@@ -97,9 +99,27 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $binary=Join-Path $build.FullName 'YamiVPS-M4.1.1.exe'
-        go build @flags -o $binary ./m1
+        $binary=Join-Path $build.FullName 'YamiVPS-M5.exe'
+        $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        $stamp=Join-Path $scratch.FullName 'stamp.exe'
+        & $compiler /nologo /platform:x64 /optimize+ "/out:$stamp" /utf8output /codepage:65001 (Resolve-Path 'm5/Stamp.cs').Path
+        if ($LASTEXITCODE) {throw 'Version resource build failed'}
+        $object=Join-Path $scratch.FullName 'app.syso'
+        & $stamp $object
+        if ($LASTEXITCODE) {throw 'Version resource failed'}
+        # Keep generated COFF objects out of the source tree and concurrent test builds.
+        $appSource=New-Item -ItemType Directory -Path (Join-Path $scratch.FullName 'desktop')
+        $assets=New-Item -ItemType Directory -Path (Join-Path $appSource.FullName 'web')
+        Copy-Item -Path 'm1/*.go' -Destination $appSource.FullName
+        Copy-Item -LiteralPath 'm1/scripts' -Destination $appSource.FullName -Recurse
+        Copy-Item -LiteralPath 'm1/web/dist' -Destination $assets.FullName -Recurse
+        Copy-Item -LiteralPath $object -Destination $appSource.FullName
+        go build @flags -o $binary "./build/$($scratch.Name)/desktop"
         if ($LASTEXITCODE) {throw 'Desktop build failed'}
+        $metadata=go version -m $binary | Select-Object -Skip 1
+        if($LASTEXITCODE -or !$metadata -or $metadata -match '(?i)[a-z]:[\\/]'){throw 'Unexpected desktop build metadata'}
+        $version=(Get-Item -LiteralPath $binary).VersionInfo
+        if($version.ProductName -ne 'YamiVPS' -or $version.FileVersion -ne '5.0.0.0'){throw 'Invalid version resource'}
         & $binary --smoke | Out-Null
         if ($LASTEXITCODE) {throw 'Desktop locked-window smoke failed'}
         Get-FileHash $binary | Format-List Hash,Path

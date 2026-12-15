@@ -158,8 +158,12 @@ func (b *Backend) PrepareAction(id, token string, r Intent) (Approval, error) {
 	if ctx.Err() != nil {
 		e = cancelled
 	}
+	t.LastIssue = issueCode(e)
 	if e != nil {
 		t.cancelWork()
+		if e == denied {
+			_ = b.audit(id, "变更授权", "未通过本机验证")
+		}
 		if e == changed {
 			b.quarantine(t.saved)
 			_ = b.audit(id, "变更授权", "指纹异常")

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
-import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,RefreshCw,ShieldAlert} from '@lucide/vue'
+import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,ShieldAlert} from '@lucide/vue'
 import {blank,bridge,native,routeName,type Report,commands,date,type Host,type State} from './types'
 import Onboarding from './Onboarding.vue'
+import SafetyCenter from './SafetyCenter.vue'
 import Preferences from './Preferences.vue'
 import Grip from './Grip.vue'
 import {defaults,type Prefs,type ViewCache} from './types'
@@ -66,7 +67,7 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['添加服务器','密钥管理','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 const keyPending=ref(false)
 const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
@@ -127,7 +128,7 @@ function show(name:string,h?:Host){
  if(keyPending.value)return
  close();cursor.value=0;modal.value=name
  if(h)target.value={...h}
- if(name==='添加服务器'||name==='编辑服务器'||name==='安全中心'){
+ if(name==='添加服务器'||name==='编辑服务器'){
   draft.value=h?{...h}:blank();keyNotice.value='正在检测SSH 密钥代理…'
   const g=generation
   bridge().Keys().then((v:string[])=>{if(g!==generation)return;keys.value=v||[];keyNotice.value=v?.length?'已找到 '+v.length+' 个可用公钥':'SSH 密钥代理中没有可用密钥'}).catch((e:unknown)=>{if(g===generation)keyNotice.value=String(e)})
@@ -199,9 +200,9 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M4 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M5 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M4.1.1 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M5 本机测试版</small>
 </section>
 <template v-else>
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -250,15 +251,16 @@ onMounted(()=>{
     <p>{{hosts.length?'双击左侧主机，或使用 Ctrl + K 快速查找。':'使用 SSH 密钥连接 Linux 主机，首次连接前会核对主机指纹。'}}</p>
     <button v-if="hosts.length" class="primary" @click="show('快速查找')"><Search/>查找服务器</button>
     <button v-else class="primary" @click="show('接入向导')"><Plus/>开始接入</button>
+    <button v-if="!hosts.length" class="text" @click="show('接入帮助')">接入帮助</button>
     <button v-if="!hosts.length" class="text" @click="show('迁移旧版配置')">从旧版迁移</button>
     <button class="text" @click="show('密钥管理')"><KeyRound/>检查本机密钥</button>
    </div>
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M4.1.1 测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M5 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
- <section class="dialog" :class="{setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
+ <section class="dialog" :class="{safetyDialog:['安全中心','连接诊断','接入帮助'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
  <Onboarding v-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
@@ -310,6 +312,7 @@ onMounted(()=>{
  <template v-else-if="modal==='服务器选项'">
   <div class="details">{{target.Name}}<small>{{target.User}}@{{target.Address}} · {{target.Port}} · {{routeName(target)}}</small></div>
   <button class="item" @click="open(target)"><ArrowRight/>连接服务器</button>
+  <button class="item" @click="show('连接诊断',target)"><ShieldCheck/>连接诊断</button>
   <button class="item" @click="show('接入向导',target)"><KeyRound/>身份与密钥</button>
   <button class="item" @click="show('编辑服务器',target)"><Pencil/>编辑档案</button>
   <button class="item" @click="star(target);close()"><Star/>{{target.Favorite?'取消收藏':'添加到收藏'}}</button>
@@ -333,16 +336,7 @@ onMounted(()=>{
   <div class="details">{{target.Name}} · {{target.Address}}:{{target.Port}}<small>原 ED25519 指纹</small><code>{{state?.Trust[target.ID]}}</code></div>
   <div class="actions"><button @click="native().ClipboardSetText(state?.Trust[target.ID])"><Copy/>复制原指纹</button><button @click="close">关闭</button></div>
  </template>
- <template v-else-if="modal==='安全中心'">
-  <div class="details"><ShieldCheck/> 本机验证已启用 <small>闲置 {{settings.Idle}} 分钟后锁定，临时管理最长 10 分钟。切换主机即撤销权限。</small></div>
-  <button class="line" @click="show('密钥管理')"><KeyRound/>密钥管理</button>
-  <h3>Windows SSH Agent</h3><p>{{keyNotice}}</p>
-  <code v-for="k in keys" :key="k">{{k}}</code>
-  <h3>已信任的服务器</h3>
-  <p v-if="!hosts.some(h=>state?.Trust[h.ID])">尚未信任任何主机。</p>
-  <template v-for="h in hosts" :key="h.ID"><div v-if="state?.Trust[h.ID]" class="details">{{h.Name}} · {{h.Address}}<code>{{state.Trust[h.ID]}}</code></div></template>
-  <button class="line" @click="show('安全中心')"><RefreshCw/>重新检测</button>
- </template>
+ <SafetyCenter v-else-if="state&&['安全中心','连接诊断','接入帮助'].includes(modal)" :key="modal" :state="state" :initial="modal" :selected="target.ID||live?.ID||selected" @open="show"/>
  <Preferences v-else-if="modal==='设置'||modal==='迁移旧版配置'" :migrate="modal==='迁移旧版配置'" :settings="settings" @security="show('安全中心')" @changed="override=undefined;close();refresh()"/>
  <template v-else-if="modal==='连接历史'">
   <h3>操作记录</h3>

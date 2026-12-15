@@ -148,7 +148,7 @@ func candidate(ctx context.Context, h saved) (string, error) {
 		_ = client.Close()
 	}
 	if !errors.Is(err, stopHere) || pin == "" || ctx.Err() != nil {
-		return "", errors.New("未能取得 ED25519 主机公钥。请检查地址、端口及算法支持")
+		return "", keyExchangeErr
 	}
 	return pin, nil
 }
@@ -260,6 +260,9 @@ func (c *channel) failure() error {
 		}
 	}
 	if strings.Contains(msg, "permission denied") || strings.Contains(msg, "signing failed") {
+		if c.cmd != nil && c.cmd.ProcessState != nil {
+			return permissionFailure(c.cmd.ProcessState.ExitCode())
+		}
 		return authErr
 	}
 	for _, s := range []string{"connection timed out", "connection reset", "connection refused", "network is unreachable", "broken pipe", "connection timed out during banner exchange", "no route to host", "connection closed by ", "not responding"} {

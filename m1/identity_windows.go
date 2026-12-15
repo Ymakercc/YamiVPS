@@ -176,6 +176,11 @@ func (b *Backend) issueIdentity(confirm func(context.Context) bool, open func(co
 	defer cancel()
 	defer func() { b.mu.Lock(); b.busy = false; b.mu.Unlock() }()
 	if !confirm(ctx) || ctx.Err() != nil {
+		b.mu.Lock()
+		if b.alive() && epoch == b.epoch {
+			_ = b.audit("", "生成密钥", "未通过本机验证")
+		}
+		b.mu.Unlock()
 		return none, denied
 	}
 	pipe, e := open(ctx)

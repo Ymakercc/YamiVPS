@@ -13,4 +13,5 @@ try {
     go test -tags production -count=1 ./m1
     if($LASTEXITCODE){throw 'desktop tests failed'}
     & .\m0\build.ps1 -Desktop
+    & .\m5\build.ps1
 } finally {Pop-Location}
