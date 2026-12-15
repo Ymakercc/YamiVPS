@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m62-dpi/'+scale:'m62-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m63-dpi/'+scale:'m63-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -103,6 +103,25 @@ await p.addInitScript(()=>{
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
  backend.DesktopState=backend.State
+ window.billsChanged=[]
+ window.billReads=0
+ const billingDate=d=>new Date(Date.UTC(2026,11,15+d)).toISOString().slice(0,10)
+ const bills=[
+ ['b','Pacific Compute','东京','USD','12.00',1,-2],
+ ['a','Northstar Cloud','洛杉矶','USD','30.00',3,3],
+ ['c','Meridian','新加坡','CNY','50.00',1,7],
+ ['e','Northstar Cloud','法兰克福','USD','120.00',12,15]
+ ].map(([ID,Provider,Region,Currency,Amount,Months,Days])=>({ID,Provider,Region,Currency,Amount,Months,Days,Due:billingDate(Days),Zone:'Asia/Shanghai',Route:'',Purchase:'',Next:ID==='a'?'2027-03-18':'2027-01-13'}))
+ backend.Billing=async(month,provider,code)=>{
+  window.billReads++
+  const filtered=bills.filter(r=>(!provider||r.Provider===provider)&&(!code||r.Currency===code))
+  return {Digits:{USD:2,CNY:2,JPY:0,KWD:3},Providers:['Northstar Cloud','Pacific Compute','Meridian'],Available:['d','f'],Summary:{},Revisions:Object.fromEntries(state.Hosts.map(h=>[h.ID,h.ID+'-rev'])),Bills:filtered,Missing:0,Free:0,PendingReview:0,
+   Totals:[{Currency:'CNY',Monthly:'50.00',Annual:'600.00',Due:'50.00',Overdue:'0.00',Count:1},{Currency:'USD',Monthly:provider?'20.00':'32.00',Annual:provider?'240.00':'384.00',Due:'150.00',Overdue:provider?'0.00':'12.00',Count:provider?2:3}].filter(t=>filtered.some(r=>r.Currency===t.Currency))}
+ }
+ backend.SaveBill=async(id,rev,raw)=>window.billsChanged.push(['save',id,rev,JSON.parse(raw).Due])
+ backend.RenewBill=async(id,rev,date)=>window.billsChanged.push(['renew',id,rev,date])
+ backend.PreviewRestore=async()=>({Revision:'r',IncludesBills:false,Current:4,Incoming:0})
+ backend.DismissDue=async()=>{}
  window.eventActions=[]
  const entries=[
   ['a','disk',3,'根分区 96.2% · ≥85% 持续 120 秒 · ≥95% 持续 60 秒为严重',90],
@@ -148,16 +167,59 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m62-lock.png')})
+await p.screenshot({path:path.join(output,'m63-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m62-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m63-'+file+'.png')})}
 await snap('overview')
 await p.evaluate(()=>window.fleetMode('demo'))
 await p.locator('button.fleetEntry:visible,button.tab:visible').filter({hasText:'全部主机'}).first().click()
 const fleet=p.locator('.fleet')
 await fleet.locator('article').nth(5).waitFor()
 await snap('fleet')
+assert.equal(await p.evaluate(()=>window.billReads),0)
+await button('费用与到期').click()
+const costs=p.locator('.costDialog')
+const fitBills=async()=>assert.equal(await costs.locator('.dialogbody').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+await costs.locator('[data-bill]').nth(3).waitFor()
+await fitBills()
+await snap('billing')
+await p.getByLabel('按币种筛选').selectOption('USD')
+await p.getByLabel('按服务商筛选').selectOption('Northstar Cloud')
+await costs.getByText('20.00',{exact:true}).waitFor()
+assert.equal(await costs.locator('[data-bill]').count(),2)
+await costs.locator('[data-bill=a]').getByText('登记续费').click()
+await fitBills()
+assert.equal(await p.getByLabel('新到期日',{exact:true}).inputValue(),'2027-03-18')
+await snap('renew')
+p.once('dialog',d=>d.dismiss())
+await button('确认新到期日').click()
+assert.deepEqual(await p.evaluate(()=>window.billsChanged),[])
+await p.getByLabel('新到期日',{exact:true}).fill('2027-03-21')
+p.once('dialog',d=>d.accept())
+await button('确认新到期日').click()
+await costs.locator('[data-bill]').nth(3).waitFor()
+await button('登记账单').click()
+await p.getByLabel('关联主机').selectOption('f')
+await p.getByLabel('下一到期日').fill('2028-02-29')
+await fitBills()
+await snap('bill-form')
+p.once('dialog',d=>d.accept())
+await button('保存账单').click()
+await costs.locator('[data-bill]').nth(3).waitFor()
+assert.deepEqual(await p.evaluate(()=>window.billsChanged),[['renew','a','a-rev','2027-03-21'],['save','f','f-rev','2028-02-29']])
+assert.equal(await p.evaluate(()=>window.loginAttempts),0)
+await button('登记账单').click()
+await costs.getByLabel('服务商',{exact:true}).fill('UnsavedBillingSentinel')
+await button('立即锁定工作区').click()
+await p.waitForSelector('.lock')
+assert.equal(await p.locator('.costDialog').count(),0)
+assert.equal(await p.evaluate(()=>JSON.stringify([localStorage,sessionStorage]).includes('UnsavedBillingSentinel')),false)
+await button('解锁工作区').click()
+await button('费用与到期').click()
+await button('登记账单').click()
+assert.equal(await costs.getByLabel('服务商',{exact:true}).inputValue(),'')
+await button('关闭对话框').click()
 await button('事件中心').click()
 const center=p.locator('.alertDialog')
 await center.locator('article').nth(2).waitFor()
@@ -432,6 +494,7 @@ await p.getByTitle('设置',{exact:true}).click()
 await snap('preferences')
 await button('备份与恢复').click()
 await button('选择恢复').click()
+await p.getByText(/此备份不含账单/).waitFor()
 await snap('backup')
 await button('取消').click()
 await button('偏好设置').click()

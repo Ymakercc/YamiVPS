@@ -22,6 +22,7 @@ type FleetRow struct {
 	Swap                                       *SwapUsage
 }
 type Fleet struct {
+	Due        DueSummary
 	AlertCount int
 	Locked     bool
 	Current    string
@@ -37,7 +38,7 @@ func (b *Backend) FleetSnapshot() Fleet {
 		return Fleet{Locked: true}
 	}
 	now := b.now()
-	f := Fleet{AlertCount: b.alertCount(), Current: b.active, At: now.UnixMilli(), Rows: make([]FleetRow, 0, len(b.data.Hosts))}
+	f := Fleet{Due: b.billing.summary, AlertCount: b.alertCount(), Current: b.active, At: now.UnixMilli(), Rows: make([]FleetRow, 0, len(b.data.Hosts))}
 	facts := map[string]int{}
 	for _, i := range b.alerts.recent {
 		if i.Rule == "oom" && i.Action == "新增" && !i.Ack {

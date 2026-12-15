@@ -81,6 +81,7 @@ func normalizeEndpoint(p Profile) (Profile, error) {
 }
 
 type State struct {
+	Due        DueSummary
 	AlertCount int
 	Settings   Preferences
 	Favorites  []string
@@ -131,6 +132,7 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	billing        billingSession
 	alerts         alertStore
 	nextConnection uint64
 	isolated       map[string]bool
@@ -170,6 +172,7 @@ func (b *Backend) revoke(t *tab) {
 	t.Until = 0
 }
 func (b *Backend) lock() {
+	b.billing = billingSession{}
 	b.alerts = alertStore{}
 	b.epoch++
 	if b.cancel != nil {
@@ -271,6 +274,7 @@ func (b *Backend) Unlock() error {
 	if e := b.audit("", "解锁", "通过"); e != nil {
 		return e
 	}
+	b.refreshBills(b.now(), true)
 	resume, last := b.resume, b.lastHost
 	b.resume = nil
 	b.lastHost = ""
@@ -319,7 +323,7 @@ func (b *Backend) snapshot(light bool) State {
 	if !b.alive() {
 		return State{Locked: true}
 	}
-	s := State{AlertCount: b.alertCount(), Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	s := State{Due: b.billing.summary, AlertCount: b.alertCount(), Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
 	for i := range s.Changes {
 		r := &s.Changes[i]
 		if n := b.index(r.Host); n < 0 || binding(b.data.Hosts[n]) != r.Signature {
@@ -403,11 +407,19 @@ func (b *Backend) Save(p Profile) (string, error) {
 			}
 			if old.Address != p.Address || old.Port != p.Port {
 				delete(b.isolated, p.ID)
+				if r, ok := b.data.Bills[p.ID]; ok {
+					r.Review = true
+					b.data.Bills[p.ID] = r
+				}
 			}
 		}
 		b.data.Hosts[i] = h
 	}
-	return h.ID, b.audit(h.ID, "保存档案", "完成")
+	if err := b.audit(h.ID, "保存档案", "完成"); err != nil {
+		return "", err
+	}
+	b.invalidateBills()
+	return h.ID, nil
 }
 func (b *Backend) drop(id string) {
 	if t := b.tabs[id]; t != nil {
@@ -423,7 +435,14 @@ func (b *Backend) drop(id string) {
 		b.epoch++
 	}
 }
-func (b *Backend) Remove(id string) error {
+func (b *Backend) Remove(id string) error { return b.removeHost(id, "") }
+func (b *Backend) RemoveReviewed(id, rev string) error {
+	if rev == "" {
+		return stale
+	}
+	return b.removeHost(id, rev)
+}
+func (b *Backend) removeHost(id, rev string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() {
@@ -433,12 +452,21 @@ func (b *Backend) Remove(id string) error {
 	if i < 0 {
 		return stale
 	}
+	_, has := b.data.Bills[id]
+	if b.busy || (rev != "" || has) && rev != b.billVersion("remove:"+id) {
+		return billConflict
+	}
+	delete(b.data.Bills, id)
 	b.drop(id)
 	b.forgetAlerts(id)
 	delete(b.isolated, id)
 	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
 	b.data.Transfers = slices.DeleteFunc(b.data.Transfers, func(j transfer) bool { return j.Host == id })
-	return b.audit(id, "移除本地档案", "完成")
+	if err := b.audit(id, "移除本地档案", "完成"); err != nil {
+		return err
+	}
+	b.invalidateBills()
+	return nil
 }
 func (b *Backend) Disconnect(id string) error {
 	b.mu.Lock()

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +19,7 @@ import (
 
 // Portable between installations under the same Windows account only.
 type snapshot struct {
+	Bills       map[string]billRecord `json:",omitempty"`
 	GlobalRules Rules
 	HostRules   map[string]Rules
 	Version     int
@@ -54,7 +58,7 @@ func snapshotOf(d book) snapshot {
 	return x
 }
 func (x snapshot) restore(d book) (book, error) {
-	if x.Version != 1 || !x.Settings.valid() || len(x.Hosts) > 200 || len(x.Shortcuts) > 100 || len(x.Favorites) > len(queries) {
+	if (x.Version != 1 && x.Version != 2) || x.Version == 1 && x.Bills != nil || x.Version == 2 && len(x.Bills) == 0 || !x.Settings.valid() || len(x.Hosts) > 200 || len(x.Shortcuts) > 100 || len(x.Favorites) > len(queries) {
 		return book{}, corrupt
 	}
 	d.Alerts = AlertConfig{Global: x.GlobalRules, Hosts: x.HostRules}
@@ -62,6 +66,7 @@ func (x snapshot) restore(d book) (book, error) {
 		return book{}, corrupt
 	}
 	d.Settings = x.Settings
+	prior := d.Hosts
 	d.Hosts = nil
 	seen := map[string]bool{}
 	for _, p := range x.Hosts {
@@ -71,6 +76,30 @@ func (x snapshot) restore(d book) (book, error) {
 		}
 		seen[p.ID] = true
 		d.Hosts = append(d.Hosts, saved{Profile: p})
+	}
+	if x.Version == 2 {
+		d.Bills = maps.Clone(x.Bills)
+	} else if len(d.Bills) > 0 {
+		d.Bills = maps.Clone(d.Bills)
+		incoming := map[string]Profile{}
+		for _, h := range d.Hosts {
+			incoming[h.ID] = h.Profile
+		}
+		for id := range d.Bills {
+			if !seen[id] {
+				return book{}, errors.New("备份缺少有关联账单的主机，已停止恢复。请先单独备份并处理这些账单")
+			}
+		}
+		for _, old := range prior {
+			h := incoming[old.ID]
+			if r, ok := d.Bills[old.ID]; ok && (h.Address != old.Address || h.Port != old.Port) {
+				r.Review = true
+				d.Bills[old.ID] = r
+			}
+		}
+	}
+	if !validBills(d.Hosts, d.Bills) {
+		return book{}, corrupt
 	}
 	for id := range x.HostRules {
 		if !seen[id] {
@@ -129,9 +158,14 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 	}
 	return rows, nil
 }
-func writeSnapshot(dir string, d book) (string, error) {
+func writeSnapshot(dir string, d book) (string, error) { return writeBackup(dir, d, false) }
+func writeBackup(dir string, d book, include bool) (string, error) {
 	id := randomID()
 	x := snapshotOf(d)
+	if include && len(d.Bills) > 0 {
+		x.Version = 2
+		x.Bills = maps.Clone(d.Bills)
+	}
 	if _, e := x.restore(book{}); e != nil {
 		return "", e
 	}
@@ -172,7 +206,11 @@ func writeSnapshot(dir string, d book) (string, error) {
 		_ = os.Remove(file)
 		return "", corrupt
 	}
-	if _, e = readSnapshot(dir, id); e != nil {
+	verified, e := readSnapshot(dir, id)
+	if e != nil || verified.Version != x.Version || !reflect.DeepEqual(verified.Bills, x.Bills) {
+		return "", corrupt
+	}
+	if _, e = verified.restore(book{}); e != nil {
 		return "", corrupt
 	}
 	return id, nil
@@ -246,24 +284,77 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		}
 		d.Alerts = AlertConfig{}
 		x = snapshotOf(d)
-	} else if json.Unmarshal(plain, &x) != nil {
-		return x, corrupt
+	} else {
+		dec := json.NewDecoder(bytes.NewReader(plain))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&x) != nil || !json.Valid(plain) {
+			return snapshot{}, corrupt
+		}
 	}
 	return x, nil
 }
-func (b *Backend) BackupConfig() (string, error) {
+func (b *Backend) BackupConfig() (string, error)         { return b.backup(false) }
+func (b *Backend) BackupIncludingBills() (string, error) { return b.backup(true) }
+func (b *Backend) backup(include bool) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() {
 		return "", locked
 	}
-	id, e := writeSnapshot(b.dir, b.data.book)
+	if b.busy {
+		return "", denied
+	}
+	if include && len(b.data.Bills) == 0 {
+		return "", errors.New("还没有账单，请取消勾选包含账单")
+	}
+	id, e := writeBackup(b.dir, b.data.book, include)
 	if e != nil {
 		return "", e
 	}
 	return id, b.audit("", "配置备份", "已回读")
 }
-func (b *Backend) RestoreConfig(id string) error {
+
+type BackupReview struct {
+	Revision          string
+	IncludesBills     bool
+	Current, Incoming int
+}
+
+func (b *Backend) backupReview(id string, x snapshot) (BackupReview, error) {
+	if _, e := x.restore(b.data.book); e != nil {
+		return BackupReview{}, e
+	}
+	raw, e := json.Marshal(x)
+	if e != nil {
+		return BackupReview{}, corrupt
+	}
+	defer clear(raw)
+	return BackupReview{b.billVersion("restore:" + id + ":" + digest(raw)), x.Version == 2, len(b.data.Bills), len(x.Bills)}, nil
+}
+func (b *Backend) PreviewRestore(id string) (BackupReview, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.alive() || b.busy {
+		return BackupReview{}, denied
+	}
+	// Do not open a legacy installation's database until Hello succeeds.
+	if legacyPath(b.dir, id) != "" {
+		return BackupReview{Revision: b.billVersion("legacy:" + id), Current: len(b.data.Bills)}, nil
+	}
+	x, e := readSnapshot(b.dir, id)
+	if e != nil {
+		return BackupReview{}, e
+	}
+	return b.backupReview(id, x)
+}
+func (b *Backend) RestoreConfig(id string) error { return b.restoreReviewed(id, "") }
+func (b *Backend) RestoreReviewed(id, rev string) error {
+	if rev == "" {
+		return stale
+	}
+	return b.restoreReviewed(id, rev)
+}
+func (b *Backend) restoreReviewed(id, rev string) error {
 	b.mu.Lock()
 	if !b.alive() || b.busy {
 		b.mu.Unlock()
@@ -289,11 +380,21 @@ func (b *Backend) RestoreConfig(id string) error {
 	if e != nil {
 		return e
 	}
+	review, e := b.backupReview(id, x)
+	if e != nil {
+		return e
+	}
+	if legacyPath(b.dir, id) != "" {
+		review.Revision = b.billVersion("legacy:" + id)
+	}
+	if (rev != "" || review.IncludesBills || review.Current > 0) && review.Revision != rev {
+		return billConflict
+	}
 	d, e := x.restore(b.data.book)
 	if e != nil {
 		return e
 	}
-	if _, e = writeSnapshot(b.dir, b.data.book); e != nil {
+	if _, e = writeBackup(b.dir, b.data.book, review.IncludesBills); e != nil {
 		return e
 	}
 	if !b.alive() || ctx.Err() != nil {
@@ -306,6 +407,8 @@ func (b *Backend) RestoreConfig(id string) error {
 	}
 	b.epoch++
 	b.alerts = alertStore{}
+	b.billing = billingSession{}
+	b.invalidateBills()
 	b.isolated = nil
 	b.resume = nil
 	return nil

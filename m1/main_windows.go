@@ -167,7 +167,9 @@ func main() {
 						return
 					case <-timer.C:
 						b.mu.Lock()
-						b.alive()
+						if b.alive() {
+							b.refreshBills(b.now(), false)
+						}
 						b.mu.Unlock()
 					}
 				}

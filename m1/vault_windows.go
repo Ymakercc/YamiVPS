@@ -45,6 +45,7 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Bills     map[string]billRecord `json:",omitempty"`
 	Alerts    AlertConfig
 	Settings  Preferences
 	Transfers []transfer
@@ -200,7 +201,7 @@ func openVault(dir string) (*vault, error) {
 	if v.Settings == (Preferences{}) {
 		v.Settings = defaults()
 	}
-	if !v.Settings.valid() || !v.Alerts.valid() {
+	if !v.Settings.valid() || !v.Alerts.valid() || !validBills(v.Hosts, v.Bills) {
 		return nil, invalid
 	}
 	ok = true

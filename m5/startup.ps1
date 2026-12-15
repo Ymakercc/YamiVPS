@@ -1,7 +1,7 @@
 # Local smoke only. The desktop uses a temporary profile and exits on locked-ready.
 param([ValidateRange(1,50)][int]$Count=30)
 $ErrorActionPreference='Stop'
-$exe=(Resolve-Path (Join-Path $PSScriptRoot '..\build\YamiVPS-M6.2.exe')).Path
+$exe=(Resolve-Path (Join-Path $PSScriptRoot '..\build\YamiVPS-M6.3.exe')).Path
 $hash=(Get-FileHash -LiteralPath $exe).Hash
 $rows=foreach($i in 1..$Count){
     $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -25,7 +25,7 @@ $rows=foreach($i in 1..$Count){
     } finally { $child.Dispose() }
 }
 if((Get-FileHash -LiteralPath $exe).Hash -ne $hash){throw 'Build changed during smoke test'}
-$rows | Export-Csv -LiteralPath (Join-Path (Split-Path $exe) 'M6.2-startup.csv')
+$rows | Export-Csv -LiteralPath (Join-Path (Split-Path $exe) 'M6.3-startup.csv')
 $sorted=@($rows.ElapsedMs|Sort-Object)
 [pscustomobject]@{
     Runs=$Count

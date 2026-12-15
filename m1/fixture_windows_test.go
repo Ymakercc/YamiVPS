@@ -480,7 +480,7 @@ func TestDesktopLab(t *testing.T) {
 	if panel.Enabled || panel.Total != 0 {
 		t.Fatal("unapproved watches resumed")
 	}
-	t.Log("M6.2 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
+	t.Log("M6.3 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
 	b.Lock()
 	check(t, b.Unlock())
 	if len(b.State().Tabs) != 0 {

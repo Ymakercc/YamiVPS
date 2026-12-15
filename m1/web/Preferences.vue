@@ -6,6 +6,13 @@ const p=defineProps<{settings:Prefs,migrate?:boolean}>()
 const emit=defineEmits<{changed:[],security:[]}>()
 const prefs=ref({...p.settings}),tab=ref(p.migrate?'备份与恢复':'偏好设置')
 const rows=ref<{ID:string,At:number}[]>([]),selected=ref(''),message=ref(''),waiting=ref(false)
+const withBills=ref(false),review=ref<{Revision:string,IncludesBills:boolean,Current:number,Incoming:number}>()
+async function preview(id:string){
+ if(waiting.value)return
+ message.value='';waiting.value=true;selected.value='';review.value=undefined
+ try{review.value=await bridge().PreviewRestore(id);selected.value=id}
+ catch(e){message.value=String(e)}finally{waiting.value=false}
+}
 const fields=[
  ['Timeout','连接超时 · 秒',5,30],['Heartbeat','SSH 保活 · 秒',10,60],['Retries','重连上限 · 次',0,5],
  ['Idle','闲置锁定 · 分钟',1,5],['HistoryDays','历史保留 · 天',1,30],['Font','终端字号',11,22],['Scrollback','终端回滚 · 行',100,5000]
@@ -17,8 +24,8 @@ async function act(kind:string){
  waiting.value=true;message.value=''
  try{
   if(kind==='save'){await bridge().SavePreferences({...prefs.value});emit('changed')}
-  else if(kind==='backup'){await bridge().BackupConfig();await load();message.value='备份已加密保存并通过回读验证。'}
-  else if(selected.value){await bridge().RestoreConfig(selected.value);emit('changed')}
+  else if(kind==='backup'){if(withBills.value)await bridge().BackupIncludingBills();else await bridge().BackupConfig();withBills.value=false;await load();message.value='备份已加密保存并通过回读验证。'}
+  else if(selected.value&&review.value){await bridge().RestoreReviewed(selected.value,review.value.Revision);emit('changed')}
  }catch(e){message.value=String(e)}finally{waiting.value=false}
 }
 </script>
@@ -42,11 +49,14 @@ async function act(kind:string){
 <h3>本机加密备份</h3>
 <p>保存服务器档案、公钥引用、偏好、告警规则及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、探测选择、通知授权、历史和传输任务。</p>
 <code>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
+<label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" style="width:15px;margin:0" v-model="withBills" :disabled="waiting||!!selected">本次加密备份包含账单和到期提醒进度</label>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <div v-if="!rows.length"><p>还没有可恢复的配置。</p></div>
-<div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3','M3.1','M4','M5'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{date(r.At)}}</small></div><button class="line" :disabled="waiting" @click="selected=r.ID;message=''">选择恢复</button></div>
-<div v-if="selected" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。
-<div class="actions"><button @click="selected=''">取消</button><button class="danger" :disabled="waiting" @click="act('restore')">验证并恢复</button></div></div>
+<div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3','M3.1','M4','M5'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{date(r.At)}}</small></div><button class="line" :disabled="waiting" @click="preview(r.ID)">选择恢复</button></div>
+<div v-if="selected&&review" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。
+<p v-if="review.IncludesBills" class="warn">确认后会先将现有 {{review.Current}} 份账单一并加密备份，再整批替换为备份中的 {{review.Incoming}} 份账单。</p>
+<p v-else>此备份不含账单。保留原有 {{review.Current}} 份账单，端点改变时需复核。</p>
+<div class="actions"><button @click="selected=''" :disabled="waiting">取消</button><button class="danger" :disabled="waiting" @click="act('restore')">验证并恢复</button></div></div>
 </template>
 <p v-if="message" role="status">{{message}}</p>
 </template>
