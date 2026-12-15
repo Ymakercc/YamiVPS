@@ -81,18 +81,19 @@ func normalizeEndpoint(p Profile) (Profile, error) {
 }
 
 type State struct {
-	Settings  Preferences
-	Favorites []string
-	Commands  map[string]string
-	Shortcuts []Shortcut
-	Transfers []TransferInfo
-	Changes   []Record
-	Locked    bool
-	Hosts     []Profile
-	Trust     map[string]string
-	Current   string
-	Tabs      map[string]Summary
-	History   []Event
+	AlertCount int
+	Settings   Preferences
+	Favorites  []string
+	Commands   map[string]string
+	Shortcuts  []Shortcut
+	Transfers  []TransferInfo
+	Changes    []Record
+	Locked     bool
+	Hosts      []Profile
+	Trust      map[string]string
+	Current    string
+	Tabs       map[string]Summary
+	History    []Event
 }
 type Summary struct {
 	Failure, LastIssue string
@@ -106,6 +107,12 @@ type Summary struct {
 	Progress           string
 }
 type tab struct {
+	engine              engine
+	watching            bool
+	watchVersion        uint64
+	autoCancel          context.CancelFunc
+	checkStatus         string
+	due                 time.Time
 	extended            bool
 	connection          uint64
 	probeCancel         context.CancelFunc
@@ -124,6 +131,7 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	alerts         alertStore
 	nextConnection uint64
 	isolated       map[string]bool
 	probes         int
@@ -162,6 +170,7 @@ func (b *Backend) revoke(t *tab) {
 	t.Until = 0
 }
 func (b *Backend) lock() {
+	b.alerts = alertStore{}
 	b.epoch++
 	if b.cancel != nil {
 		b.cancel()
@@ -205,6 +214,9 @@ func (b *Backend) alive() bool {
 		return false
 	}
 	for _, t := range b.tabs {
+		if last := t.engine.last; !last.IsZero() && now.Sub(last) > 10*time.Second {
+			b.cycle(t, now).gap("基础采样过期")
+		}
 		if t.ticket != nil && now.UnixMilli() >= t.ticket.Expires {
 			t.cancelWork()
 		}
@@ -307,7 +319,7 @@ func (b *Backend) snapshot(light bool) State {
 	if !b.alive() {
 		return State{Locked: true}
 	}
-	s := State{Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
+	s := State{AlertCount: b.alertCount(), Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
 	for i := range s.Changes {
 		r := &s.Changes[i]
 		if n := b.index(r.Host); n < 0 || binding(b.data.Hosts[n]) != r.Signature {
@@ -386,6 +398,9 @@ func (b *Backend) Save(p Profile) (string, error) {
 		}
 		if !old.sameRoute(p) || old.Address != p.Address || old.Port != p.Port || old.User != p.User || old.Identity != p.Identity || old.FilesUser != p.FilesUser || old.FilesKey != p.FilesKey || old.Admin != p.Admin || old.AdminKey != p.AdminKey || old.ServiceAccess != p.ServiceAccess || old.ContainerAccess != p.ContainerAccess {
 			b.drop(p.ID)
+			if binding(old) != binding(h) {
+				b.forgetAlerts(p.ID)
+			}
 			if old.Address != p.Address || old.Port != p.Port {
 				delete(b.isolated, p.ID)
 			}
@@ -396,6 +411,9 @@ func (b *Backend) Save(p Profile) (string, error) {
 }
 func (b *Backend) drop(id string) {
 	if t := b.tabs[id]; t != nil {
+		c := b.cycle(t, b.now())
+		c.closeRule("", "会话已结束")
+		b.commit(c)
 		b.revoke(t)
 		t.stop()
 		delete(b.tabs, id)
@@ -416,6 +434,7 @@ func (b *Backend) Remove(id string) error {
 		return stale
 	}
 	b.drop(id)
+	b.forgetAlerts(id)
 	delete(b.isolated, id)
 	b.data.Hosts = slices.Delete(b.data.Hosts, i, i+1)
 	b.data.Transfers = slices.DeleteFunc(b.data.Transfers, func(j transfer) bool { return j.Host == id })

@@ -6,14 +6,14 @@ if($PublisherSHA256 -and $PublisherSHA256 -cnotmatch '\A[0-9A-Fa-f]{64}\z'){thro
 Push-Location (Split-Path $PSScriptRoot)
 try {
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $app=(Resolve-Path 'build/YamiVPS-M6.1.exe').Path
+    $app=(Resolve-Path 'build/YamiVPS-M6.2.exe').Path
     $info=(Get-Item -LiteralPath $app).VersionInfo
-    if($info.ProductName -ne 'YamiVPS' -or $info.FileDescription -ne 'YamiVPS Desktop' -or $info.FileVersion -ne '6.1.0.0'){throw 'Unexpected desktop version'}
+    if($info.ProductName -ne 'YamiVPS' -or $info.FileDescription -ne 'YamiVPS Desktop' -or $info.FileVersion -ne '6.2.0.0'){throw 'Unexpected desktop version'}
     $hash=(Get-FileHash -LiteralPath $app).Hash
     $dir=(Resolve-Path 'build').Path
     $meta=Join-Path $dir 'Package.cs'
-    $setup=Join-Path $dir 'YamiVPS-M6.1-Setup.exe'
-    $test=Join-Path $dir 'M6.1-PackageTests.exe'
+    $setup=Join-Path $dir 'YamiVPS-M6.2-Setup.exe'
+    $test=Join-Path $dir 'M6.2-PackageTests.exe'
     $pin=$PublisherSHA256.ToUpperInvariant()
     "static class Package { internal static readonly string Hash=`"$hash`", Pin=`"$pin`"; }" | Set-Content -LiteralPath $meta -Encoding ascii
     $common=@('/nologo','/utf8output','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',"/resource:$app,Desktop",$meta)

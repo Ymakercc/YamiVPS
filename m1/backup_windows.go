@@ -16,11 +16,13 @@ import (
 
 // Portable between installations under the same Windows account only.
 type snapshot struct {
-	Version   int
-	Settings  Preferences
-	Hosts     []Profile
-	Favorites []string
-	Shortcuts []Shortcut
+	GlobalRules Rules
+	HostRules   map[string]Rules
+	Version     int
+	Settings    Preferences
+	Hosts       []Profile
+	Favorites   []string
+	Shortcuts   []Shortcut
 }
 type BackupInfo struct {
 	ID string
@@ -31,7 +33,7 @@ type envelope struct{ Wrapped, Body []byte }
 var corrupt = errors.New("备份不可用、已损坏或属于其他 Windows 账户。当前档案已保留")
 
 func snapshotOf(d book) snapshot {
-	x := snapshot{Version: 1, Settings: d.Settings, Favorites: d.Favorites}
+	x := snapshot{GlobalRules: d.Alerts.Global, HostRules: d.Alerts.Hosts, Version: 1, Settings: d.Settings, Favorites: d.Favorites}
 	if x.Settings == (Preferences{}) {
 		x.Settings = defaults()
 	}
@@ -55,6 +57,10 @@ func (x snapshot) restore(d book) (book, error) {
 	if x.Version != 1 || !x.Settings.valid() || len(x.Hosts) > 200 || len(x.Shortcuts) > 100 || len(x.Favorites) > len(queries) {
 		return book{}, corrupt
 	}
+	d.Alerts = AlertConfig{Global: x.GlobalRules, Hosts: x.HostRules}
+	if !d.Alerts.valid() {
+		return book{}, corrupt
+	}
 	d.Settings = x.Settings
 	d.Hosts = nil
 	seen := map[string]bool{}
@@ -65,6 +71,11 @@ func (x snapshot) restore(d book) (book, error) {
 		}
 		seen[p.ID] = true
 		d.Hosts = append(d.Hosts, saved{Profile: p})
+	}
+	for id := range x.HostRules {
+		if !seen[id] {
+			return book{}, corrupt
+		}
 	}
 	for _, k := range x.Favorites {
 		if _, ok := queries[k]; !ok {
@@ -233,6 +244,7 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		if json.Unmarshal(plain, &d) != nil {
 			return x, corrupt
 		}
+		d.Alerts = AlertConfig{}
 		x = snapshotOf(d)
 	} else if json.Unmarshal(plain, &x) != nil {
 		return x, corrupt
@@ -293,6 +305,7 @@ func (b *Backend) RestoreConfig(id string) error {
 		return unavailable
 	}
 	b.epoch++
+	b.alerts = alertStore{}
 	b.isolated = nil
 	b.resume = nil
 	return nil

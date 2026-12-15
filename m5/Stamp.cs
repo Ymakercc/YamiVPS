@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Reflection;
 [assembly: AssemblyProduct("YamiVPS")]
 [assembly: AssemblyTitle("YamiVPS Desktop")]
-[assembly: AssemblyFileVersion("6.1.0.0")]
+[assembly: AssemblyFileVersion("6.2.0.0")]
 class Stamp
 {
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr kind);

@@ -117,6 +117,9 @@ set -eu
 export PATH=/bin
 case "$SSH_ORIGINAL_COMMAND" in
     'export LC_ALL=C SYSTEMD_COLORS=0; printf YV-PONG') printf YV-PONG ;;
+    'export LC_ALL=C SYSTEMD_COLORS=0; systemctl --no-pager show --property=Id,LoadState,ActiveState,NRestarts -- demo.service '*)
+        # Fixed synthetic reply. Never evaluate commands sent by the test client.
+        printf 'demo.service|failed|1\n' ;;
     '# YV2 opt-in:'*)
         [ "$SSH_ORIGINAL_COMMAND" = "$(cat /bin/monitor2.sh)" ] || exit 77
         . /bin/monitor2.sh ;;

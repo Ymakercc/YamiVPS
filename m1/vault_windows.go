@@ -45,6 +45,7 @@ type Event struct {
 	Result string
 }
 type book struct {
+	Alerts    AlertConfig
 	Settings  Preferences
 	Transfers []transfer
 	Changes   []Record
@@ -199,7 +200,7 @@ func openVault(dir string) (*vault, error) {
 	if v.Settings == (Preferences{}) {
 		v.Settings = defaults()
 	}
-	if !v.Settings.valid() {
+	if !v.Settings.valid() || !v.Alerts.valid() {
 		return nil, invalid
 	}
 	ok = true

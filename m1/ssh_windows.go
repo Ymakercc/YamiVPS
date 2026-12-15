@@ -205,6 +205,9 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 	if confirm != fp || fp == "" {
 		return "", changed
 	}
+	if b.data.Hosts[i].Pin != key {
+		b.forgetAlerts(id)
+	}
 	b.data.Hosts[i].Pin = key
 	delete(b.isolated, id)
 	return fp, b.audit(id, "首次核对", "已保存指纹")

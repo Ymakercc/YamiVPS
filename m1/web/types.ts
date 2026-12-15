@@ -1,7 +1,7 @@
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
-export type FleetRow={ID:string,Status:string,Connection:number,Extended:boolean,Occupied:boolean,Fresh:boolean,Measuring:boolean,At:number,DiskAt:number,MeasuredAt:number,Latency:number,NextProbe:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Swap?:{Total:number,Used:number}|null}
-export type Fleet={Locked:boolean,Current:string,At:number,Rows:FleetRow[]}
+export type FleetRow={Alerts:number,Level:number,ID:string,Status:string,Connection:number,Extended:boolean,Occupied:boolean,Fresh:boolean,Measuring:boolean,At:number,DiskAt:number,MeasuredAt:number,Latency:number,NextProbe:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Swap?:{Total:number,Used:number}|null}
+export type Fleet={AlertCount:number,Locked:boolean,Current:string,At:number,Rows:FleetRow[]}
 export type Tab={Failure?:string,LastIssue?:string,Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}
 export type Shortcut={Disabled?:boolean,ID:string,Name:string,Host:string,Kind:string,Target:string,Lines:number,Level:string,Period:string}
@@ -10,7 +10,7 @@ export type Change={WrittenRevision:string,ID:string,Host:string,At:number,Actio
 export type ViewCache={view:string,label:string,text:string,list?:Listing,filter:string}
 export type Prefs={Timeout:number,Heartbeat:number,Retries:number,Idle:number,HistoryDays:number,Font:number,Scrollback:number,Side:number,Tools:number,Split:number,Graph:number,Accent:string}
 export const defaults=():Prefs=>({Timeout:10,Heartbeat:20,Retries:5,Idle:5,HistoryDays:30,Font:13,Scrollback:2000,Side:242,Tools:236,Split:50,Graph:86,Accent:'iris'})
-export type State={Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
+export type State={AlertCount:number,Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
 export const blank=():Host=>({SOCKS:false,ProxyPort:0,ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})

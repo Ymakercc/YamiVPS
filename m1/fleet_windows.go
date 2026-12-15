@@ -13,6 +13,7 @@ var bootPattern = regexp.MustCompile("^[a-fA-F0-9-]{36}$")
 
 type SwapUsage struct{ Total, Used uint64 }
 type FleetRow struct {
+	Alerts, Level                              int
 	ID, Status                                 string
 	Connection                                 uint64
 	Extended, Occupied, Fresh, Measuring       bool
@@ -21,10 +22,11 @@ type FleetRow struct {
 	Swap                                       *SwapUsage
 }
 type Fleet struct {
-	Locked  bool
-	Current string
-	At      int64
-	Rows    []FleetRow
+	AlertCount int
+	Locked     bool
+	Current    string
+	At         int64
+	Rows       []FleetRow
 }
 
 // No network, signing, activity refresh, authority tokens, raw errors or time series.
@@ -35,17 +37,24 @@ func (b *Backend) FleetSnapshot() Fleet {
 		return Fleet{Locked: true}
 	}
 	now := b.now()
-	f := Fleet{Current: b.active, At: now.UnixMilli(), Rows: make([]FleetRow, 0, len(b.data.Hosts))}
+	f := Fleet{AlertCount: b.alertCount(), Current: b.active, At: now.UnixMilli(), Rows: make([]FleetRow, 0, len(b.data.Hosts))}
+	facts := map[string]int{}
+	for _, i := range b.alerts.recent {
+		if i.Rule == "oom" && i.Action == "新增" && !i.Ack {
+			facts[i.Host]++
+		}
+	}
 	for _, h := range b.data.Hosts {
 		r := FleetRow{ID: h.ID, Status: "未连接", CPU: -1, Memory: -1, Disk: -1, Up: -1, Down: -1}
 		if b.isolated[h.ID] {
 			r.Status = "身份异常"
 		} else if t := b.tabs[h.ID]; t != nil {
+			r.Alerts, r.Level = t.alertLevel()
 			r.Status = t.Status
 			r.Connection = t.connection
 			r.Occupied = true
 			r.Extended = t.extended
-			r.Measuring = t.probeCancel != nil
+			r.Measuring = t.probeCancel != nil || t.autoCancel != nil
 			if !t.probeAt.IsZero() {
 				r.NextProbe = t.probeAt.Add(time.Minute).UnixMilli()
 			}
@@ -72,6 +81,10 @@ func (b *Backend) FleetSnapshot() Fleet {
 			if t.Status == "在线" && !r.Fresh {
 				r.Status = "数据过期"
 			}
+		}
+		if n := facts[h.ID]; n > 0 {
+			r.Alerts += n
+			r.Level = 3
 		}
 		f.Rows = append(f.Rows, r)
 	}
@@ -126,7 +139,7 @@ func (b *Backend) MeasureSSH(id string, connection uint64) error {
 	}
 	t := b.tabs[id]
 	if b.active != "" || b.busy || b.checking || t == nil || t.connection != connection || t.ctx.Err() != nil ||
-		t.Status != "在线" || len(t.Samples) == 0 || t.pending || t.ticket != nil || t.probeCancel != nil || b.probes >= 2 {
+		t.Status != "在线" || len(t.Samples) == 0 || t.pending || t.ticket != nil || t.probeCancel != nil || t.autoCancel != nil || b.probes >= 2 {
 		b.mu.Unlock()
 		return stale
 	}
@@ -167,6 +180,7 @@ func (b *Backend) MeasureSSH(id string, connection uint64) error {
 		return stale
 	}
 	if ctx.Err() != nil || e != nil || reply != "YV-PONG" {
+		b.cycle(t, b.now()).latency(0)
 		if b.audit(id, "SSH 耗时", "未完成") != nil {
 			return unavailable
 		}
@@ -174,5 +188,8 @@ func (b *Backend) MeasureSSH(id string, connection uint64) error {
 	}
 	t.measuredAt = b.now()
 	t.latency = ms
+	c := b.cycle(t, t.measuredAt)
+	c.latency(ms)
+	b.commit(c)
 	return b.audit(id, "SSH 耗时", "成功")
 }

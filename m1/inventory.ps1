@@ -1,10 +1,10 @@
 # Run in PowerShell 7 from the repository root after building.
 $ErrorActionPreference='Stop'
-$dest=Join-Path (Resolve-Path 'build') 'M6.1-dependencies'
+$dest=Join-Path (Resolve-Path 'build') 'M6.2-dependencies'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $entries=[Collections.Generic.List[object]]::new()
 $licenses=[Text.StringBuilder]::new()
-$mods=go version -m build/YamiVPS-M6.1.exe
+$mods=go version -m build/YamiVPS-M6.2.exe
 if($LASTEXITCODE){throw 'Cannot read build info'}
 foreach($row in $mods){
     if($row -notmatch '^\s+dep\s+(\S+)\s+(\S+)'){continue}

@@ -40,7 +40,7 @@ async function act(kind:string){
 </form>
 <template v-else>
 <h3>本机加密备份</h3>
-<p>保存服务器档案、公钥引用、偏好及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、历史和传输任务。</p>
+<p>保存服务器档案、公钥引用、偏好、告警规则及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、探测选择、通知授权、历史和传输任务。</p>
 <code>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <div v-if="!rows.length"><p>还没有可恢复的配置。</p></div>

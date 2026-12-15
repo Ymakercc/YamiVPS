@@ -444,6 +444,21 @@ func TestDesktopLab(t *testing.T) {
 	if !row.Extended || !row.Fresh || row.Swap == nil || row.At <= 0 || row.DiskAt <= 0 {
 		t.Fatal("extended stream", row)
 	}
+	panel, err := b.AlertPanel(id, 0, false)
+	check(t, err)
+	check(t, b.SetWatch(id, panel.Revision, row.Connection, WatchPlan{Services: []string{"demo.service"}}, true))
+	for deadline := time.Now().Add(12 * time.Second); ; {
+		panel, err = b.AlertPanel(id, 0, false)
+		check(t, err)
+		if panel.Status == "只读探测完成" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("watch", panel.Status)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	check(t, b.SetWatch(id, panel.Revision, row.Connection, WatchPlan{}, false))
 	check(t, b.MeasureSSH(id, row.Connection))
 	if b.FleetSnapshot().Rows[0].Latency <= 0 || b.MeasureSSH(id, row.Connection) == nil {
 		t.Fatal("SSH probe bounds")
@@ -460,7 +475,12 @@ func TestDesktopLab(t *testing.T) {
 		t.Fatal("extended consent resumed")
 	}
 	check(t, b.Disconnect(id))
-	t.Log("M6.1 extended stream, explicit SSH timing, switch and lock revocation passed")
+	panel, err = b.AlertPanel(id, 0, false)
+	check(t, err)
+	if panel.Enabled || panel.Total != 0 {
+		t.Fatal("unapproved watches resumed")
+	}
+	t.Log("M6.2 extended stream, scheduled object batch, explicit SSH timing, switch and lock revocation passed")
 	b.Lock()
 	check(t, b.Unlock())
 	if len(b.State().Tabs) != 0 {

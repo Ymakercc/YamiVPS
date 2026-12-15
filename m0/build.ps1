@@ -99,7 +99,7 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $binary=Join-Path $build.FullName 'YamiVPS-M6.1.exe'
+        $binary=Join-Path $build.FullName 'YamiVPS-M6.2.exe'
         $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $stamp=Join-Path $scratch.FullName 'stamp.exe'
         & $compiler /nologo /platform:x64 /optimize+ "/out:$stamp" /utf8output /codepage:65001 (Resolve-Path 'm5/Stamp.cs').Path
@@ -119,7 +119,7 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $metadata=go version -m $binary | Select-Object -Skip 1
         if($LASTEXITCODE -or !$metadata -or $metadata -match '(?i)[a-z]:[\\/]'){throw 'Unexpected desktop build metadata'}
         $version=(Get-Item -LiteralPath $binary).VersionInfo
-        if($version.ProductName -ne 'YamiVPS' -or $version.FileVersion -ne '6.1.0.0'){throw 'Invalid version resource'}
+        if($version.ProductName -ne 'YamiVPS' -or $version.FileVersion -ne '6.2.0.0'){throw 'Invalid version resource'}
         & $binary --smoke | Out-Null
         if ($LASTEXITCODE) {throw 'Desktop locked-window smoke failed'}
         Get-FileHash $binary | Format-List Hash,Path

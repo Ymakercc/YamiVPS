@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/sys/windows"
@@ -66,4 +67,43 @@ func (b *Backend) checkTray(h uintptr) bool {
 		}
 	}
 	return false
+}
+
+// NOTIFYICONDATAW. Reuse this process's existing tray icon. No registration,
+// user data, actions, arguments or deep links. NIF_REALTIME drops queued notices.
+type balloon struct {
+	Size               uint32
+	Window             uintptr
+	ID, Flags, Message uint32
+	Icon               uintptr
+	Tip                [128]uint16
+	State, Mask        uint32
+	Info               [256]uint16
+	Timeout            uint32
+	Title              [64]uint16
+	InfoFlags          uint32
+	Guid               windows.GUID
+	Image              uintptr
+}
+
+func noticeData(h uintptr) balloon {
+	data := balloon{Window: h, ID: 1, Flags: 0x10 | 0x40, InfoFlags: 1 | 0x80}
+	data.Size = uint32(unsafe.Sizeof(data))
+	title, _ := windows.UTF16FromString("YamiVPS")
+	message, _ := windows.UTF16FromString("监控状态有更新，请在解锁后查看事件中心。")
+	copy(data.Title[:], title)
+	copy(data.Info[:], message)
+	return data
+}
+func trayNotice(ctx context.Context) bool {
+	h := hwnd()
+	if h == 0 {
+		return false
+	}
+	data := noticeData(h)
+	if ctx.Err() != nil {
+		return false
+	}
+	ok, _, _ := notifyIcon.Call(1, uintptr(unsafe.Pointer(&data)))
+	return ok != 0
 }

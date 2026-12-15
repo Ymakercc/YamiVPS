@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m61-dpi/'+scale:'m61-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m62-dpi/'+scale:'m62-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -103,6 +103,19 @@ await p.addInitScript(()=>{
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
  backend.DesktopState=backend.State
+ window.eventActions=[]
+ const entries=[
+  ['a','disk',3,'根分区 96.2% · ≥85% 持续 120 秒 · ≥95% 持续 60 秒为严重',90],
+  ['c','cpu',2,'93.00% · ≥90% 持续 180 秒',225],
+  ['a','swap',1,'已用 100% · ≥90% 仅提示余量',360]
+ ].map(([Host,Rule,Level,Evidence,Seconds],n)=>({Host,Rule,Level,Evidence,Seconds,ID:'inc'+n,Count:9,State:'持续中',Action:n?'触发':'升级',Changed:now-20000,Last:now-3000,First:now-47000,Ack:false,Muted:0}))
+ backend.AlertPanel=async(id,page,history)=>{
+  const Entries=entries.filter(e=>!id||e.Host===id)
+  return {Isolated:window.blockedHost?[window.blockedHost]:null,Active:3,Total:Entries.length,Entries,Connection:1,Plan:{SSH:false},Rules:{cpu:{High:90,Low:80,Hold:180,Clear:120},disk:{High:85,Low:80,Hold:120,Clear:120,Severe:95,Lower:90,Urgent:60}},Revision:'r1',Unknown:['pressure||换页或 PSI 证据缺失']}
+ }
+ backend.AlertAction=async(host,id,a,s)=>{window.eventActions.push([host,id,a]);entries.find(e=>e.ID===id).Ack=true}
+ backend.SaveRule=async(id,k)=>window.eventActions.push([id,k,'rule'])
+ backend.SetWatch=async(id,rev,n,plan)=>window.eventActions.push([id,n,plan.Services[0]])
  window.fleetCalls=0
  window.probes=[]
  backend.MeasureSSH=async (id,g)=>window.probes.push([id,g])
@@ -135,16 +148,52 @@ await p.addInitScript(()=>{
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m61-lock.png')})
+await p.screenshot({path:path.join(output,'m62-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m61-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m62-'+file+'.png')})}
 await snap('overview')
 await p.evaluate(()=>window.fleetMode('demo'))
 await p.locator('button.fleetEntry:visible,button.tab:visible').filter({hasText:'全部主机'}).first().click()
 const fleet=p.locator('.fleet')
 await fleet.locator('article').nth(5).waitFor()
 await snap('fleet')
+await button('事件中心').click()
+const center=p.locator('.alertDialog')
+await center.locator('article').nth(2).waitFor()
+const fitsAlert=async()=>assert.equal(await center.locator('.dialogbody').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+await fitsAlert()
+await snap('alerts')
+await button('查看依据').click()
+await center.getByText(/首次触发/).waitFor()
+await center.locator('article').first().getByRole('button',{name:'确认',exact:true}).click()
+await center.getByText(/已确认/).first().waitFor()
+await p.evaluate(()=>window.blockedHost='b')
+await button('事件记录').click()
+await center.getByRole('alert').getByText(/Tokyo-Dev/).waitFor()
+await p.evaluate(()=>window.blockedHost='')
+await button('告警规则').click()
+await button('根分区空间').click()
+await fitsAlert()
+await snap('rules')
+await p.getByLabel('告警范围').selectOption('a')
+await center.getByText(/当前继承全局/).waitFor()
+p.once('dialog',d=>d.dismiss())
+await button('保存规则').click()
+p.once('dialog',d=>d.accept())
+await button('保存规则').click()
+await center.getByText('规则已更新').waitFor()
+await button('定期探测').click()
+await center.getByPlaceholder(/nginx.service/).fill('demo.service')
+await fitsAlert()
+await snap('watch')
+p.once('dialog',d=>d.dismiss())
+await button('确认探测范围').click()
+p.once('dialog',d=>d.accept())
+await button('确认探测范围').click()
+await center.getByText('已启用本次会话的定期探测').waitFor()
+assert.deepEqual(await p.evaluate(()=>window.eventActions),[['a','inc0','确认'],['a','disk','rule'],['a',1,'demo.service']])
+await button('关闭对话框').click()
 assert.deepEqual(await fleet.locator('article').evaluateAll(nodes=>nodes.slice(0,2).map(a=>a.dataset.host).sort()),['c','e'])
 assert.equal(await p.evaluate(()=>window.loginAttempts),0)
 await p.getByLabel('连接状态筛选').selectOption('正常')

@@ -3,7 +3,7 @@ import {computed,ref} from 'vue'
 import {Activity,ArrowUpRight,LayoutGrid,List,Search,Star,HeartPulse,Unplug,Server,ShieldAlert,Clock3,RefreshCw,ChevronDown,Radio} from '@lucide/vue'
 import {bytes,type Fleet,type FleetRow,type Host} from './types'
 const p=defineProps<{fleet:Fleet,hosts:Host[],trust:Record<string,string>,busy:boolean}>()
-const emit=defineEmits<{open:[h:Host],diagnose:[h:Host],disconnect:[h:Host],extend:[h:Host],measure:[id:string,n:number]}>()
+const emit=defineEmits<{alerts:[h:Host],open:[h:Host],diagnose:[h:Host],disconnect:[h:Host],extend:[h:Host],measure:[id:string,n:number]}>()
 const layout=ref<'cards'|'list'>('cards'),keyword=ref(''),group=ref(''),fav=ref(false),status=ref(''),order=ref('异常优先')
 const groups=computed(()=>Array.from(new Set(p.hosts.map(h=>h.Group||'未分组'))))
 const showTime=(t:number)=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'暂无采样'
@@ -17,6 +17,7 @@ function metric(key:string,r:FleetRow,n:number){
 }
 function reason(r:FleetRow){
  if(['身份异常','数据过期','等待重连','重连中','已停止'].includes(r.Status))return r.Status
+ if(r.Level>=2)return r.Alerts+' 条告警'
  if(!r.Fresh)return ''
  return [r.CPU>=90?'CPU':'',r.Memory>90?'内存':'',r.Disk>=85?'磁盘':''].filter(Boolean).join('、')
 }
@@ -26,7 +27,7 @@ const items=computed(()=>{
   const h=map.get(r.ID)
   if(!h)return []
   const why=reason(r),swap=r.Swap?.Total?100*r.Swap.Used/r.Swap.Total:-1
-  const level=r.Status==='身份异常'||r.Status==='已停止'||r.Disk>=95?'严重':why?'提醒':r.Fresh?'正常':'未观测'
+  const level=r.Status==='身份异常'||r.Status==='已停止'||r.Level===3||r.Disk>=95?'严重':why?'提醒':r.Fresh?'正常':'未观测'
   const priority=level==='严重'?0:why?1:r.Fresh?2:r.Occupied?3:4
   const measured=r.Fresh&&r.MeasuredAt>0&&p.fleet.At>=r.MeasuredAt&&p.fleet.At-r.MeasuredAt<=60000
   const latency=measured?r.Latency:-1
@@ -78,7 +79,7 @@ function probe(r:FleetRow,h:Host){
  <div class="counters">
   <button @click="status=''" :aria-pressed="!status"><Server/><span>会话占用</span><strong>{{totals.occupied}}<em> / 5</em></strong></button>
   <button @click="status='在线'" :aria-pressed="status==='在线'"><Radio/><span>正在采样</span><strong>{{totals.fresh}}</strong></button>
-  <button @click="status='需关注'" :aria-pressed="status==='需关注'" title="身份或连接异常、数据过期、当前 CPU ≥90%、内存 >90% 或磁盘 ≥85%。仅表示当前读数。"><ShieldAlert/><span>需关注</span><strong>{{totals.focus}}</strong></button>
+  <button @click="status='需关注'" :aria-pressed="status==='需关注'" title="身份或连接异常、数据过期、当前 CPU ≥90%、内存 >90% 或磁盘 ≥85%。包括持续告警与当前读数提示。"><ShieldAlert/><span>需关注</span><strong>{{totals.focus}}</strong></button>
   <button @click="status='未观测'" :aria-pressed="status==='未观测'" title="没有当前样本且没有明确异常的档案。连接异常计入需关注。"><Clock3/><span>未观测</span><strong>{{hosts.length-totals.normal-totals.focus}}</strong></button>
  </div>
  <div class="filters">
@@ -105,7 +106,7 @@ function probe(r:FleetRow,h:Host){
    </div>
    <div class="traffic"><span>↓ {{rate(r.Down,r.Fresh)}}</span><span>↑ {{rate(r.Up,r.Fresh)}}</span><span :title="r.MeasuredAt?'SSH 请求 · '+showTime(r.MeasuredAt):'手动测量，含认证和通道建立'">SSH {{latency<0?'—':latency+' ms'}}</span></div>
    <div class="bottom">
-    <small :title="showTime(r.At)">{{why&&r.Fresh?why+' 偏高':r.At?showTime(r.At):'暂无采样'}}</small>
+    <small :title="showTime(r.At)">{{r.Alerts?r.Alerts+' 条'+(r.Level===3?' · 需立即核实':r.Level===2?' · 需关注':' · 信息'):why&&r.Fresh?why+' 偏高':r.At?showTime(r.At):'暂无采样'}}</small>
     <button class="detailsBtn" :aria-expanded="expanded===h.ID" :aria-label="'更多操作 '+h.Name" @click="expanded=expanded===h.ID?'':h.ID">更多<ChevronDown/></button>
     <button class="jump" :disabled="busy" @click="emit('open',h)">{{r.Status==='身份异常'?'核对身份':r.Occupied&&r.Status!=='已停止'?'查看':r.Status==='已停止'?'重新连接':'连接'}}<ArrowUpRight/></button>
    </div>
@@ -116,6 +117,7 @@ function probe(r:FleetRow,h:Host){
     <small v-else-if="!trust[h.ID]&&r.Status!=='身份异常'">请先完成主机指纹核对。建立信任后可在断开状态选择扩展采集。</small>
     <small v-else-if="r.Status==='身份异常'">请通过服务商控制台独立核对主机指纹。</small>
     <div>
+     <button @click="emit('alerts',h)"><ShieldAlert/>事件中心</button>
      <button @click="emit('diagnose',h)"><HeartPulse/>连接诊断</button>
      <button v-if="r.Fresh" :disabled="busy||r.Measuring||r.NextProbe>fleet.At" @click="probe(r,h)"><Activity/>{{r.Measuring?'测量中':r.NextProbe>fleet.At?Math.ceil((r.NextProbe-fleet.At)/1000)+' 秒后可测':'测量 SSH 耗时'}}</button>
      <button v-if="r.Occupied" :disabled="busy" @click="emit('disconnect',h)"><Unplug/>断开</button>

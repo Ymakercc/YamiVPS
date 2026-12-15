@@ -7,7 +7,9 @@ import SafetyCenter from './SafetyCenter.vue'
 import Preferences from './Preferences.vue'
 import Grip from './Grip.vue'
 import FleetOverview from './FleetOverview.vue'
-import {LayoutGrid} from '@lucide/vue'
+import AlertCenter from './AlertCenter.vue'
+const alerts=ref<InstanceType<typeof AlertCenter>>()
+import {LayoutGrid,Bell} from '@lucide/vue'
 import type {Fleet} from './types'
 import {defaults,type Prefs,type ViewCache} from './types'
 import {PanelLeft,PanelBottomClose} from '@lucide/vue'
@@ -74,7 +76,7 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['事件中心','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 const keyPending=ref(false)
 const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
@@ -106,6 +108,7 @@ async function poll(){
  if(polling||busy.value||pass.value)return
  polling=true
  try{
+  if(modal.value==='事件中心'&&alerts.value){await alerts.value.load();return}
   if(!inFleet.value||modal.value){await refresh();return}
   const g=generation,n=++fetchID
   try{
@@ -251,7 +254,7 @@ onMounted(()=>{
  <strong class="brand"><svg viewBox="0 0 32 32" width="24" height="24" fill="#96a0ff"><path d="M2 6l5-3 9 5 9-5 5 3-14 8zM2 9l12 7v13l-5-3v-7l-7-4zm28 0-12 7v13l5-3v-7l7-4z"/></svg>YamiVPS</strong>
  <button v-if="!locked" class="find" :disabled="keyPending||busy" @click="show('快速查找')"><Search/>搜索主机、命令、设置…<kbd>Ctrl + K</kbd></button>
  <span class="grow"></span>
- <template v-if="!locked"><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" :disabled="keyPending||busy" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
+ <template v-if="!locked"><button aria-label="事件中心" title="事件中心" class="icon" :disabled="keyPending||busy" @click="show('事件中心')"><Bell/><b v-if="fleet?.AlertCount??state?.AlertCount" style="color:#ffc18a">{{fleet?.AlertCount??state?.AlertCount}}</b></button><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" :disabled="keyPending||busy" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
  <button class="icon" title="锁定并收至托盘" :disabled="pass" @click="tray"><PanelBottomClose/></button>
  <button class="win" title="最小化" @click="native().WindowMinimise()"><Minus/></button><button class="win" title="最大化或还原" @click="native().WindowToggleMaximise()"><Square :size="13"/></button><button class="win quit" title="退出" @click="safeLeave()&&native().Quit()"><X/></button>
 </header>
@@ -262,9 +265,9 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.1 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.2 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M6.1 本机测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M6.2 本机测试版</small>
 </section>
 <template v-else>
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -309,7 +312,7 @@ onMounted(()=>{
   </nav>
   <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <FleetOverview v-else-if="inFleet&&fleet" :fleet="fleet" :hosts="hosts" :trust="state?.Trust||{}" :busy="busy"
-   @open="fleetOpen" @diagnose="show('连接诊断',$event)" @disconnect="show('断开会话',$event)" @measure="measure" @extend="extend"/>
+   @alerts="show('事件中心',$event)" @open="fleetOpen" @diagnose="show('连接诊断',$event)" @disconnect="show('断开会话',$event)" @measure="measure" @extend="extend"/>
   <div v-else class="empty">
    <div class="emptyinner">
     <div class="rack"><Server :size="42" stroke-width="1.4"/></div>
@@ -324,12 +327,13 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.1 本机测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.2 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
- <section class="dialog" :class="{safetyDialog:['安全中心','连接诊断','接入帮助'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
- <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
+ <section class="dialog" :class="{alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
+ <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
- <Onboarding v-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
+ <AlertCenter v-if="modal==='事件中心'" ref="alerts" :key="target.ID" :initial="target.ID" :hosts="hosts" @lock="lock"/>
+ <Onboarding v-else-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
   @pending="keyPending=$event" @close="close" @save="finishSetup" @advanced="show($event.ID?'编辑服务器':'添加服务器',$event)" @edit="show('接入向导',$event)"/>
  <form v-else-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">
   <div v-if="report" class="routeReport">
@@ -385,7 +389,7 @@ onMounted(()=>{
  </template>
  <template v-else-if="modal==='扩展采集'">
   <div class="details">{{target.Name}} · {{target.Address}} · {{target.Port}}<small>{{routeName(target)}} · 日常只读账户</small></div>
-  <p>本次连接将改用扩展监控脚本，额外读取 Swap 容量，约每 30 秒更新根分区。不会读取进程或日志。受限账户如未允许该脚本，采集会停止。</p>
+  <p>本次连接将改用扩展监控脚本，额外读取 Swap 容量、换页计数、内存 PSI 和 OOM kill 计数，约每 30 秒更新根分区。不会读取进程或日志。受限账户如未允许该脚本，采集会停止。</p>
   <p>仅在本次会话和其网络重连中生效。锁定或断开后恢复基础采集。</p>
   <div class="actions"><button @click="close">取消</button><button class="primary" :disabled="busy" @click="startExtended">连接并启用扩展</button></div>
  </template>

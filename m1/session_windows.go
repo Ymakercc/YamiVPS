@@ -28,6 +28,7 @@ type Sample struct {
 	System string
 }
 type counters struct {
+	extra             extraMemory
 	boot              string
 	cpu, idle, rx, tx uint64
 	at                time.Time
@@ -48,7 +49,7 @@ var panePattern = regexp.MustCompile("^[0-9a-f-]{36}:[0-9]+:[0-9]+:[0-9]+:[$][0-
 func parseSample(s string, prev counters, now time.Time) (Sample, counters, error) {
 	f := strings.Fields(s)
 	fail := sampleAccessErr
-	if len(s) > 4096 || strings.IndexFunc(s, func(r rune) bool { return r < 32 || r == 127 }) >= 0 || len(f) < 13 || !bootPattern.MatchString(f[1]) || (f[0] != "YV1" && f[0] != "YV2") {
+	if len(s) > 4096 || strings.IndexFunc(s, func(r rune) bool { return r < 32 || r > 126 }) >= 0 || len(f) < 13 || (f[0] == "YV1" && len(f) != 13) || !bootPattern.MatchString(f[1]) || (f[0] != "YV1" && f[0] != "YV2") {
 		return Sample{}, prev, fail
 	}
 	var x [9]uint64
@@ -62,13 +63,21 @@ func parseSample(s string, prev counters, now time.Time) (Sample, counters, erro
 	if x[0] < x[1] || x[2] == 0 || x[2] < x[3] || x[4] == 0 || x[4] < x[5] {
 		return Sample{}, prev, fail
 	}
-	c := counters{f[1], x[0], x[1], x[6], x[7], now}
+	c := counters{boot: f[1], cpu: x[0], idle: x[1], rx: x[6], tx: x[7], at: now}
 	a := Sample{DiskAt: now.UnixMilli(), At: now.UnixMilli(), CPU: -1, Up: -1, Down: -1, Total: x[2], Size: x[4], Memory: 100 * float64(x[2]-x[3]) / float64(x[2]), Disk: 100 * float64(x[5]) / float64(x[4]), Uptime: x[8], System: strings.Join(f[11:], " ")}
 	if f[0] == "YV2" {
-		if len(f) != 16 {
+		if len(f) != 16 && len(f) != 20 {
 			return Sample{}, prev, fail
 		}
 		a.System = strings.Join(f[14:], " ")
+		if len(f) == 20 {
+			a.System = strings.Join(f[18:], " ")
+			in, ei := strconv.ParseUint(f[14], 10, 53)
+			out, eo := strconv.ParseUint(f[15], 10, 53)
+			kills, ek := strconv.ParseUint(f[16], 10, 53)
+			psi, ep := strconv.ParseFloat(f[17], 64)
+			c.extra = extraMemory{in: in, out: out, oom: kills, pages: ei == nil && eo == nil, kills: ek == nil, psiOK: ep == nil && psi >= 0 && psi <= 100, psi: psi}
+		}
 		age, e := strconv.ParseUint(f[13], 10, 16)
 		if e != nil || age > x[8] {
 			return Sample{}, prev, fail
@@ -159,6 +168,15 @@ func (b *Backend) manage(t *tab) {
 			b.mu.Unlock()
 			return
 		}
+		if t.autoCancel != nil {
+			t.autoCancel()
+		}
+		c := b.cycle(t, b.now())
+		c.gap("连接已中断")
+		if err != changed && t.boot != "" {
+			c.observe(alarmKey{"link", ""}, reading{1, "非主动丢失只读监控连接", true, false})
+		}
+		b.commit(c)
 		b.revoke(t)
 		t.Token = randomID()
 		t.pending = false
@@ -233,6 +251,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 1024), 4096)
 	var prev counters
+	var previousUp uint64
 	var first time.Time
 	online := false
 	var bad error
@@ -253,6 +272,14 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 			break
 		}
 		*boot = c.boot
+		if !prev.at.IsZero() && (a.Uptime <= previousUp || !now.After(prev.at)) {
+			bad = sampleAccessErr
+			break
+		}
+		if !prev.at.IsZero() && (a.Uptime-previousUp > 10 || math.Abs(float64(now.UnixMilli()-prev.at.UnixMilli())-float64(now.Sub(prev.at).Milliseconds())) > 2000) {
+			a.CPU, a.Up, a.Down = -1, -1, -1
+		}
+		previousUp = a.Uptime
 		prev = c
 		watch.Reset(14 * time.Second)
 		b.mu.Lock()
@@ -263,7 +290,11 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		}
 		if !online {
 			first = now
-			_ = b.audit(t.ID, "主机核验", "在线")
+			if b.audit(t.ID, "主机核验", "在线") != nil {
+				b.mu.Unlock()
+				bad = unavailable
+				break
+			}
 		}
 		t.boot = c.boot
 		t.Status = "在线"
@@ -272,6 +303,10 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		t.Next = 0
 		online = true
 		t.Samples = append(t.Samples, a)
+		assess := b.cycle(t, now)
+		assess.sample(a, c.boot, c.extra)
+		b.commit(assess)
+		b.schedule(t, now)
 		if len(t.Samples) > 1200 {
 			t.Samples = t.Samples[1:]
 		}
