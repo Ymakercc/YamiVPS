@@ -53,12 +53,16 @@ func foreground() bool {
 	h, _, _ := user.NewProc("GetForegroundWindow").Call()
 	return owns(h, os.Getpid())
 }
-func worker(s string) int {
+func worker(s string, enroll bool) int {
 	n, e := strconv.ParseUint(s, 10, 64)
 	if e != nil || !owns(uintptr(n), os.Getppid()) {
 		return 11
 	}
-	v, e := winconsent.Verify(uintptr(n))
+	authorize := winconsent.Verify
+	if enroll {
+		authorize = winconsent.VerifyEnrollment
+	}
+	v, e := authorize(uintptr(n))
 	if e != nil || v != 0 {
 		return 12
 	}
@@ -67,7 +71,9 @@ func worker(s string) int {
 	}
 	return 0
 }
-func verify(ctx context.Context) bool {
+func verify(ctx context.Context) bool           { return verifyFor(ctx, "--verify") }
+func verifyEnrollment(ctx context.Context) bool { return verifyFor(ctx, "--verify-enrollment") }
+func verifyFor(ctx context.Context, flag string) bool {
 	h := hwnd()
 	if h == 0 || !foreground() {
 		return false
@@ -76,7 +82,7 @@ func verify(ctx context.Context) bool {
 	if e != nil {
 		return false
 	}
-	c := exec.CommandContext(ctx, path, "--verify", strconv.FormatUint(uint64(h), 10))
+	c := exec.CommandContext(ctx, path, flag, strconv.FormatUint(uint64(h), 10))
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	c.WaitDelay = time.Second
 	b, e := c.Output()
@@ -104,9 +110,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Build with the desktop host policy")
 		os.Exit(2)
 	}
-	if len(os.Args) == 3 && os.Args[1] == "--verify" {
+	if len(os.Args) == 3 && (os.Args[1] == "--verify" || os.Args[1] == "--verify-enrollment") {
 		done := make(chan int, 1)
-		go func() { done <- worker(os.Args[2]) }()
+		go func() { done <- worker(os.Args[2], os.Args[1] == "--verify-enrollment") }()
 		os.Exit(<-done)
 	}
 	detachStreams()
@@ -120,7 +126,7 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
-	root := filepath.Join(base, "YamiVPS", "Desktop-M3.1")
+	root := filepath.Join(base, "YamiVPS", "Desktop-M4")
 	profile, e := os.MkdirTemp("", "YamiVPS-web-")
 	if e != nil {
 		panic(e)

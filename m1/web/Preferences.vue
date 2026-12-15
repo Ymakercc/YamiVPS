@@ -2,9 +2,9 @@
 import {ref,onMounted} from 'vue'
 import {SlidersHorizontal,DatabaseBackup,ShieldCheck,RotateCcw} from '@lucide/vue'
 import {bridge,defaults,date,type Prefs} from './types'
-const p=defineProps<{settings:Prefs}>()
+const p=defineProps<{settings:Prefs,migrate?:boolean}>()
 const emit=defineEmits<{changed:[],security:[]}>()
-const prefs=ref({...p.settings}),tab=ref('偏好设置')
+const prefs=ref({...p.settings}),tab=ref(p.migrate?'备份与恢复':'偏好设置')
 const rows=ref<{ID:string,At:number}[]>([]),selected=ref(''),message=ref(''),waiting=ref(false)
 const fields=[
  ['Timeout','连接超时 · 秒',5,30],['Heartbeat','SSH 保活 · 秒',10,60],['Retries','重连上限 · 次',0,5],
@@ -41,10 +41,10 @@ async function act(kind:string){
 <template v-else>
 <h3>本机加密备份</h3>
 <p>保存服务器档案、公钥引用、偏好及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、历史和传输任务。</p>
-<code>%LOCALAPPDATA%\YamiVPS\Desktop-M3.1\Backups</code>
+<code>%LOCALAPPDATA%\YamiVPS\Desktop-M4\Backups</code>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <div v-if="!rows.length"><p>还没有可恢复的配置。</p></div>
-<div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{date(r.At)}}</small></div><button class="line" :disabled="waiting" @click="selected=r.ID;message=''">选择恢复</button></div>
+<div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3','M3.1'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{date(r.At)}}</small></div><button class="line" :disabled="waiting" @click="selected=r.ID;message=''">选择恢复</button></div>
 <div v-if="selected" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。
 <div class="actions"><button @click="selected=''">取消</button><button class="danger" :disabled="waiting" @click="act('restore')">验证并恢复</button></div></div>
 </template>

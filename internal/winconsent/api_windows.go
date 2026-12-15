@@ -37,9 +37,15 @@ func Verify(hwnd uintptr) (int32, error) {
 	if hwnd == 0 {
 		return -1, errors.New("missing owner")
 	}
-	return requestConsent(hwnd, false)
+	return requestConsent(hwnd, false, "YamiVPS · 请确认本机身份")
 }
-func requestConsent(hwnd uintptr, availabilityOnly bool) (int32, error) {
+func VerifyEnrollment(hwnd uintptr) (int32, error) {
+	if hwnd == 0 {
+		return -1, errors.New("missing owner")
+	}
+	return requestConsent(hwnd, false, "YamiVPS · 生成 ED25519 密钥并登记到本机 SSH Agent")
+}
+func requestConsent(hwnd uintptr, availabilityOnly bool, prompt string) (int32, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	hr, _, _ := base.NewProc("RoInitialize").Call(1)
@@ -52,7 +58,7 @@ func requestConsent(hwnd uintptr, availabilityOnly bool) (int32, error) {
 		return -1, e
 	}
 	defer base.NewProc("WindowsDeleteString").Call(class)
-	message, e := hstring("YamiVPS · 请确认本机身份")
+	message, e := hstring(prompt)
 	if e != nil {
 		return -1, e
 	}
@@ -115,4 +121,4 @@ func requestConsent(hwnd uintptr, availabilityOnly bool) (int32, error) {
 	return -1, errors.New("timeout")
 }
 
-func Availability() (int32, error) { return requestConsent(0, true) }
+func Availability() (int32, error) { return requestConsent(0, true, "") }

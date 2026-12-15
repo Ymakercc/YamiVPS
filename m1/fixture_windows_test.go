@@ -171,7 +171,7 @@ func TestDesktopLab(t *testing.T) {
 	p.ID = id
 	report, err := b.Preflight(p)
 	check(t, err)
-	if report.Fingerprint != fingerprint(host) || b.State().Trust[id] != "" {
+	if !report.Ready || report.Conflict || report.Fingerprint != fingerprint(host) || b.State().Trust[id] != "" {
 		t.Fatal("preflight trust boundary")
 	}
 	if p.SOCKS {
@@ -180,9 +180,23 @@ func TestDesktopLab(t *testing.T) {
 		b.mu.Unlock()
 		checkResult, er := b.Preflight(p)
 		check(t, er)
-		if checkResult.Fingerprint != fingerprint(host) || b.State().Trust[id] != fps["decoy"] || b.State().History[0].Result != "指纹异常" {
+		if checkResult.Ready || !checkResult.Conflict || checkResult.Fingerprint != fingerprint(host) || b.State().Trust[id] != fps["decoy"] || b.State().History[0].Result != "指纹异常" {
 			t.Fatal("mismatch not blocked")
 		}
+		other := p
+		other.ID = ""
+		other.Name = "another profile"
+		fresh, er := b.Preflight(other)
+		check(t, er)
+		if fresh.Ready || !fresh.Conflict {
+			t.Fatal("duplicate endpoint skipped pin check")
+		}
+		second, er := b.Save(other)
+		check(t, er)
+		if _, er = b.Inspect(second); er != changed || b.State().Trust[second] != "" {
+			t.Fatal("duplicate endpoint accepted")
+		}
+		check(t, b.Remove(second))
 		b.mu.Lock()
 		b.data.Hosts[b.index(id)].Pin = ""
 		b.mu.Unlock()

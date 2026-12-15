@@ -1,0 +1,74 @@
+.dialog.setupDialog{width:min(698px,94vw);background:#1a1e25;border-color:#3b4252}
+.setupDialog .dialoghead{padding:9px 16px 9px 23px;background:#1e222b}
+.setupDialog .dialogbody{padding:18px 24px 0;max-height:calc(100vh - 118px);scrollbar-gutter:stable}
+.setupDialog .dialogbody>.warn{padding:0 2px 16px}
+.onboarding{font-size:13px}
+.onboarding h2{font-size:18px;line-height:1.45;margin:0 0 6px;font-weight:600}
+.onboarding h3{margin:17px 0 9px;font-size:14px}
+.onboarding p{line-height:1.65;margin:8px 0 14px;overflow-wrap:anywhere}
+.onboarding small{font-size:12px;color:#a6afc0;line-height:1.6}
+.onboarding button{min-height:32px}
+.onboarding label,.onboarding .grow{min-width:0}
+.onboarding button:focus-visible,.onboarding summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.onboarding select{width:100%;display:block;margin-top:5px;background:#13161d;font-size:13px;min-height:36px}
+.stepStrip,.stepStrip button,.stepStrip span,.setupTitle,.checkRow,.setupFoot,.keyBar,.setupTip,.roleTabs,.onboarding .ack,.keyCopy small,.consentBox strong{display:flex;align-items:center}
+.stepStrip{gap:10px;padding-bottom:15px;border-bottom:1px solid #303643;margin-bottom:17px}
+.stepStrip i{height:1px;flex:1;background:#363d4c}
+.stepStrip button{padding:0 3px;font-size:12px;color:#b1bbcc;opacity:1}
+.stepStrip span{width:23px;height:23px;border-radius:50%;background:#292e3a;justify-content:center;font:12px/1 'Segoe UI',sans-serif;border:1px solid #42495a}
+.stepStrip .now{color:#ced3ff;font-weight:600}
+.stepStrip .now span{color:#101424;background:#a4adff;border-color:#a4adff}
+.stepStrip .done span{background:#143830;color:var(--green);border-color:#24564c}
+.setupCard,.keyInfo,.consentBox,.reportTarget,.helpBox{border:1px solid #343b49;background:#20252e;border-radius:8px}
+.setupCard{padding:0 15px}
+.checkRow{gap:14px;padding:13px 2px}
+.checkRow+.checkRow{border-top:1px solid #343a46}
+.checkRow>svg,.setupTitle>svg{color:var(--blue);flex:none;width:20px}
+.checkRow strong{font-weight:550}
+.checkRow small,.keyRefs{display:block;margin-top:3px}
+.checkRow>span{flex:none;font-size:12px}
+.passMark,.keyCopy small{color:var(--green)}
+.onboarding .caution{color:#fac480;overflow-wrap:anywhere}
+.caution svg,.keyCopy svg,.consentBox strong svg{height:15px;width:15px;vertical-align:text-bottom}
+.setupTip,.setupNote{font-size:12px;line-height:1.7;padding:10px 12px;border-radius:6px;color:#bcc8e7;background:#20293a;margin:13px 0}
+.setupTip{gap:9px;align-items:flex-start}
+.setupTip svg{width:17px;height:17px;flex:none;margin-top:2px;color:#a4afff}
+.setupFoot{position:sticky;z-index:1;bottom:0;padding:13px 0 15px;border-top:1px solid #323947;margin-top:18px;background:#1a1e25;gap:9px}
+.setupFoot button{padding:7px 14px}
+.setupFoot .text{margin:0;padding-left:3px;color:#afbaff}
+.setupTitle{justify-content:space-between;margin:0 0 7px}
+.roleTabs{gap:5px;background:#13161c;padding:4px;border-radius:7px;margin:12px 0}
+.roleTabs button{flex:1;color:#ccd3df}
+.roleTabs small{font-size:11px;color:#9ea8bb}
+.roleTabs [aria-pressed=true]{background:#2b324c;box-shadow:inset 0 0 0 1px #535f93;color:#c9d0ff}
+.roleTabs [aria-pressed=true] small{color:#afbaf7}
+.roleUser,.keyBar{gap:8px;align-items:flex-end}
+.onboarding .roleUser label,.onboarding .keyBar label{margin:0}
+.keyBar,.keyInfo,.consentBox,.helpBox{margin-top:12px}
+.keyBar .line,.roleUser .line{height:36px}
+.keyInfo,.consentBox,.helpBox{padding:13px 15px}
+.monoID{font:12px/1.6 Consolas,monospace;color:#c3cbff;overflow-wrap:anywhere;user-select:text}
+.keyInfo .keyRefs{font-size:12px;color:#adb8cb;overflow-wrap:anywhere;margin:6px 0}
+.dialog .keyInfo .publicLine{margin:10px 0;color:#d1d8e5;font:12px/1.55 Consolas,monospace;padding:9px 11px;max-height:94px;overflow:auto}
+.keyCopy{flex-wrap:wrap;gap:8px}
+.keyCopy small{gap:4px}
+.setupDialog .ack{gap:8px;margin:13px 0;color:#f6d29f}
+.setupDialog .ack input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--blue)}
+.consentBox{border-color:#796343;background:#2b2824}
+.consentBox strong{gap:7px;color:#ffda9d}
+.helpBox{line-height:1.65;color:#bdc6d8;font-size:12px}
+.helpBox summary{font-size:13px;color:#dfe4f2;cursor:pointer}
+.helpBox ol{margin:10px 0 0;padding-left:20px}
+.helpBox li+li{margin-top:6px}
+.optionalRole{display:grid;gap:8px;place-items:center;padding:24px}
+.missingList button{margin:0 6px 6px 0;white-space:normal;text-align:left}
+.onboarding .keyHost{text-align:left;width:100%;gap:8px}
+.keyHost small{display:block}
+.onboarding .reportTarget small{overflow-wrap:anywhere}
+.onboarding .routeReport{margin-top:6px}
+.onboarding .reportLine{padding:7px 4px}
+.setupDialog .dialogbody{scroll-padding-block:15px 80px}
+.setupDialog .dialogbody::-webkit-scrollbar{width:8px}
+.setupDialog .dialogbody::-webkit-scrollbar-thumb{background:#46526b;border-radius:4px}
+.onboarding .setupFoot{box-shadow:0 -6px 8px #1a1e25}
+@media(max-height:690px){.setupDialog .dialogbody{padding-top:12px}.setupFoot{padding:9px 0;margin-top:12px}.stepStrip{padding-bottom:9px;margin-bottom:10px}.checkRow{padding:9px 2px}.onboarding p{margin:6px 0 9px}}

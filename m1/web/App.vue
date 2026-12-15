@@ -2,6 +2,7 @@
 import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
 import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,RefreshCw,ShieldAlert} from '@lucide/vue'
 import {blank,bridge,native,routeName,type Report,commands,date,type Host,type State} from './types'
+import Onboarding from './Onboarding.vue'
 import Preferences from './Preferences.vue'
 import Grip from './Grip.vue'
 import {defaults,type Prefs,type ViewCache} from './types'
@@ -59,8 +60,10 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),...['添加服务器','密钥管理','命令库','安全中心','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
+const keyPending=ref(false)
+const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
 const report=ref<Report>(),runningCheck=ref(false)
 let probeID=0
 function clearCheck(){probeID++;report.value=undefined;runningCheck.value=false}
@@ -79,7 +82,7 @@ async function checkRoute(){
  finally{if(id===probeID)runningCheck.value=false}
 }
 function reset(){
- clearCheck()
+ keyPending.value=false;clearCheck()
  generation++;views.clear();override.value=undefined;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
  keys.value=[];draft.value=blank();target.value=blank();fingerprint.value='';typed.value='';busy.value=false
 }
@@ -112,8 +115,9 @@ async function unlock(){if(pass.value)return;pass.value=true;error.value=''
 function lock(){reset();void bridge().Lock()}
 function touch(e:Event){if(e.isTrusted&&!locked.value&&Date.now()-lastActivity>800){lastActivity=Date.now();void bridge().Touch()}}
 function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=>x!==s):[...fold.value,s]}
-function close(){clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
+function close(){if(keyPending.value)return;clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
 function show(name:string,h?:Host){
+ if(keyPending.value)return
  close();cursor.value=0;modal.value=name
  if(h)target.value={...h}
  if(name==='添加服务器'||name==='编辑服务器'||name==='安全中心'){
@@ -122,6 +126,19 @@ function show(name:string,h?:Host){
   bridge().Keys().then((v:string[])=>{if(g!==generation)return;keys.value=v||[];keyNotice.value=v?.length?'已找到 '+v.length+' 个可用公钥':'SSH 密钥代理中没有可用密钥'}).catch((e:unknown)=>{if(g===generation)keyNotice.value=String(e)})
  }
  if(name==='快速查找')nextTick(()=>palette.value?.focus())
+}
+async function finishSetup(h:Host,connect:boolean){
+ if(busy.value||keyPending.value)return
+ if((connect||h.ID===live.value?.ID)&&!safeLeave())return
+ const g=generation
+ let saved=''
+ await act(async()=>{
+  const id=await bridge().Save(h)
+  if(g!==generation||!inSetup.value)return
+  saved=id;selected.value=id;close()
+ })
+ const fresh=hosts.value.find(v=>v.ID===saved)
+ if(connect&&fresh&&g===generation&&!modal.value)open(fresh)
 }
 function save(){act(async()=>{const id=await bridge().Save({...draft.value,Port:Number(draft.value.Port)});if(locked.value)return;selected.value=id;close()})}
 function star(h:Host){act(()=>bridge().Save({...h,Favorite:!h.Favorite}))}
@@ -140,7 +157,7 @@ function remove(){act(async()=>{await bridge().Remove(target.value.ID);close()})
 function disconnect(id:string){if(id===live.value?.ID&&!safeLeave())return;act(()=>bridge().Disconnect(id))}
 function active(id:string){if(id!==live.value?.ID&&!safeLeave())return;close();selected.value=id;act(()=>bridge().Select(id))}
 function navSelect(e:KeyboardEvent){
- if(document.querySelector('.shield-layer'))return
+ if(keyPending.value||busy.value||document.querySelector('.shield-layer'))return
  if(e.key==='Escape')close()
  if(e.ctrlKey&&e.key.toLowerCase()==='k'&&!locked.value){e.preventDefault();show('快速查找')}
 }
@@ -162,9 +179,9 @@ onMounted(()=>{
 <template>
 <header class="frame">
  <strong class="brand"><svg viewBox="0 0 32 32" width="24" height="24" fill="#96a0ff"><path d="M2 6l5-3 9 5 9-5 5 3-14 8zM2 9l12 7v13l-5-3v-7l-7-4zm28 0-12 7v13l5-3v-7l7-4z"/></svg>YamiVPS</strong>
- <button v-if="!locked" class="find" @click="show('快速查找')"><Search/>搜索主机、命令、设置…<kbd>Ctrl + K</kbd></button>
+ <button v-if="!locked" class="find" :disabled="keyPending||busy" @click="show('快速查找')"><Search/>搜索主机、命令、设置…<kbd>Ctrl + K</kbd></button>
  <span class="grow"></span>
- <template v-if="!locked"><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
+ <template v-if="!locked"><button class="icon" title="锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" title="设置" :disabled="keyPending||busy" @click="show('设置')"><Settings/></button><i class="divider"></i></template>
  <button class="icon" title="锁定并收至托盘" :disabled="pass" @click="tray"><PanelBottomClose/></button>
  <button class="win" title="最小化" @click="native().WindowMinimise()"><Minus/></button><button class="win" title="最大化或还原" @click="native().WindowToggleMaximise()"><Square :size="13"/></button><button class="win quit" title="退出" @click="safeLeave()&&native().Quit()"><X/></button>
 </header>
@@ -175,16 +192,16 @@ onMounted(()=>{
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
   <p v-if="error" class="warn">{{error}}</p>
-  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M3.1 指南恢复加密备份。</p></details>
+  <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M4 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M3.1 测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M4 测试版</small>
 </section>
 <template v-else>
-<div class="layout" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
+<div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
  <aside v-show="!collapsed">
   <div class="sidehead">
    <div class="input"><Search/><input v-model="filter" placeholder="搜索主机或分组" @keydown.enter="visible[0]&&open(visible[0])"></div>
-   <button class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
+   <button class="primary" @click="show('接入向导')"><Plus/>添加服务器</button>
   </div>
   <div class="tree grow">
    <section v-for="(group,j) in lists" :key="j+group.label">
@@ -201,10 +218,11 @@ onMounted(()=>{
   </div>
   <nav class="links">
    <button @click="show('命令库')"><SquareTerminal/>命令库</button>
+   <button @click="show('密钥管理')"><KeyRound/>密钥管理</button>
    <button @click="show('安全中心')"><ShieldCheck/>安全中心</button>
    <button @click="show('连接历史')"><History/>连接历史</button>
   </nav>
-  <div class="identity"><span>Y</span> Yamiker <span class="grow"></span><button class="icon" title="锁定" @click="lock"><LockKeyhole/></button></div>
+  <div class="identity"><span>Y</span> 本机工作区 <span class="grow"></span><button class="icon" title="锁定" @click="lock"><LockKeyhole/></button></div>
  </aside>
  <Grip v-if="!collapsed" label="调整服务器栏宽度" :min="190" :max="355" :value="settings.Side" @move="adjust('Side',$event)" @save="persist"/>
  <section class="main">
@@ -215,7 +233,7 @@ onMounted(()=>{
     <button @click="active(String(id))"><i class="dot" :class="tab.Status==='在线'?'green':'gold'"></i>{{hosts.find(h=>h.ID===id)?.Name}}</button>
     <button title="断开并关闭" @click="disconnect(String(id))"><X :size="14"/></button>
    </div>
-   <button class="icon" title="添加服务器" @click="show('添加服务器')"><Plus/></button>
+   <button class="icon" title="添加服务器" @click="show('接入向导')"><Plus/></button>
   </nav>
   <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <div v-else class="empty">
@@ -224,18 +242,21 @@ onMounted(()=>{
     <h1>{{hosts.length?'选择一台服务器':'添加第一台服务器'}}</h1>
     <p>{{hosts.length?'双击左侧主机，或使用 Ctrl + K 快速查找。':'使用 SSH 密钥连接 Linux 主机，首次连接前会核对主机指纹。'}}</p>
     <button v-if="hosts.length" class="primary" @click="show('快速查找')"><Search/>查找服务器</button>
-    <button v-else class="primary" @click="show('添加服务器')"><Plus/>添加服务器</button>
-    <button class="text" @click="show('安全中心')"><ShieldCheck/>检查SSH 密钥代理</button>
+    <button v-else class="primary" @click="show('接入向导')"><Plus/>开始接入</button>
+    <button v-if="!hosts.length" class="text" @click="show('迁移旧版配置')">从旧版迁移</button>
+    <button class="text" @click="show('密钥管理')"><KeyRound/>检查本机密钥</button>
    </div>
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M3.1 测试版</footer>
-<div class="backdrop" v-if="modal" @mousedown.self="!busy&&close()">
- <section class="dialog" :class="{hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
- <div class="dialoghead">{{modal}}<button class="icon" @click="close"><X/></button></div>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{current?.Status||'未连接'}}<i/>{{live?.Name||'本地工作区'}}<i/> M4 测试版</footer>
+<div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
+ <section class="dialog" :class="{setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
+ <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
- <form v-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">
+ <Onboarding v-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
+  @pending="keyPending=$event" @close="close" @save="finishSetup" @advanced="show($event.ID?'编辑服务器':'添加服务器',$event)" @edit="show('接入向导',$event)"/>
+ <form v-else-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">
   <div v-if="report" class="routeReport">
    <h3>连接前检查</h3>
    <div class="reportTarget">{{report.Endpoint}}<small>{{report.Route}}</small></div>
@@ -275,12 +296,14 @@ onMounted(()=>{
    <label>允许管理的容器<input v-model.trim="draft.ContainerAccess" placeholder="填写容器名称，留空仅查询"></label>
    <p class="muted">多个名称用英文逗号分隔。只对明确列入的目标开放单次变更，服务器权限仍需独立配置。</p>
   </details>
+  <p class="warn" v-if="draft.ID">更换地址、端口、终端账户或终端密钥后，服务和容器名单将清空，需重新设置。</p>
   <div class="actions"><button type="button" @click="close">取消</button><button type="button" class="line" @click="checkRoute" :disabled="busy||!draft.Address||!draft.Port||(draft.SOCKS&&!draft.ProxyPort)"><ShieldCheck/>{{runningCheck?'正在检查…':'连接前检查'}}</button><button class="primary" :disabled="busy"><Check/>保存档案</button></div>
   </fieldset>
  </form>
  <template v-else-if="modal==='服务器选项'">
   <div class="details">{{target.Name}}<small>{{target.User}}@{{target.Address}} · {{target.Port}} · {{routeName(target)}}</small></div>
   <button class="item" @click="open(target)"><ArrowRight/>连接服务器</button>
+  <button class="item" @click="show('接入向导',target)"><KeyRound/>身份与密钥</button>
   <button class="item" @click="show('编辑服务器',target)"><Pencil/>编辑档案</button>
   <button class="item" @click="star(target);close()"><Star/>{{target.Favorite?'取消收藏':'添加到收藏'}}</button>
   <button class="item" @click="show('移除档案',target)"><Trash2/>移除本地档案</button>
@@ -305,6 +328,7 @@ onMounted(()=>{
  </template>
  <template v-else-if="modal==='安全中心'">
   <div class="details"><ShieldCheck/> 本机验证已启用 <small>闲置 {{settings.Idle}} 分钟后锁定，临时管理最长 10 分钟。切换主机即撤销权限。</small></div>
+  <button class="line" @click="show('密钥管理')"><KeyRound/>密钥管理</button>
   <h3>Windows SSH Agent</h3><p>{{keyNotice}}</p>
   <code v-for="k in keys" :key="k">{{k}}</code>
   <h3>已信任的服务器</h3>
@@ -312,7 +336,7 @@ onMounted(()=>{
   <template v-for="h in hosts" :key="h.ID"><div v-if="state?.Trust[h.ID]" class="details">{{h.Name}} · {{h.Address}}<code>{{state.Trust[h.ID]}}</code></div></template>
   <button class="line" @click="show('安全中心')"><RefreshCw/>重新检测</button>
  </template>
- <Preferences v-else-if="modal==='设置'" :settings="settings" @security="show('安全中心')" @changed="override=undefined;close();refresh()"/>
+ <Preferences v-else-if="modal==='设置'||modal==='迁移旧版配置'" :migrate="modal==='迁移旧版配置'" :settings="settings" @security="show('安全中心')" @changed="override=undefined;close();refresh()"/>
  <template v-else-if="modal==='连接历史'">
   <h3>操作记录</h3>
   <p v-if="evidence" class="notice">{{evidence}}</p>

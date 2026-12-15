@@ -12,7 +12,9 @@ export type State={Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|nul
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
 export const blank=():Host=>({SOCKS:false,ProxyPort:0,ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})
-export type Report={Route:string,Endpoint:string,Fingerprint:string,Checks:{Label:string,Detail:string,OK:boolean}[]}
+export type PublicIdentity={Fingerprint:string,Algorithm:string,PublicKey:string}
+export type Setup={OpenSSH:boolean,Agent:boolean,Detail:string,Keys:PublicIdentity[]}
+export type Report={Ready:boolean,Conflict:boolean,Route:string,Endpoint:string,Fingerprint:string,Checks:{Label:string,Detail:string,OK:boolean}[]}
 export const routeName=(h:Host)=>h.SOCKS?'SOCKS5 · 127.0.0.1:'+h.ProxyPort:'直连'
 export const bridge=()=> (window as any).go.main.Backend
 export const native=()=> (window as any).runtime

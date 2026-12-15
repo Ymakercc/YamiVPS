@@ -3,9 +3,6 @@ package main
 import (
 	"errors"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/sys/windows"
-	"os"
-	"path/filepath"
 	"strconv"
 )
 
@@ -16,6 +13,7 @@ type CheckItem struct {
 type PreflightReport struct {
 	Route, Endpoint, Fingerprint string
 	Checks                       []CheckItem
+	Ready, Conflict              bool
 }
 
 func (r *PreflightReport) add(label, detail string, ok bool) {
@@ -54,15 +52,14 @@ func (b *Backend) Preflight(p Profile) (PreflightReport, error) {
 	b.mu.Unlock()
 	result.Route = p.routeName()
 	result.Endpoint = p.Address + " · " + strconv.Itoa(p.Port)
-	sys, se := windows.GetSystemDirectory()
-	exe, ee := os.Stat(filepath.Join(sys, "OpenSSH", "ssh.exe"))
-	if se == nil && ee == nil && exe.Mode().IsRegular() {
+	if hasSSH() {
 		result.add("OpenSSH", "系统客户端可用", true)
 	} else {
 		result.add("OpenSSH", "未找到系统 OpenSSH 客户端", false)
 	}
 	key, err := candidate(ctx, saved{Profile: p})
-	mismatch := false
+	errKeyOK := err == nil
+	result.Ready = true
 	if err != nil {
 		result.add("网络路径", err.Error(), false)
 	} else {
@@ -71,7 +68,7 @@ func (b *Backend) Preflight(p Profile) (PreflightReport, error) {
 		if prior.Pin == "" || prior.Address != p.Address || prior.Port != p.Port {
 			result.add("主机指纹", "尚未信任，请从独立渠道核对", false)
 		} else if prior.Pin != key {
-			mismatch = true
+			result.Conflict = true
 			result.add("主机指纹", "与原记录不符，停止连接", false)
 		} else {
 			result.add("主机指纹", "与已信任的 ED25519 指纹一致", true)
@@ -83,7 +80,7 @@ func (b *Backend) Preflight(p Profile) (PreflightReport, error) {
 		loaded[ssh.FingerprintSHA256(k)] = true
 	}
 	if err != nil {
-		result.add("SSH Agent", "系统密钥代理不可用，请检查服务状态", false)
+		result.add("SSH Agent", err.Error(), false)
 	} else {
 		result.add("SSH Agent", "可用公钥 "+strconv.Itoa(len(keys))+" 把", len(keys) > 0)
 	}
@@ -122,11 +119,23 @@ func (b *Backend) Preflight(p Profile) (PreflightReport, error) {
 			return PreflightReport{}, stale
 		}
 	}
-	if mismatch {
-		b.quarantine(prior)
-		if e = b.audit(p.ID, "连接前检查", "指纹异常"); e != nil {
+	if old, conflict := b.conflictingHost(p, key); errKeyOK && conflict {
+		result.Conflict = true
+		for i, row := range result.Checks {
+			if row.Label == "主机指纹" {
+				result.Checks[i] = CheckItem{"主机指纹", "与同一地址已有记录冲突，停止连接", false}
+			}
+		}
+		b.quarantine(old)
+		if e = b.audit(old.ID, "连接前检查", "指纹异常"); e != nil {
 			return PreflightReport{}, e
 		}
 	}
+	for _, row := range result.Checks {
+		if !row.OK && row.Label != "主机指纹" {
+			result.Ready = false
+		}
+	}
+	result.Ready = result.Ready && !result.Conflict && result.Fingerprint != ""
 	return result, nil
 }

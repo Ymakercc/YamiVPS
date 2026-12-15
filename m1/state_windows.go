@@ -118,23 +118,25 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
-	checking bool
-	resume   []reconnectTarget
-	lastHost string
-	mu       sync.Mutex
-	dir      string
-	data     *vault
-	ctx      context.Context
-	cancel   context.CancelFunc
-	epoch    uint64
-	last     time.Time
-	busy     bool
-	active   string
-	tabs     map[string]*tab
-	verify   func(context.Context) bool
-	onLock   func()
-	now      func() time.Time
-	ui       context.Context
+	checking     bool
+	reviewAgent  bool
+	agentVersion uint64
+	resume       []reconnectTarget
+	lastHost     string
+	mu           sync.Mutex
+	dir          string
+	data         *vault
+	ctx          context.Context
+	cancel       context.CancelFunc
+	epoch        uint64
+	last         time.Time
+	busy         bool
+	active       string
+	tabs         map[string]*tab
+	verify       func(context.Context) bool
+	onLock       func()
+	now          func() time.Time
+	ui           context.Context
 }
 
 func (b *Backend) revoke(t *tab) {
@@ -357,6 +359,10 @@ func (b *Backend) Save(p Profile) (string, error) {
 			return "", stale
 		}
 		old := b.data.Hosts[i]
+		if old.Address != p.Address || old.Port != p.Port || old.Admin != p.Admin || old.AdminKey != p.AdminKey {
+			// A new host or terminal principal must opt into its own write allowlists.
+			h.ServiceAccess, h.ContainerAccess = "", ""
+		}
 		if old.Address == p.Address && old.Port == p.Port {
 			h.Pin = old.Pin
 		}

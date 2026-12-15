@@ -33,13 +33,23 @@ const systemPipe = "\\\\.\\pipe\\openssh-ssh-agent"
 var localAgentPipe = systemPipe
 
 func systemAgent() ([]ssh.PublicKey, error) {
-	timeout := 2 * time.Second
-	pipe, e := winio.DialPipe(localAgentPipe, &timeout)
-	if e != nil {
-		return nil, noAgent
+	var pipe net.Conn
+	var e error
+	if localAgentPipe == systemPipe {
+		pipe, e = trustedAgent(context.Background())
+		if e != nil {
+			return nil, e
+		}
+	} else {
+		// The isolated SSH lab supplies its own ephemeral agent for reads.
+		timeout := 2 * time.Second
+		pipe, e = winio.DialPipe(localAgentPipe, &timeout)
+		if e != nil {
+			return nil, noAgent
+		}
 	}
 	defer pipe.Close()
-	_ = pipe.SetDeadline(time.Now().Add(timeout))
+	_ = pipe.SetDeadline(time.Now().Add(2 * time.Second))
 	list, e := agent.NewClient(pipe).List()
 	if e != nil {
 		return nil, noAgent
@@ -142,6 +152,16 @@ func candidate(ctx context.Context, h saved) (string, error) {
 	}
 	return pin, nil
 }
+
+// A second profile for the same endpoint cannot override an earlier pin.
+func (b *Backend) conflictingHost(p Profile, key string) (saved, bool) {
+	for _, old := range b.data.Hosts {
+		if old.Address == p.Address && old.Port == p.Port && old.Pin != "" && old.Pin != key {
+			return old, true
+		}
+	}
+	return saved{}, false
+}
 func (b *Backend) inspect(id string, confirm string) (string, error) {
 	b.mu.Lock()
 	if !b.alive() {
@@ -174,10 +194,10 @@ func (b *Backend) inspect(id string, confirm string) (string, error) {
 		return "", e
 	}
 	fp := fingerprint(key)
-	if h.Pin != "" && key != h.Pin {
-		b.quarantine(h)
-		_ = b.audit(id, "主机指纹变化", "阻断")
-		return fp, nil
+	if prior, conflict := b.conflictingHost(h.Profile, key); conflict {
+		b.quarantine(prior)
+		_ = b.audit(prior.ID, "主机指纹变化", "阻断")
+		return "", changed
 	}
 	if confirm == "" {
 		return fp, nil

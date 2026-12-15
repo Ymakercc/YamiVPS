@@ -32,7 +32,7 @@ func TestM3Preferences(t *testing.T) {
 	}
 }
 func TestM3Recovery(t *testing.T) {
-	for _, id := range []string{"M2.1", "M3"} {
+	for _, id := range []string{"M2.1", "M3", "M3.1"} {
 		t.Run(id, func(t *testing.T) { testMigration(t, id) })
 	}
 }
@@ -40,7 +40,7 @@ func testMigration(t *testing.T, version string) {
 	b, _ := testBackend(t)
 	root := t.TempDir()
 	b.Lock()
-	b.dir = filepath.Join(root, "Desktop-M3.1")
+	b.dir = filepath.Join(root, "Desktop-M4")
 	check(t, b.Unlock())
 	old, err := openVault(filepath.Join(root, "Desktop-"+version))
 	check(t, err)

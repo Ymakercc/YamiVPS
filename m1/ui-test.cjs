@@ -10,7 +10,7 @@ assert.ok([1,1.25,1.5].includes(scale))
 const viewport={width:Math.max(920,Math.round(1280/scale)),height:Math.max(600,Math.round(800/scale))}
 const p=await b.newPage({viewport,deviceScaleFactor:scale})
 const root=path.join(__dirname,'web','dist')
-const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m31-dpi/'+scale:'m31-previews')
+const output=path.join(__dirname,'..','build',process.env.YAMI_SCALE?'m4-dpi/'+scale:'m4-previews')
 require('node:fs').mkdirSync(output,{recursive:true})
 p.setDefaultTimeout(7000)
 let errors=[]
@@ -38,7 +38,33 @@ await p.addInitScript(()=>{
  }
  backend.Resize=()=>{}
  backend.Send=async(id,n,s)=>window.sent.push([n,s])
+ const mockKey=c=>({Fingerprint:'SHA256:'+c.repeat(43),PublicKey:'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI'+c.repeat(43),Algorithm:'ssh-ed25519'})
+ const keyring=[mockKey('A'),mockKey('B')]
+ window.generated=0;window.hostSaved=0
+ backend.LocalSetup=async()=>window.noAgent?{Agent:false,OpenSSH:true,Keys:[],Detail:'SSH Agent 已禁用。请联系设备管理员。'}:{Agent:true,OpenSSH:true,Keys:keyring.slice(),Detail:'已连接系统密钥代理'}
+ backend.GenerateIdentity=async()=>{
+  window.generated++
+  if(window.cancelConsent)throw Error('验证已取消')
+  const key=mockKey('C')
+  keyring.push(key);return key
+ }
+ backend.Save=async h=>{
+  window.hostSaved++;window.lastHost={...h}
+  if(!state.Hosts.length)state.Hosts=[{...h,ID:'new'}]
+  return 'new'
+ }
+ window.loginAttempts=0
+ backend.Inspect=async id=>id==='new'?'SHA256:'+'F'.repeat(43):''
+ backend.Trust=backend.Connect=async()=>{window.loginAttempts++;throw Error('意外的登录请求')}
  backend.Preflight=async h=>{
+  if(h.Identity){
+   window.route=h
+   return {Route:'直连',Ready:!window.conflict,Conflict:!!window.conflict,Endpoint:h.Address+' · '+h.Port,Fingerprint:'SHA256:'+'F'.repeat(43),Checks:[
+    ['OpenSSH','系统客户端可用',true],['网络路径','已收到 SSH 主机公钥',true],
+    ['主机指纹',window.conflict?'与同一地址已有记录冲突，停止连接':'尚未信任，请从独立渠道核对',false],
+    ['SSH Agent','可用公钥 3 把',true],['日常账号','格式有效，尚未验证远端权限',true],['日常密钥','已找到指定公钥',true]
+   ].map(([Label,Detail,OK])=>({Label,Detail,OK}))}
+  }
   window.route=h
   return {Route:'SOCKS5 · 127.0.0.1:'+h.ProxyPort,Endpoint:h.Address+' · '+h.Port,Fingerprint:'SHA256:'+'A'.repeat(43),Checks:[
    ['OpenSSH','系统客户端可用',true],['网络路径','已收到 SSH 主机公钥',true],
@@ -58,21 +84,100 @@ await p.addInitScript(()=>{
  const data={units:hosts.map((n,i)=>n+'.service loaded '+(i===6?'failed failed':i===7?'inactive dead':'active running')+' '+n).join('\n'),enabled:hosts.map(n=>n+'.service enabled').join('\n'),service:'Id=nginx.service\nDescription=A high performance web server and a reverse proxy server\nActiveState=active\nSubState=running\nMainPID=12409\nUnitFileState=enabled',containers:['api-prod','front-end','postgres-db','redis-cache','worker-prod','metrics-agent'].map((name,i)=>(i+1).toString().repeat(64)+'|'+name+'|'+['node:22-alpine','nginx:stable','postgres:16','redis:7','worker:stable','exporter:latest'][i]+'|'+(i===4?'exited|Exited (0) 2 hours ago|':'running|Up 3 days (healthy)|127.0.0.1:'+[8000,8080,5432,6379,7901,9100][i])).join('\n'),journal:Array.from({length:34},(_,i)=>'2026-12-14T13:56:'+String(i+10)+'+0800    CC-4GB    '+['systemd[1]: Started Daily system checks.','nginx[12409]: Configuration file syntax is ok.','cron[201]: Session closed.','systemd[1]: Finished Log rotation.'][i%4]).join('\n')}
  return {At:Date.now(),Command:q.Kind==='journal'?'journalctl --no-pager -o short-iso -n 100':'systemctl',Text:data[q.Kind]||'示例输出'}
  }
- window.go={main:{Backend:backend}};window.runtime={EventsOn:()=>{},EventsEmit:()=>{}}
+ window.firstRun=()=>{state.Hosts=[];state.Tabs={};state.Current='';state.Trust={};keyring.splice(0)}
+ window.go={main:{Backend:backend}};window.runtime={EventsOn:()=>{},EventsEmit:()=>{},ClipboardSetText:async value=>{window.lastPublic=value;return true}}
 })
 await p.goto('http://m1.test/')
 const button=(name)=>p.getByRole('button',{name,exact:true}).first()
 await p.waitForSelector('.unlock .primary:enabled')
-await p.screenshot({path:path.join(output,'m31-lock.png')})
+await p.screenshot({path:path.join(output,'m4-lock.png')})
 await button('解锁工作区').click()
 
-const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m31-'+file+'.png')})}
+const snap=async(file)=>{await p.waitForTimeout(120);await p.screenshot({path:path.join(output,'m4-'+file+'.png')})}
 await snap('overview')
 assert.equal(await p.evaluate(()=>window.devicePixelRatio),scale)
 const expand=p.getByTitle('展开服务器栏',{exact:true})
 assert.equal(await expand.count(),viewport.width<1000?1:0)
 if(viewport.width<1000)await expand.click()
 await p.locator('.sidehead .primary').click()
+await button('重新检测环境').waitFor()
+await snap('environment')
+await p.evaluate(()=>{window.noAgent=true})
+await button('重新检测环境').click()
+await p.getByText(/SSH Agent 已禁用/).waitFor()
+await snap('unavailable')
+await p.evaluate(()=>{window.noAgent=false})
+await button('重新检测环境').click()
+await p.getByText('2 把公钥',{exact:true}).waitFor()
+await button('下一步').click()
+assert.ok(await button('下一步').isDisabled())
+await p.getByPlaceholder('例如 东京开发机').fill('东京开发机')
+await p.getByPlaceholder('server.example.com').fill('edge.example.test')
+await p.getByLabel('网络路径',{exact:true}).selectOption({label:'本机 SOCKS5'})
+await p.getByLabel('代理端口',{exact:true}).fill('65536')
+assert.ok(await button('下一步').isDisabled())
+await p.getByLabel('代理端口',{exact:true}).fill('19999')
+await snap('endpoint')
+await button('下一步').click()
+const daily=p.getByLabel('日常账户名',{exact:true})
+await daily.fill('root')
+assert.ok(await button('下一步').isDisabled())
+await daily.fill('audit')
+await button('生成密钥').click()
+assert.ok(await button('验证并生成').isDisabled())
+await button('暂不生成').click()
+assert.equal(await p.evaluate(()=>window.generated),0)
+await button('生成密钥').click()
+await p.locator('.ack input').check()
+await snap('consent')
+await p.evaluate(()=>{window.cancelConsent=true})
+await button('验证并生成').click()
+await p.getByText(/验证已取消/).waitFor()
+assert.equal(await p.getByLabel('日常公钥',{exact:true}).inputValue(),'')
+await p.evaluate(()=>{window.cancelConsent=false})
+await button('生成密钥').click()
+await p.locator('.ack input').check()
+await button('验证并生成').click()
+await p.getByText(/公钥已在 Agent 回读/).waitFor()
+assert.equal(await p.getByLabel('日常公钥',{exact:true}).inputValue(),'SHA256:'+'C'.repeat(43))
+await p.getByRole('button',{name:/终端账户/}).click()
+await button('配置独立终端账户').click()
+await p.getByLabel('终端账户名',{exact:true}).fill('audit')
+const admin=p.getByLabel('终端公钥',{exact:true})
+assert.ok(await admin.locator('option').last().evaluate(o=>o.disabled),await admin.innerHTML())
+await admin.selectOption({index:2})
+assert.ok(await button('下一步').isDisabled())
+await p.getByLabel('终端账户名',{exact:true}).fill('deploy')
+await button('复制受限公钥行').click()
+assert.ok(await p.evaluate(()=>window.lastPublic.startsWith('restrict,pty ssh-ed25519 ')))
+await snap('identity')
+await button('下一步').click()
+assert.ok(await button('仅保存').isDisabled())
+assert.equal(await p.evaluate(()=>window.route),undefined)
+await p.evaluate(()=>{window.conflict=true})
+await button('开始检查').click()
+await button('重新检查').waitFor()
+assert.ok(await button('保存并连接').isDisabled())
+await p.evaluate(()=>{window.conflict=false})
+await button('重新检查').click()
+await snap('review')
+await button('上一步').click()
+await button('下一步').click()
+assert.ok(await button('仅保存').isDisabled())
+await button('开始检查').click()
+await button('仅保存').click()
+await p.locator('.setupDialog').waitFor({state:'hidden'})
+assert.equal(await p.evaluate(()=>window.hostSaved===1&&window.lastHost.ProxyPort===19999&&window.lastHost.Admin==='deploy'&&window.lastHost.User==='audit'&&window.lastHost.AdminKey!==window.lastHost.Identity),true)
+await button('密钥管理').click()
+await p.getByLabel('系统公钥',{exact:true}).selectOption({index:1})
+await p.getByText(/本机引用/).waitFor()
+await snap('keys')
+await p.locator('.keyHost').first().click()
+await p.getByLabel('日常账户名',{exact:true}).waitFor()
+assert.equal(await p.getByLabel('日常账户名',{exact:true}).inputValue(),'audit')
+await button('关闭对话框').click()
+await p.locator('.sidehead .primary').click()
+await button('高级表单').click()
 const route=p.getByLabel('网络路径',{exact:true})
 const proxyPort=p.getByLabel('代理端口',{exact:true})
 await p.getByPlaceholder('例如 东京开发机').fill('东京开发机')
@@ -195,7 +300,44 @@ for(const [width,height] of [[920,600],[1280,800],[1920,1080]]){
 await p.locator('.frame [title="锁定工作区"]').click()
 await p.waitForSelector('.lock')
 assert.equal(await p.getByText('CC-4GB').count(),0)
+await p.evaluate(()=>window.firstRun())
+await button('解锁工作区').click()
+await button('开始接入').waitFor()
+await snap('welcome')
+await button('从旧版迁移').click()
+await button('选择恢复').waitFor()
+await button('关闭对话框').click()
+await button('开始接入').click()
+await p.getByText('0 把公钥',{exact:true}).waitFor()
+await button('下一步').click()
+await p.getByPlaceholder('例如 东京开发机').fill('unsaved-host')
+await button('立即锁定工作区').click()
+await p.waitForSelector('.lock')
+await button('解锁工作区').click()
+await button('开始接入').click()
+await button('下一步').click()
+assert.equal(await p.getByPlaceholder('例如 东京开发机').inputValue(),'')
+assert.equal(await p.evaluate(()=>window.hostSaved),1)
+await p.getByPlaceholder('例如 东京开发机').fill('首次接入')
+await p.getByPlaceholder('server.example.com').fill('new.example.test')
+await button('下一步').click()
+assert.equal(await daily.inputValue(),'')
+await daily.fill('audit')
+await button('生成密钥').click()
+await p.locator('.ack input').check()
+await button('验证并生成').click()
+await p.getByText(/公钥已在 Agent 回读/).waitFor()
+await button('下一步').click()
+await button('开始检查').click()
+await button('保存并连接').click()
+await button('复制候选指纹').waitFor()
+assert.ok(await button('验证指纹并连接').isDisabled())
+await p.getByLabel('独立核对的指纹').fill('SHA256:'+'Z'.repeat(43))
+await p.getByText('指纹不一致，连接已阻止。').waitFor()
+assert.ok(await button('验证指纹并连接').isDisabled())
+assert.deepEqual(await p.evaluate(()=>[window.hostSaved,window.loginAttempts]),[2,0])
+await button('取消').click()
 assert.deepEqual(errors,[])
 console.log('PASS')
 }finally{await b.close()}
-})().catch(e=>{console.error(e.message.slice(0,700));process.exitCode=1})
+})().catch(e=>{console.error(e.stack.slice(0,950));process.exitCode=1})
