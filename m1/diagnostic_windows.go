@@ -26,7 +26,7 @@ func issueCode(err error) string {
 		return ""
 	case errors.Is(err, changed):
 		return "host"
-	case errors.Is(err, routeDown), errors.Is(err, badRoute), errors.Is(err, unverifiedClient):
+	case errors.Is(err, proxyOffline), errors.Is(err, routeDown), errors.Is(err, badRoute), errors.Is(err, unverifiedClient):
 		return "proxy"
 	case errors.Is(err, netErr):
 		return "network"

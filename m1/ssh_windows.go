@@ -106,12 +106,16 @@ func nativeCommand(ctx context.Context, exe string, args ...string) (*exec.Cmd, 
 }
 
 type limited struct {
-	buf bytes.Buffer
-	n   int
+	buf       bytes.Buffer
+	n         int
+	truncated bool
 }
 
 func (w *limited) Write(p []byte) (int, error) {
 	space := w.n - w.buf.Len()
+	if len(p) > space {
+		w.truncated = true
+	}
 	if space > 0 {
 		w.buf.Write(p[:min(len(p), space)])
 	}

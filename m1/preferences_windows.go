@@ -10,9 +10,12 @@ type Preferences struct {
 	Timeout, Heartbeat, Retries, Idle, HistoryDays int
 	Font, Scrollback, Side, Tools, Split, Graph    int
 	Accent                                         string
+	SlowRetry                                      bool `json:",omitempty"`
 }
 
-func defaults() Preferences { return Preferences{10, 20, 5, 5, 30, 13, 2000, 242, 236, 50, 86, "iris"} }
+func defaults() Preferences {
+	return Preferences{10, 20, 5, 5, 30, 13, 2000, 242, 236, 50, 86, "iris", false}
+}
 func (p Preferences) valid() bool {
 	return p.Timeout >= 5 && p.Timeout <= 30 && p.Heartbeat >= 10 && p.Heartbeat <= 60 && p.Retries >= 0 && p.Retries <= 5 && p.Idle >= 1 && p.Idle <= 5 && p.HistoryDays >= 1 && p.HistoryDays <= 30 && p.Font >= 11 && p.Font <= 22 && p.Scrollback >= 100 && p.Scrollback <= 5000 && p.Side >= 190 && p.Side <= 355 && p.Tools >= 190 && p.Tools <= 320 && p.Split >= 25 && p.Split <= 75 && p.Graph >= 45 && p.Graph <= 230 && (p.Accent == "iris" || p.Accent == "mint" || p.Accent == "sky")
 }

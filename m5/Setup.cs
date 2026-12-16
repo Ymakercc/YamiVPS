@@ -6,7 +6,7 @@ using System.Threading;
 using System.Windows.Forms;
 [assembly: AssemblyProduct("YamiVPS Setup")]
 [assembly: AssemblyTitle("YamiVPS 安装与维护")]
-[assembly: AssemblyFileVersion("6.5.0.0")]
+[assembly: AssemblyFileVersion("6.5.1.0")]
 [assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 
 sealed class Setup : Form
@@ -31,8 +31,8 @@ sealed class Setup : Form
             try { action(); }
             catch(InvalidDataException e) { status.Text=e.Message; }
             catch { status.Text=File.Exists(Path.Combine(installer.Root,"previous.exe"))?
-                "更新中断。请保留 previous.exe 和加密备份，按 M6.5 指南恢复。":
-                "操作未完成。请退出 M6.5，检查目录权限、剩余空间及系统组件后重试。"; }
+                "更新中断。请保留 previous.exe 和加密备份，按 M6.5.1 指南恢复。":
+                "操作未完成。请退出 M6.5.1，检查目录权限、剩余空间及系统组件后重试。"; }
             finally { Enabled=true; }
         };
         Controls.Add(b);
@@ -57,7 +57,7 @@ sealed class Setup : Form
         AutoScaleDimensions=new SizeF(96,96);
         ClientSize=new Size(590,460);
         Color dim=Color.FromArgb(193,200,221);
-        TextLine(22,30,"YamiVPS     /     M6.5     ·     Windows x64     ·     当前用户",Color.FromArgb(169,180,255));
+        TextLine(22,30,"YamiVPS     /     M6.5.1     ·     Windows x64     ·     当前用户",Color.FromArgb(169,180,255));
         TextLine(61,53,local?"未签名的本机测试版。仅在已核对来源和校验值后安装。\n此包禁止升级，请保留本安装程序用于卸载。":
             "使用固定发布证书校验更新。请保留本程序用于升级和卸载。",local?Color.PeachPuff:Color.LightGreen);
         TextLine(120,53,"安装位置    "+installer.App,dim);
@@ -69,7 +69,7 @@ sealed class Setup : Form
         hash.BackColor=Color.FromArgb(17,19,25);
         hash.ForeColor=ForeColor;
         Controls.Add(hash);
-        ActionButton(24,160,"安装 M6.5",delegate {
+        ActionButton(24,160,"安装 M6.5.1",delegate {
             if(!Ask("安装到当前用户目录并创建开始菜单快捷方式？")) return;
             installer.Install();
             status.Text="已通过启动自检。请在开始菜单打开 YamiVPS M6。";
@@ -89,7 +89,7 @@ sealed class Setup : Form
             status.Text=installer.Remove()?"程序已卸载，已保留变动过的快捷方式和本机数据。":"已卸载，已保留本机数据。";
         },true);
         status.SetBounds(24,394,542,58);
-        status.Text="请先退出 M6.5。不会重启电脑，也不会更改系统服务。";
+        status.Text="请先退出 M6.5.1。不会重启电脑，也不会更改系统服务。";
         status.ForeColor=Color.LightSteelBlue;
         Controls.Add(status);
     }

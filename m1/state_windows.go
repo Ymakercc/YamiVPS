@@ -97,15 +97,18 @@ type State struct {
 	History    []Event
 }
 type Summary struct {
-	Failure, LastIssue string
-	Token              string
-	Status             string
-	Message            string
-	Next               int64
-	Until              int64
-	Samples            []Sample
-	Watching           bool
-	Progress           string
+	Failure, LastIssue      string
+	Token                   string
+	Status                  string
+	Message                 string
+	Next                    int64
+	RetryNumber, RetryLimit int
+	SlowRetry               bool
+	Recovery                RecoveryInfo
+	Until                   int64
+	Samples                 []Sample
+	Watching                bool
+	Progress                string
 }
 type tab struct {
 	inspection          *inspectionGrant

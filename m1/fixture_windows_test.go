@@ -397,8 +397,8 @@ func TestDesktopLab(t *testing.T) {
 			resumed = true
 		}
 		if resumed && cur.Status == "在线" {
-			if !cur.Watching || cur.Token == tokenID {
-				t.Fatal("watch identity or token")
+			if cur.Watching || cur.Token == tokenID {
+				t.Fatal("previous view or token restored automatically")
 			}
 			tokenID = cur.Token
 			out, err = b.Query(id, tokenID, "tmux")

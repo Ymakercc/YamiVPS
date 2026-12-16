@@ -45,6 +45,17 @@ const advice=new Map(Object.entries({
 }))
 const code=(v?:string)=>v&&advice.has(v)?v:v?'unknown':''
 const session=computed(()=>code(tab.value?.Failure))
+const stageNames=new Map([['connect','建立连接'],['start','启动 SSH'],['read','读取采样'],['exit','通道退出']])
+const recovery=computed(()=>{
+ const r=tab.value?.Recovery
+ if(!r?.Cause)return ''
+ const details=[stageNames.get(r.Stage)||'连接检查',code(r.Cause)]
+ if(r.Sampled)details.push('已收到采样')
+ if(Number.isInteger(r.ExitCode))details.push('退出码 '+r.ExitCode)
+ if(r.UpstreamClosed)details.push('代理上游已关闭')
+ if(r.Truncated)details.push('诊断已截断')
+ return details.join(' · ')
+})
 const operation=computed(()=>code(tab.value?.LastIssue))
 const probeIssue=computed(()=>report.value?.Conflict?'host':code(report.value?.Failure))
 const checks=computed(()=>{
@@ -71,7 +82,7 @@ const events=computed(()=>(props.state.History||[]).filter(e=>
  ['解锁','临时管理','单次授权','变更授权','生成密钥','首次核对','主机指纹变化','指纹异常','关闭分屏','恢复配置','迁移配置'].includes(e.Action)||e.Result==='指纹异常'))
 // Construct a new allowlist-only string. No raw identifiers, free text, or check details.
 const summary=computed(()=>[
- 'YamiVPS M6.5 · '+(host.value?.SOCKS?'本机 SOCKS5':'直连'),
+ 'YamiVPS M6.5.1 · '+(host.value?.SOCKS?'本机 SOCKS5':'直连'),
  '本机检查 '+(env.value?checks.value.map(c=>c.join(' ')).join(' / '):'未知'),
  '会话 '+(session.value||(tab.value?.Status==='在线'?'在线':'未确认'))+' · 最近操作 '+(operation.value||'无已知故障'),
  '预检 '+(probeIssue.value||(!report.value?'未执行':report.value.Ready?'已收到公钥':'需检查配置'))+
@@ -109,6 +120,7 @@ async function copy(){
  <template v-if="page===pages[1]&&host">
   <h3>连接状态 · {{tab?.Status||'未连接'}}</h3>
   <p v-if="session" class="warn">{{advice.get(session)}}</p>
+  <p v-if="recovery" class="recovery-info">最近一次中断 · {{recovery}}<br>只恢复基础监控，终端、授权和附加探测需重新开启。</p>
   <p v-if="operation" class="warn">上次操作 · {{advice.get(operation)}}</p>
   <p>手动检查会通过{{host.SOCKS?'本机 SOCKS5':'直连'}}读取主机公钥，不登录、不执行命令。指纹冲突会中止同地址的连接。</p>
   <button class="primary" :disabled="testing" @click="probe">{{testing?'正在检查…':'检查连接路径'}}</button>

@@ -40,3 +40,9 @@
 .reportLine .amber{color:#f2bd6c}
 @media(max-width:1160px){.toolGrip{display:none}}
 @media(max-height:690px){.grip.horizontal{margin:-7px 0}.performance .trend{height:min(60px,var(--graph))}}
+
+.slow-retry{display:flex;align-items:center;gap:8px;margin:10px 0 6px;font-size:13px}
+.slow-retry input[type=checkbox]{flex:none;width:15px;height:15px;margin:0;accent-color:#8b96ff}
+.recovery-note{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;line-height:1.55}
+.recovery-note strong{font-variant-numeric:tabular-nums}
+.recovery-info{font-size:12px;line-height:1.65;overflow-wrap:anywhere}

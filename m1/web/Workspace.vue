@@ -182,7 +182,7 @@ async function open(){
 }
 watch(()=>p.tab.Status,()=>{
  if(!online.value){end();watching.value=false}
- else if(p.tab.Watching)run('tmux')
+ else if(!p.tab.Recovery?.Cause && p.tab.Watching)run('tmux')
 },{immediate:true})
 onMounted(()=>{emit('consumed',id);timer=window.setInterval(()=>{ticks++;if(ticks%20===0)clock.value=Date.now();if(ticks%100===0&&watching.value&&!waiting.value&&online.value)run('tmux');if(ticks%100===0&&view.value==='日志'&&follow.value&&!waiting.value)run('logs')},50)})
 onBeforeUnmount(()=>{
@@ -204,7 +204,11 @@ onBeforeUnmount(()=>{
  <button class="danger" @click="emit('disconnect')"><Unplug/>{{tab.Next?'取消重连':'断开连接'}}</button>
 </div>
 <div class="subtabs"><button v-for="pane in panes" :key="pane" @click="change(pane)" :disabled="pane==='内存诊断'&&(!online||waiting||authenticating||!!nonce)" :class="{active:view===pane}">{{pane}}</button></div>
-<div v-if="!online" class="statusnote">{{tab.Message||'正在建立加密通道…'}} {{tab.Next?'· '+count(tab.Next)+' 秒后重试':''}} {{sample?'· 最后更新 '+date(sample.At):''}}</div>
+<div v-if="!online" class="statusnote recovery-note">
+ <strong v-if="tab.Next || tab.Status==='重连中'">{{tab.SlowRetry?'低频重试':'快速重试'}}<template v-if="tab.RetryNumber"> {{tab.RetryNumber}} / {{tab.RetryLimit}}</template> · {{tab.Next&&count(tab.Next)>0?count(tab.Next)+' 秒后重试':'正在重连'}}</strong>
+ <span>{{tab.Message||'正在建立加密通道…'}}</span>
+ <span v-if="sample">最后更新 {{date(sample.At)}}</span>
+</div>
 <div class="notice" v-if="notice">{{notice}}<button @click="notice=''"><X/></button></div>
 <div v-if="online||sample" class="desktop" :style="{'--tools':settings.Tools+'px','--term':settings.Font+'px'}" :class="{wide:view!=='概览'}">
  <div class="center">

@@ -1,17 +1,48 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"golang.org/x/crypto/ssh"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestMonitorReadError(t *testing.T) {
+	for _, header := range []string{"YV1 ", "YV2 "} {
+		limit := header + strings.Repeat("a", sampleBufferLimit-len(header)-1)
+		for _, tc := range []struct {
+			name string
+			line string
+			want error
+		}{
+			{"complete", limit + "\n", nil},
+			{"oversize", limit + "a\n", sampleAccessErr},
+			{"unterminated", limit + "a", sampleAccessErr},
+		} {
+			t.Run(strings.TrimSpace(header)+"/"+tc.name, func(t *testing.T) {
+				sc := bufio.NewScanner(strings.NewReader(tc.line))
+				sc.Buffer(make([]byte, 1024), sampleBufferLimit)
+				if sc.Scan() != (tc.want == nil) {
+					t.Fatal("unexpected record acceptance")
+				}
+				if got := monitorReadError(sc.Err()); got != tc.want || retryDelay(0, got) != 0 {
+					t.Fatalf("unexpected read classification or retry: %v", got)
+				}
+			})
+		}
+	}
+	if got := monitorReadError(io.ErrUnexpectedEOF); got != netErr || retryDelay(0, got) <= 0 {
+		t.Fatal("transport failure no longer retries")
+	}
+}
 
 func testBackend(t *testing.T) (*Backend, *time.Time) {
 	t.Helper()

@@ -295,7 +295,7 @@ onMounted(()=>{
   <p v-if="error" class="warn">{{error}}</p>
   <details v-if="error"><summary>无法解锁或需要恢复配置</summary><p>请确认 Windows 登录选项可用。档案损坏时退出程序并保留原目录，按 M6.5 指南恢复加密备份。</p></details>
  </div>
- <small><ShieldCheck/> 本机加密存储　·　M6.5 本机测试版</small>
+ <small><ShieldCheck/> 本机加密存储　·　M6.5.1 本机测试版</small>
 </section>
 <template v-else>
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
@@ -357,7 +357,7 @@ onMounted(()=>{
   </div>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.5 本机测试版</footer>
+<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> M6.5.1 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
  <section class="dialog" :class="{perfDialog:modal==='历史分析',costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'||modal==='历史分析'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>

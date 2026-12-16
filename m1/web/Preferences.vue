@@ -14,7 +14,7 @@ async function preview(id:string){
  catch(e){message.value=String(e)}finally{waiting.value=false}
 }
 const fields=[
- ['Timeout','连接超时 · 秒',5,30],['Heartbeat','SSH 保活 · 秒',10,60],['Retries','重连上限 · 次',0,5],
+ ['Timeout','连接超时 · 秒',5,30],['Heartbeat','SSH 保活 · 秒',10,60],['Retries','快速重试上限 · 次',0,5],
  ['Idle','闲置锁定 · 分钟',1,5],['HistoryDays','历史保留 · 天',1,30],['Font','终端字号',11,22],['Scrollback','终端回滚 · 行',100,5000]
 ] as const
 async function load(){rows.value=await bridge().Backups()||[]}
@@ -23,7 +23,7 @@ async function act(kind:string){
  if(waiting.value)return
  waiting.value=true;message.value=''
  try{
-  if(kind==='save'){await bridge().SavePreferences({...prefs.value});emit('changed')}
+  if(kind==='save'){await bridge().SavePreferences({...prefs.value,SlowRetry:prefs.value.Retries>0 && !!prefs.value.SlowRetry});emit('changed')}
   else if(kind==='backup'){if(withBills.value)await bridge().BackupIncludingBills();else await bridge().BackupConfig();withBills.value=false;await load();message.value='备份已加密保存并通过回读验证。'}
   else if(selected.value&&review.value){await bridge().RestoreReviewed(selected.value,review.value.Revision);emit('changed')}
  }catch(e){message.value=String(e)}finally{waiting.value=false}
@@ -36,7 +36,8 @@ async function act(kind:string){
 <div class="prefgrid">
 <label v-for="[key,name,min,max] in fields.slice(0,5)" :key="key">{{name}}<input required type="number" v-model.number="prefs[key]" :min="min" :max="max"></label>
 </div>
-<small>连接参数在下次建立会话时生效。重连上限设为 0 可关闭自动重连。认证或指纹异常始终停止。</small>
+<label class="slow-retry"><input type="checkbox" :checked="prefs.Retries>0 && !!prefs.SlowRetry" :disabled="!prefs.Retries||waiting" @change="prefs.SlowRetry=($event.target as HTMLInputElement).checked">快速重试用完后，每分钟再试一次，最多 3 次</label>
+<small>下次连接生效。快速重试设为 0 可关闭全部自动重连。低频重试仅用于已采样的只读监控，锁定或断开即取消。认证及指纹异常始终停止。</small>
 <h3>外观与终端</h3>
 <div class="prefgrid">
 <label>强调色<select v-model="prefs.Accent"><option value="iris">鸢尾紫</option><option value="mint">薄荷绿</option><option value="sky">晴空蓝</option></select></label>

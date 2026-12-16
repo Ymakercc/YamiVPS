@@ -18,6 +18,7 @@ import (
 const localIP = "127.0.0.1"
 
 var (
+	proxyOffline     = errors.New("本机 SOCKS5 端口暂时不可用")
 	badRoute         = errors.New("请选择直连或本机 SOCKS5，并填写 1 到 65535 之间的代理端口")
 	routeDown        = errors.New("本机 SOCKS5 未能连接目标，请检查代理端口、免认证设置及目标地址。未回退直连")
 	unverifiedClient = errors.New("无法确认本机 SSH 进程，已关闭临时通道")
@@ -55,6 +56,11 @@ func (localDialer) DialContext(ctx context.Context, network, address string) (ne
 	}
 	c, e := (&net.Dialer{}).DialContext(ctx, network, address)
 	if e != nil {
+		// Only a failed loopback TCP dial can signal that the proxy is down.
+		// An auth rejection, bad reply or CONNECT refusal must stay terminal.
+		if errors.Is(e, windows.WSAECONNREFUSED) || errors.Is(e, windows.WSAETIMEDOUT) {
+			return nil, proxyOffline
+		}
 		return nil, e
 	}
 	return &methodGuard{Conn: c}, nil
@@ -81,6 +87,14 @@ func (c *methodGuard) Read(p []byte) (int, error) {
 }
 
 func openTransport(ctx context.Context, p Profile) (net.Conn, error) {
+	conn, err := dialTransport(ctx, p)
+	if err == proxyOffline {
+		return nil, routeDown
+	}
+	return conn, err
+}
+
+func dialTransport(ctx context.Context, p Profile) (net.Conn, error) {
 	if !p.validRoute() {
 		return nil, badRoute
 	}
@@ -104,6 +118,9 @@ func openTransport(ctx context.Context, p Profile) (net.Conn, error) {
 	}
 	c, e := dialer.DialContext(ctx, "tcp", addr)
 	if e != nil {
+		if errors.Is(e, proxyOffline) {
+			return nil, proxyOffline
+		}
 		return nil, routeDown
 	}
 	return c, nil
@@ -157,7 +174,7 @@ func newLink(ctx context.Context, p Profile) (*localLink, error) {
 	}
 	setup, end := context.WithTimeout(ctx, policy(ctx).timeout())
 	defer end()
-	server, e := openTransport(setup, p)
+	server, e := dialTransport(setup, p)
 	if e != nil {
 		return nil, e
 	}

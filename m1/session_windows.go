@@ -46,10 +46,12 @@ var extendedScript string
 var monitor = strings.TrimSpace(monitorScript)
 var panePattern = regexp.MustCompile("^[0-9a-f-]{36}:[0-9]+:[0-9]+:[0-9]+:[$][0-9]+:[0-9]+:%[0-9]+$")
 
+const sampleBufferLimit = 4096
+
 func parseSample(s string, prev counters, now time.Time) (Sample, counters, error) {
 	f := strings.Fields(s)
 	fail := sampleAccessErr
-	if len(s) > 4096 || strings.IndexFunc(s, func(r rune) bool { return r < 32 || r > 126 }) >= 0 || len(f) < 13 || (f[0] == "YV1" && len(f) != 13) || !bootPattern.MatchString(f[1]) || (f[0] != "YV1" && f[0] != "YV2") {
+	if len(s) > sampleBufferLimit || strings.IndexFunc(s, func(r rune) bool { return r < 32 || r > 126 }) >= 0 || len(f) < 13 || (f[0] == "YV1" && len(f) != 13) || !bootPattern.MatchString(f[1]) || (f[0] != "YV1" && f[0] != "YV2") {
 		return Sample{}, prev, fail
 	}
 	var x [9]uint64
@@ -159,17 +161,15 @@ func retryDelay(attempt int, err error) time.Duration {
 }
 func (b *Backend) manage(t *tab) {
 	boot := t.boot
-	var since time.Time
-	tries := 0
+	var budget retryBudget
+	prefs := policy(t.ctx)
 	for {
-		err, online := b.stream(t, &boot)
+		info := RecoveryInfo{Stage: "connect"}
+		err, stable := b.stream(t, &boot, &info)
 		b.mu.Lock()
 		if !b.alive() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
 			b.mu.Unlock()
 			return
-		}
-		if t.autoCancel != nil {
-			t.autoCancel()
 		}
 		c := b.cycle(t, b.now())
 		c.gap("连接已中断")
@@ -177,27 +177,22 @@ func (b *Backend) manage(t *tab) {
 			c.observe(alarmKey{"link", ""}, reading{1, "非主动丢失只读监控连接", true, false})
 		}
 		b.commit(c)
-		b.revoke(t)
-		t.Token = randomID()
-		t.pending = false
-		if online || since.IsZero() {
-			since = b.now()
-			tries = 0
-		}
-		pause := retryDelay(tries, err)
-		if tries >= policy(t.ctx).Retries {
-			pause = 0
-		}
-		if b.now().Sub(since)+pause > 180*time.Second {
-			pause = 0
-		}
+		b.resetForRetry(t)
+		info.Cause = issueCode(err)
+		t.Recovery = info
+		step := budget.plan(prefs, b.now(), err, info.Sampled, stable)
+		pause := step.delay
+		t.RetryNumber, t.RetryLimit, t.SlowRetry = step.number, step.limit, step.slow
 		state := hStopped
 		if tr := b.hist.tracks[t.ID]; pause > 0 && tr != nil && (tr.state == hOnline || tr.state == hDown) {
 			state = hDown
 		}
 		b.recordHistory(t.ID, state, b.now().UnixMilli(), Sample{})
 		t.Message = err.Error()
-		t.Failure = issueCode(err)
+		if step.message != "" {
+			t.Message += " · " + step.message
+		}
+		t.Failure = info.Cause
 		if err == changed {
 			b.quarantine(t.saved)
 			_ = b.audit(t.ID, "指纹异常", "已停止")
@@ -214,7 +209,6 @@ func (b *Backend) manage(t *tab) {
 		}
 		t.Status = "等待重连"
 		t.Next = b.now().Add(pause).UnixMilli()
-		tries++
 		b.mu.Unlock()
 		select {
 		case <-t.ctx.Done():
@@ -223,6 +217,21 @@ func (b *Backend) manage(t *tab) {
 		}
 		b.mu.Lock()
 		if !b.alive() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
+			b.mu.Unlock()
+			return
+		}
+		now := b.now()
+		window := rapidWindow
+		if step.slow {
+			window = recoveryWindow
+		}
+		if now.Before(budget.since) || now.Sub(budget.since) > window {
+			t.Status = "已停止"
+			t.Next = 0
+			t.Message = "已超过恢复时限，请手动连接"
+			t.stop()
+			b.recordHistory(t.ID, hStopped, now.UnixMilli(), Sample{})
+			_ = b.audit(t.ID, "连接中止", t.Message)
 			b.mu.Unlock()
 			return
 		}
@@ -235,7 +244,7 @@ func (b *Backend) manage(t *tab) {
 		b.mu.Unlock()
 	}
 }
-func (b *Backend) stream(t *tab, boot *string) (error, bool) {
+func (b *Backend) stream(t *tab, boot *string, info *RecoveryInfo) (error, bool) {
 	ctx, cancel := context.WithCancel(t.ctx)
 	defer cancel()
 	script := monitor
@@ -247,14 +256,16 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		return e, false
 	}
 	defer ch.cleanup()
+	info.Stage = "start"
 	stdout, e := ch.cmd.StdoutPipe()
 	if e != nil || ch.start() != nil {
 		return SSHError, false
 	}
+	info.Stage = "read"
 	watch := time.AfterFunc(policy(t.ctx).timeout()+6*time.Second, cancel)
 	defer watch.Stop()
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 1024), 4096)
+	sc.Buffer(make([]byte, 1024), sampleBufferLimit)
 	var prev counters
 	var previousUp uint64
 	var first time.Time
@@ -303,6 +314,7 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		}
 		t.boot = c.boot
 		t.Status = "在线"
+		t.RetryNumber, t.RetryLimit, t.SlowRetry = 0, 0, false
 		t.Message = ""
 		t.Failure = ""
 		t.Next = 0
@@ -318,10 +330,20 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		}
 		b.mu.Unlock()
 	}
-	if bad != nil || sc.Err() != nil {
+	if bad == nil {
+		bad = monitorReadError(sc.Err())
+	}
+	if bad != nil {
 		cancel()
 	}
 	e = ch.cmd.Wait()
+	info.Sampled = online
+	if ch.cmd.ProcessState != nil {
+		code := ch.cmd.ProcessState.ExitCode()
+		info.ExitCode = &code
+	}
+	info.Truncated = ch.diag != nil && ch.diag.truncated
+	info.UpstreamClosed = ch.link != nil && ch.link.upstreamClosed.Load()
 	sampled := online
 	online = online && b.now().Sub(first) >= time.Minute
 	if bad != nil {
@@ -331,15 +353,35 @@ func (b *Backend) stream(t *tab, boot *string) (error, bool) {
 		return netErr, online
 	}
 	if e != nil {
-		return monitorFailure(ch.failure(), sampled, ch.cmd.ProcessState.ExitCode(), ch.link), online
+		info.Stage = "exit"
+		cause := ch.failure()
+		if info.ExitCode == nil || (info.Truncated && (cause == netErr || cause == SSHError)) {
+			return SSHError, online
+		}
+		return monitorFailure(cause, sampled, *info.ExitCode, ch.link), online
 	}
 	return errors.New("采集已结束，请手动重新连接"), online
+}
+
+// Classify framing errors before cancelling the SSH process. Otherwise the
+// cancelled context would turn an oversized sample into a retryable failure.
+func monitorReadError(err error) error {
+	if errors.Is(err, bufio.ErrTooLong) {
+		return sampleAccessErr
+	}
+	if err != nil {
+		return netErr
+	}
+	return nil
 }
 
 // Only a previously sampled read-only stream can be retried after a verified
 // proxy EOF. Never promote setup, identity or command errors to network errors.
 func monitorFailure(failure error, sampled bool, exitCode int, link *localLink) error {
 	// Windows OpenSSH can report DWORD(-1) rather than 255 on transport loss.
+	if failure == netErr && exitCode > 0 && exitCode < 255 {
+		return SSHError
+	}
 	if failure == SSHError && sampled && (exitCode == 255 || exitCode == 0xffffffff) && link != nil && link.upstreamClosed.Load() && !link.failed.Load() {
 		return netErr
 	}

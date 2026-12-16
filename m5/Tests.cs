@@ -19,7 +19,7 @@ static class PackageTests
             Installer.Local(path);
             Directory.CreateDirectory(path);
             Test(path);
-            Console.WriteLine("PASS M6.5 install, isolated smoke, menu, identity, snapshot, rollback, retention");
+            Console.WriteLine("PASS M6.5.1 install, isolated smoke, menu, identity, snapshot, rollback, retention");
             return 0;
         } catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally {
@@ -34,10 +34,11 @@ static class PackageTests
         string oldData=Directory.CreateDirectory(Path.Combine(path,"YamiVPS","Desktop-M5")).FullName;
         string[] legacy={Path.Combine(oldRoot,"YamiVPS.exe"),Path.Combine(path,"YamiVPS.lnk"),Path.Combine(oldData,"workspace.db")};
         foreach(string entry in legacy) File.WriteAllText(entry,"preserve legacy");
-        var current=new Version(6,5,0,0);
+        var current=new Version(6,5,1,0);
+        Trust.Newer(new Version(6,5,0,0),current);
         Reject(delegate{Trust.Newer(current,current);},"same version");
         Reject(delegate{Trust.Newer(current,new Version(6,4,0,0));},"downgrade");
-        Trust.Newer(current,new Version(6,5,0,1));
+        Trust.Newer(current,new Version(6,5,1,1));
         Reject(delegate{Installer.Local(@"\\invalid\share\program.exe");},"UNC");
         Reject(delegate{Installer.Local(s.App+":stream");},"ADS");
         using(var self=File.OpenRead(Assembly.GetExecutingAssembly().Location)) {
