@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 208" width="1120" height="208" role="img" aria-labelledby="title desc">
+  <title id="title">YamiVPS</title>
+  <desc id="desc">Windows 桌面上的 SSH、SFTP 和主机监控工具</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".3">
+      <stop stop-color="#121725"/><stop offset=".62" stop-color="#1a2141"/><stop offset="1" stop-color="#101826"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#6476fa" stop-opacity=".32"/><stop offset="1" stop-color="#4451c7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lid" x2=".8" y2="1">
+      <stop stop-color="#888fff"/><stop offset="1" stop-color="#4857ac"/>
+    </linearGradient>
+    <linearGradient id="line">
+      <stop stop-color="#7787ff" stop-opacity="0"/><stop offset=".3" stop-color="#98a7ff"/><stop offset="1" stop-color="#7889ff"/>
+    </linearGradient>
+    <pattern id="mesh" width="64" height="32" patternUnits="userSpaceOnUse">
+      <path d="M0 0L64 32M0 32L64 0" fill="none" stroke="#93a4ff" stroke-opacity=".12"/>
+    </pattern>
+    <g id="unit" stroke-linejoin="round">
+      <path d="M-75 0V19L0 56V37Z" fill="#334285" stroke="#8494ff"/>
+      <path d="M0 37V56L75 19V0Z" fill="#212e62" stroke="#6e83e8"/>
+      <path d="M-75 0L0-37L75 0L0 37Z" fill="url(#lid)" stroke="#b2baff"/>
+      <path d="M-63 15l18 9" stroke="#70f2d0" stroke-width="3" stroke-linecap="round"/>
+      <path d="M17 37l45-22" stroke="#8f9efc" stroke-width="3" stroke-dasharray="2 4"/>
+    </g>
+  </defs>
+  <rect width="1120" height="208" rx="18" fill="url(#bg)"/>
+  <ellipse cx="824" cy="106" rx="299" ry="102" fill="url(#halo)"/>
+  <path d="M448 0H1102Q1120 0 1120 18V190Q1120 208 1102 208H448L656 104Z" fill="url(#mesh)"/>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M424 112h126l21-11 19 11h23l25-44 28 78 24-47 16 13h94" stroke="url(#line)" stroke-width="2.8"/>
+    <path d="M600 208L800 108M720 208L900 118L948 142L1104 64M920 0L820 50" stroke="#8495ff" stroke-opacity=".6" stroke-width="1.5"/>
+    <path d="M882 94L962 54L1024 85L1120 37M940 208L1120 118" stroke="#59d3bc" stroke-width="2"/>
+  </g>
+  <g fill="#10182f" stroke-width="3">
+    <circle cx="638" cy="68" r="5" stroke="#b4beff"/><circle cx="736" cy="140" r="5" stroke="#95a5ff"/>
+    <circle cx="1024" cy="85" r="6" stroke="#6ae6c4"/><circle cx="1056" cy="150" r="5" stroke="#6ae6c4"/>
+  </g>
+  <use href="#unit" x="848" y="124"/>
+  <use href="#unit" x="848" y="94"/>
+  <use href="#unit" x="848" y="64"/>
+  <path d="M-18-5L-8 0L-18 5M-5 7H11" transform="translate(848 64)" fill="none" stroke="#eff1ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(52 54) scale(3.1)" fill="#98a3ff">
+    <path d="M2 6l5-3 9 5 9-5 5 3-14 8zM2 9l12 7v13l-5-3v-7l-7-4zm28 0-12 7v13l5-3v-7l7-4z"/>
+  </g>
+  <text x="166" y="115" fill="#f5f7ff" font-family="Segoe UI, Arial, sans-serif" font-size="68" font-weight="700" letter-spacing="-2">YamiVPS</text>
+  <text x="171" y="150" fill="#b9c5f9" font-family="Consolas, monospace" font-size="17" letter-spacing="2.3">SSH · SFTP · MONITORING</text>
+</svg>
