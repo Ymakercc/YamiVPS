@@ -31,7 +31,7 @@ Use a clean Windows 11 x64 checkout of `release/1.0-rc1` with Git, PowerShell 7.
 ./scripts/pipeline.ps1 -Action current
 ```
 
-Check the printed output directory for `manifest.json` and `YamiVPS.exe`. The manifest should identify an internal `current` build with version `1.0.0.0`. The legacy package command builds an older version. See the [build guide](docs/development/build.md) for offline and UI tests.
+Check the printed output directory for `manifest.json` and `YamiVPS.exe`. The manifest should identify an internal `current` build with version `1.0.0.0`. The legacy package command builds an older version. See the [build guide](docs/development/build.md) for offline builds, UI tests and Windows short-path troubleshooting.
 
 ## First connection
 

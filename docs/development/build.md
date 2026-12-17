@@ -2,7 +2,9 @@
 
 [返回项目](../../README.md) · [模块边界与连接回归](M7.2.md) · [版本记录](../archive/README.md)
 
-**1.0 RC1 使用 current 构建入口，输出仅供内部验证。**使用 Windows 11 x64、Git、PowerShell 7.3 或更高版本、Go 1.27.5、Node.js 22.22.1、npm 10、WebView2 和 .NET Framework 4.x x64 C# 编译器。
+**1.0 RC1 使用 current 构建入口，输出仅供内部验证。**
+
+使用 Windows 11 x64、Git、PowerShell 7.3 或更高版本、Go 1.27.5、Node.js 22.22.1、npm 10、WebView2 和 .NET Framework 4.x x64 C# 编译器。
 
 ## 构建 1.0 RC1
 
@@ -13,6 +15,18 @@
 ```
 
 成功后在终端打印的独立目录中核对 `manifest.json` 的 `action=current`、`version=1.0.0.0` 和 `channel=internal`。桌面程序为 `YamiVPS.exe`。`YamiVPS-Setup.exe` 没有签名，环境检查拒绝安装属于预期行为。禁止关闭系统保护或跳过签名校验。
+
+### Windows 临时目录使用短路径时
+
+若存储测试报告 `workspace file identity unavailable`，请先核对当前 PowerShell 的 `$env:TEMP` 和 `$env:TMP`。当系统返回带 `~1` 的 8.3 短路径时，测试目录的字面路径可能与 Windows 根据句柄返回的完整路径不一致。经确认出现此情况，可在单独的 PowerShell 窗口仅为本次构建指定当前用户真实、已存在的本地临时目录。
+
+```powershell
+$env:TEMP = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+$env:TMP = $env:TEMP
+./scripts/pipeline.ps1 -Action current
+```
+
+关闭该窗口即可结束本次环境设置。若仍失败，停止构建并检查路径、目录权限及重解析点。不要放宽工作区身份校验，也不要改动真实工作区。
 
 ## 其他入口
 
