@@ -2,6 +2,10 @@
 
 [简体中文首页](../README.md) · [English](../README_EN.md) · [版本变化](../CHANGELOG.md)
 
+## 许可与分发
+
+[许可全文](../LICENSE) · [适用范围](../NOTICE) · [第三方声明](../THIRD_PARTY_NOTICES.md) · [名称与标志](../BRANDING.md) · [参与指南](../CONTRIBUTING.md)
+
 ## 使用与维护
 
 - [首次接入测试主机](guides/first-connection.md)说明验证顺序、指纹不一致时的处理以及旧版用户的准备工作。

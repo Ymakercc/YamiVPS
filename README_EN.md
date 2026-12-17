@@ -6,7 +6,7 @@
 
 > **1.0 RC1 · Windows 11 x64 · Simplified Chinese interface**
 >
-> Source preview for isolated testing. No signed installer is available. Setup rejects unsigned builds. Keep Windows security protections enabled. An open-source release is planned for version 1.0. The license is still undecided.
+> Source preview for isolated testing. No signed installer is available. Setup rejects unsigned builds. Keep Windows security protections enabled. Original project source is available under [MPL-2.0](LICENSE).
 
 ![Host overview with resource trends and a read-only session](docs/images/overview.png)
 
@@ -40,3 +40,9 @@ Use Windows Hello, the Windows OpenSSH client and SSH Agent. Start with a non-ro
 Read-only controls apply inside the client. Restrict permissions on the server as well. Locking the workspace ends local sessions and monitoring. Work already accepted by the server may continue. Gaps in observations do not establish downtime.
 
 [Connection guide](docs/guides/first-connection.md) · [Data and backups](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
+
+## License and distribution
+
+Original YamiVPS source and documentation are licensed under the [Mozilla Public License 2.0](LICENSE). See [NOTICE](NOTICE) for scope. Commercial use is permitted. When distributing executables, tell recipients how to obtain the corresponding MPL-covered source, including distributed modifications. Retain applicable notices and follow the terms of third-party components.
+
+[Third-party notices](THIRD_PARTY_NOTICES.md) · [Branding](BRANDING.md) · [Report a vulnerability privately](https://github.com/Ymakercc/YamiVPS/security/advisories/new)

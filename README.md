@@ -6,7 +6,7 @@
 
 > **1.0 RC1 · Windows 11 x64 · 简体中文**
 >
-> 此分支提供候选版源码，供隔离验证。尚无正式签名安装包。安装向导会拒绝未签名文件，请保留系统安全保护。第一版计划开源，许可证尚未选定。
+> 此分支提供候选版源码，供隔离验证。尚无正式签名安装包。安装向导会拒绝未签名文件，请保留系统安全保护。第一版原创源码采用 [MPL-2.0](LICENSE)。
 
 ![单机概览中的监控曲线、只读会话和快捷操作](docs/images/overview.png)
 
@@ -46,3 +46,9 @@
 ## 深入阅读
 
 [文档与目录索引](docs/README.md) · [安全边界](docs/security/README.md) · [贡献与反馈](CONTRIBUTING.md) · [历史设计和验收记录](docs/archive/README.md)
+
+## 开源与分发
+
+本项目的原创源码及原创文档按 [Mozilla Public License 2.0](LICENSE) 提供，范围见 [NOTICE](NOTICE)。可以使用、修改和商用。对外分发可执行程序时，请告知接收者如何获取对应版本受许可的源码，包括已分发的修改。保留原有许可和署名，独立第三方组件遵循各自条款。
+
+[第三方许可](THIRD_PARTY_NOTICES.md) · [名称与标志](BRANDING.md) · [私密报告漏洞](https://github.com/Ymakercc/YamiVPS/security/advisories/new)

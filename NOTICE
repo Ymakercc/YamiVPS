@@ -1,0 +1,15 @@
+YamiVPS 1.0
+SPDX-License-Identifier: MPL-2.0
+
+This notice applies to the original YamiVPS source code in this tree,
+including the desktop client, frontend, installer, scripts, tests and
+repository tooling. It also applies to original project documentation.
+Third-party material remains under its own terms. See THIRD_PARTY_NOTICES.md
+and the licenses directory. The name and logo are addressed in BRANDING.md.
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+The full license is in LICENSE. Retain this notice with the source.
+Source repository: https://github.com/Ymakercc/YamiVPS

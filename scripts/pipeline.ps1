@@ -32,6 +32,9 @@ try {
     $untracked = git ls-files --others --exclude-standard -- frontend cmd internal scripts installer
     if ($untracked) { throw 'Untracked build input. Review and add intended source files to the index first.' }
     $paths = git ls-files -- go.mod go.sum frontend cmd internal scripts installer tests/ui-test.cjs
+    if ($Action -eq 'current') {
+        $paths += @(git ls-files -- LICENSE NOTICE 'licenses/*.txt')
+    }
     foreach ($path in $paths) {
         if ($path -notmatch '^[a-zA-Z0-9_./-]+$' -or $path -match '(^|/)(\.{1,2}|node_modules|dist|build)(/|$)') {
             throw "Unexpected build input $path"
@@ -68,7 +71,7 @@ try {
 
     & ./scripts/host.ps1 -Desktop -Current:$current
     if ($Action -eq 'package') { & ./installer/build.ps1 }
-    & ./scripts/inventory.ps1 -Current:$current
+    & ./scripts/inventory.ps1 -Current:$current -SourceCommit $commit
     $app = 'YamiVPS-M6.5.1.exe'
     $outputs = @($app,'M6.5.1-dependencies/inventory.csv','M6.5.1-dependencies/notices.txt')
     if ($Action -eq 'package') { $outputs += 'YamiVPS-M6.5.1-Setup.exe' }

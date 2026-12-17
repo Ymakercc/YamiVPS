@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 私密报告安全漏洞
+    url: https://github.com/Ymakercc/YamiVPS/security/advisories/new
+    about: 请在 GitHub 私密表单中使用合成数据，避免在公开 Issue 中提交漏洞细节。

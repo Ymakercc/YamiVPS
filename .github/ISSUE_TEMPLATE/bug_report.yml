@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        涉及安全漏洞请先阅读 [安全反馈指南](https://github.com/Ymakercc/YamiVPS/blob/release/1.0-rc1/SECURITY.md)，不要公开细节。
+        安全问题请走 [GitHub 私密报告](https://github.com/Ymakercc/YamiVPS/security/advisories/new)，不要公开细节。
         请使用模拟数据，不要上传密钥、真实地址、指纹、终端记录或数据库。
   - type: input
     id: environment

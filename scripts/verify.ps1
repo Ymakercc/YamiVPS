@@ -28,8 +28,22 @@ $root = Split-Path $PSScriptRoot
 foreach ($file in 'go.mod','go.sum','frontend/package-lock.json','scripts/host/policy_windows.go','scripts/host.ps1','cmd/yamivps/main_windows.go') {
     if (!$manifest.inputs.Contains($file)) { throw "Missing input $file" }
 }
+$licenseInputs = @()
+if ($current) {
+    $licenseInputs = @('LICENSE','NOTICE','licenses/go-common-file-dialog-MIT.txt',
+        'licenses/typescriptify-Apache-2.0.txt','licenses/webviewloader-ISC.txt','licenses/winc-MIT.txt')
+    $notices = Get-Content -Raw -LiteralPath (Join-Path $dir 'dependencies/notices.txt')
+    if (!$notices.Contains("Source baseline: https://github.com/Ymakercc/YamiVPS/tree/$($manifest.commit)")) {
+        throw 'Source revision missing from notices'
+    }
+    foreach ($file in $licenseInputs) {
+        if (!$manifest.inputs.Contains($file)) { throw "Missing input $file" }
+        $text = Get-Content -Raw -LiteralPath (Join-Path $root $file)
+        if ([string]::IsNullOrWhiteSpace($text) -or !$notices.Contains($text)) { throw "Missing notice $file" }
+    }
+}
 foreach ($file in $manifest.inputs.Keys) {
-    if ($file -cnotmatch '^(go\.(mod|sum)|(cmd|frontend|installer|internal|scripts)/[a-zA-Z0-9_./-]+|tests/ui-test\.cjs)$' -or
+    if (($file -cnotin $licenseInputs -and $file -cnotmatch '^(go\.(mod|sum)|(cmd|frontend|installer|internal|scripts)/[a-zA-Z0-9_./-]+|tests/ui-test\.cjs)$') -or
         $file -match '(^|/)\.{1,2}(/|$)') { throw 'Unexpected input path' }
     if ((Get-FileHash -LiteralPath (Join-Path $root $file)).Hash -cne $manifest.inputs[$file]) { throw "Input mismatch $file" }
 }
