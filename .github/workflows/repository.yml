@@ -1,0 +1,18 @@
+name: Repository checks
+on:
+  pull_request:
+    branches: [main, release/1.0-rc1]
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check tracked paths and local Markdown links
+        run: python3 -I .github/check_docs.py

@@ -1,0 +1,16 @@
+name: 文档反馈
+description: 报告说明不清、链接失效或步骤过时
+body:
+  - type: input
+    id: location
+    attributes:
+      label: 分支和文档路径
+    validations:
+      required: true
+  - type: textarea
+    id: correction
+    attributes:
+      label: 遇到的问题和改进建议
+      description: 仅限公开文档，请勿填写主机、账户或漏洞信息。
+    validations:
+      required: true
