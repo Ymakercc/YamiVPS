@@ -4,7 +4,9 @@
 
 [English](README_EN.md) · [首次连接](docs/guides/first-connection.md) · [构建指南](docs/development/build.md) · [安全](SECURITY.md) · [隐私](PRIVACY.md) · [更新记录](CHANGELOG.md)
 
-> **1.0 RC1 · Windows 11 x64 · 简体中文**
+> **1.0 RC1 安全修订 · Windows 11 x64 · 简体中文**
+>
+> 首次打开工作区为空时，请先核对[数据位置与迁移方式](PRIVACY.md)。旧预览版的数据仍在原目录。维护安装时，请保留当初使用的原始安装包。详见[本次修订](CHANGELOG.md)。
 >
 > 此分支提供候选版源码，供隔离验证。尚无正式签名安装包。安装向导会拒绝未签名文件，请保留系统安全保护。第一版原创源码采用 [MPL-2.0](LICENSE)。
 

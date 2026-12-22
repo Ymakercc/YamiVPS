@@ -5,8 +5,21 @@ import {buildLabel,legacyRootNotice,bridge,native,date,defaults,type State,type 
 const props=defineProps<{state:State,selected?:string,initial:string}>()
 const emit=defineEmits<{open:[name:string,h?:Host]}>()
 import Inspection from './Inspection.vue'
-const pages=['安全概况','连接诊断','授权记录','接入帮助','安全巡检']
+const pages=['安全概况','连接诊断','授权记录','接入帮助','安全巡检','待核实操作']
 const page=ref(props.initial==='安全中心'?pages[0]:props.initial)
+const pending=computed(()=>(props.state.Changes||[]).filter(r=>r.Status==='结果未知'))
+const offline=computed(()=>Object.keys(props.state.Tabs||{}).length===0)
+const chosen=ref(''),archiving=ref(false),archiveNote=ref('')
+watch([offline,page],()=>{chosen.value='';archiveNote.value=''})
+async function archive(id:string){
+ if(!offline.value||archiving.value||chosen.value!==id)return
+ archiving.value=true;archiveNote.value=''
+ try{
+  await bridge().ArchiveUnknown(id)
+  if(alive)archiveNote.value='原记录已加密保留。若需再次执行，请重新授权。'
+ }catch{if(alive)archiveNote.value='归档未完成，请检查验证、会话状态及备份目录的权限和空间。'}
+ finally{chosen.value='';archiving.value=false}
+}
 const hosts=computed(()=>props.state.Hosts||[])
 const id=ref(hosts.value.find(h=>h.ID===props.selected)?.ID||hosts.value[0]?.ID||'')
 const host=computed(()=>hosts.value.find(h=>h.ID===id.value)||hosts.value[0])
@@ -99,6 +112,25 @@ async function copy(){
 <template>
 <div class="safety">
  <nav><button v-for="p in pages" :key="p" :aria-pressed="page===p" @click="page=p">{{p}}</button></nav>
+ <button v-if="page===pages[0]&&pending.length" class="line" @click="page=pages[5]">待核实操作 {{pending.length}} / 500 · 查看与归档</button>
+ <template v-if="page===pages[5]">
+  <h3>待核实操作 {{pending.length}} / 500</h3>
+  <p>回查只能确认当前状态。请先通过连接历史或其他渠道核实，勿直接重试。归档不会执行命令或将结果标为成功。</p>
+  <button class="line" @click="emit('open','连接历史')">打开连接历史并只读核实</button>
+  <p v-if="!offline" class="warn">请先断开全部主机连接再归档。</p>
+  <p role="status" v-if="archiveNote">{{archiveNote}}</p>
+  <div class="audit" v-for="r in pending" :key="r.ID">
+   <div class="grow" style="overflow-wrap:anywhere"><b>{{hosts.find(h=>h.ID===r.Host)?.Name||'已移除'}} · {{r.Action}}</b>
+    <small>{{date(r.At)}} · {{r.Target}} {{r.Destination?' → '+r.Destination:''}}</small>
+    <template v-if="chosen===r.ID">
+     <p>确认已人工复核。记录将加密保存在本机 Backups 目录，仍标为结果未知。</p>
+     <button class="line" :disabled="archiving" @click="chosen=''">取消</button>
+     <button class="primary" :disabled="archiving||!offline" @click="archive(r.ID)">验证 Windows Hello 并归档</button>
+    </template>
+   </div>
+   <button v-if="chosen!==r.ID" class="line" :disabled="archiving||!offline" @click="chosen=r.ID;archiveNote=''">归档</button>
+  </div>
+ </template>
  <Inspection v-if="page==='安全巡检'" :key="state.Current+'-'+state.Tabs[state.Current]?.Token" :state="state"/>
  <template v-if="page===pages[0]||page===pages[3]">
   <div class="secure"><ShieldCheck/>Windows Hello 已验证<span class="grow"/>闲置 {{(state.Settings||defaults()).Idle}} 分钟锁定 · 临时管理最长 10 分钟</div>

@@ -222,15 +222,9 @@ func (b *Backend) CommitAction(id, token, code string) (string, error) {
 			return stale
 		}
 		record.At = b.now().UnixMilli()
-		keep := make([]Record, 0, len(b.data.Changes)+1)
-		keep = append(keep, record)
-		for _, old := range b.data.Changes {
-			if old.Status == "结果未知" || (len(keep) < 200 && old.At > b.now().Add(-time.Duration(b.data.Settings.HistoryDays)*24*time.Hour).UnixMilli()) {
-				keep = append(keep, old)
-			}
-		}
-		if len(keep) > 500 {
-			return errors.New("待核实记录过多，已停止提交")
+		keep, err := retainChanges(b.data.Changes, record, b.now().Add(-time.Duration(b.data.Settings.HistoryDays)*24*time.Hour).UnixMilli())
+		if err != nil {
+			return err
 		}
 		if r.Action == "upload" {
 			if e := b.addTransfer(p.job); e != nil {

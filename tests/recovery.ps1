@@ -9,13 +9,16 @@ param(
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=Split-Path $PSScriptRoot
-$temp=[IO.Directory]::CreateTempSubdirectory('yamivps-recovery-')
+$temp=& "$PSScriptRoot/../scripts/private-temp.ps1" -Prefix 'yamivps-recovery-'
 $old=@{}
-foreach ($key in 'GOWORK','GOPROXY','GOFLAGS','GOTOOLCHAIN','CASE_LOCAL','YAMI_VERIFY_ROUTE','YAMI_READ_AGENT','YAMI_LAB') {
+foreach ($key in 'TEMP','TMP','GOWORK','GOPROXY','GOFLAGS','GOTOOLCHAIN','CASE_LOCAL','YAMI_VERIFY_ROUTE','YAMI_READ_AGENT','YAMI_LAB') {
     $old[$key]=[Environment]::GetEnvironmentVariable($key)
 }
 Push-Location $temp.FullName
 try {
+    # Go deliberately ignores go.mod in the OS temp root.
+    $env:TEMP=[IO.Directory]::CreateDirectory((Join-Path $temp.FullName '.tmp')).FullName
+    $env:TMP=$env:TEMP
     $env:GOWORK='off'
     $env:GOPROXY='off'
     $env:GOFLAGS='-mod=readonly'

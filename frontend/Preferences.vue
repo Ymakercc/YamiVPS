@@ -131,7 +131,7 @@ async function act(kind:string){
 <template v-if="!removing">
 <h3>本机加密备份</h3>
 <p>保存服务器档案、公钥引用、偏好、告警规则及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、探测选择、通知授权、历史和传输任务。</p>
-<code v-if="current">%LOCALAPPDATA%\YamiVPS\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
+<code v-if="current">%LOCALAPPDATA%\YamiVPS\Stable\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
 <label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" style="width:15px;margin:0" v-model="withBills" :disabled="waiting||!!selected">本次加密备份包含账单和到期提醒进度</label>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <p v-if="listFailed" class="warn">备份列表读取失败，请检查本机备份目录。</p>

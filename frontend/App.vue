@@ -26,6 +26,7 @@ import {PanelLeft,PanelBottomClose} from '@lucide/vue'
 
 import Workspace from './Workspace.vue'
 const state=shallowRef<State>(),locked=computed(()=>!state.value||state.value.Locked)
+const pendingCount=computed(()=>(state.value?.Changes||[]).filter(r=>r.Status==='结果未知').length)
 const override=ref<Prefs>(),collapsed=ref(window.innerWidth<1000)
 const settings=computed(()=>override.value||state.value?.Settings||defaults())
 function adjust(key:keyof Prefs,n:number){override.value={...settings.value,[key]:n}}
@@ -172,6 +173,7 @@ async function act(fn:()=>Promise<any>){
 function unlockMessage(e:unknown){
  const message=(e instanceof Error?e.message:String(e)).replace(/^(?:Error:\s*)+/,'').trim()
  if(message==='验证已取消或不可用，权限保持不变')return '验证已取消或不可用，工作区仍已锁定。'
+ if(message.startsWith('目录或文件的所有者'))return '无法确认工作区权限。请检查当前 Windows 账户与数据目录权限，原档案已保留。'
  if(message.startsWith('无法打开本地加密档案。'))return '无法打开本机加密档案。请检查当前 Windows 账户和数据文件，原档案已保留。'
  return '未能解锁工作区。请检查 Windows 登录选项后重试。'
 }
@@ -304,7 +306,7 @@ onMounted(()=>{
   <details v-if="error"><summary>无法解锁或需要恢复配置</summary>
    <p>请在 Windows 设置中检查“账户 → 登录选项”，再重试 Windows Hello。</p>
    <p>能解锁时，请在“设置 → 备份与恢复”中选择本机当前 Windows 账户的加密备份。</p>
-   <p v-if="currentBuild">若仍无法解锁，请退出应用，保留 <code>%LOCALAPPDATA%\YamiVPS</code> 下的 Workspace、History 和 Backups。请勿用旧版文件覆盖这些目录。</p>
+   <p v-if="currentBuild">若仍无法解锁，请退出应用，保留 <code>%LOCALAPPDATA%\YamiVPS\Stable</code> 下的 Workspace、History 和 Backups。请勿用旧版文件覆盖这些目录。</p>
    <p v-else>若仍无法解锁，请退出应用，保留原工作区和备份，不要覆盖原文件。</p>
   </details>
  </div>
@@ -336,7 +338,7 @@ onMounted(()=>{
   <nav class="links">
    <button @click="show('命令库')"><SquareTerminal/>命令库</button>
    <button @click="show('密钥管理')"><KeyRound/>密钥管理</button>
-   <button @click="show('安全中心')"><ShieldCheck/>安全中心</button>
+   <button @click="show('安全中心')"><ShieldCheck/>安全中心<small class="warn" v-if="pendingCount>=450">待核实 {{pendingCount}}/500</small></button>
    <button @click="show('连接历史')"><History/>连接历史</button>
   </nav>
   <div class="identity"><span>Y</span> 本机工作区 <span class="grow"></span><button class="icon" title="锁定" @click="lock"><LockKeyhole/></button></div>

@@ -48,7 +48,7 @@ func pin(path string, dir, create bool) (windows.Handle, error) {
 		mode = windows.CREATE_NEW
 		access = windows.GENERIC_READ | windows.GENERIC_WRITE
 	}
-	h, err := windows.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, mode, attr, 0)
+	h, err := windows.CreateFile(p, access|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, mode, attr, 0)
 	if err != nil {
 		return 0, errIdentity
 	}
@@ -61,14 +61,21 @@ func pin(path string, dir, create bool) (windows.Handle, error) {
 		windows.CloseHandle(h)
 		return 0, errIdentity
 	}
+	if !TrustedHandle(h) {
+		windows.CloseHandle(h)
+		return 0, ErrPermissions
+	}
 	return h, nil
 }
 
 const padPrefix = "\\\\?\\"
 
-func (g *workspaceGuard) safe() bool {
+func (g *workspaceGuard) check() error {
 	if g == nil || !singleFile(g.db) {
-		return false
+		return errIdentity
+	}
+	if !TrustedHandle(g.dir) || !TrustedHandle(g.db) {
+		return ErrPermissions
 	}
 	// SQLite manages its own journal handles. Do not remove or repair a sidecar.
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
@@ -78,11 +85,11 @@ func (g *workspaceGuard) safe() bool {
 		}
 		h, e := pin(path, false, false)
 		if e != nil {
-			return false
+			return e
 		}
 		windows.CloseHandle(h)
 	}
-	return true
+	return nil
 }
 func pinWorkspace(dir string) (*workspaceGuard, bool, error) {
 	dir = filepath.Clean(dir)
@@ -133,9 +140,12 @@ func pinWorkspace(dir string) (*workspaceGuard, bool, error) {
 		}
 	}
 	g.db, e = pin(g.path, false, fresh)
-	if e != nil || !g.safe() {
+	if e == nil {
+		e = g.check()
+	}
+	if e != nil {
 		g.close()
-		return nil, false, errIdentity
+		return nil, false, e
 	}
 	return g, fresh, nil
 }

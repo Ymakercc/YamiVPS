@@ -40,6 +40,13 @@ internal sealed class Lab : Policy,Registration {
 }
 // Compiled only into the isolated test executable.
 internal sealed partial class Wizard {
+    internal void CheckReservedHome(){
+        Tests.Assert(!confirm.Checked && !primary.Enabled);
+        confirm.Checked=true;
+        Tests.Assert(primary.Enabled);
+        confirm.Checked=false;
+        Tests.Assert(!primary.Enabled);
+    }
     internal void CheckVisuals(){
         if(SystemInformation.HighContrast)return;
         markerStep=0;
@@ -84,7 +91,125 @@ internal sealed partial class Wizard {
         finally {acrylic=prior;}
     }
 }
+// Exercised only by the isolated lab, including the real mapped helper process.
+internal sealed partial class Product {
+    internal static byte[] LabEnvelope(byte[] data,bool protect){
+        return protect?ProtectRetirement(data):ReadRetirement(data);
+    }
+    internal void RestoreLabLedger(Lab lab){lab.Registry=Values(Files.Hash(Paths.Receipt));}
+    internal bool SweepLab(){
+        using(EnterOperation()){SourceCheck();return SweepRetained();}
+    }
+}
+
 static class Tests {
+    static Layout LiveLayout(string root,string id){
+        return new Layout(root,Path.Combine(root,"menu"),Path.Combine(root,"desk"),"YV-Live-"+id);
+    }
+    static int LiveChild(string parent,string id,string mode){
+        string root=Path.GetDirectoryName(parent);
+        Assert(System.Text.RegularExpressions.Regex.IsMatch(id,@"\Aqa-[a-f0-9]{10}\z") && Path.GetFileName(root)==id);
+        var l=LiveLayout(root,id);
+        var lab=new Lab{SimulateSmoke=true};
+        var p=new Product(l,lab,lab);
+        Assert(p.Source==l.Helper);
+        p.RestoreLabLedger(lab);
+        IDisposable lease=null;
+        using(var ready=EventWaitHandle.OpenExisting(@"Local\YV-Live-"+id)){
+            int attempts=0;
+            Assert(Entry.WhenFree(()=>{
+                attempts++;
+                try{lease=p.ReserveEntry();}
+                catch(InvalidDataException e){if(e.Message=="BUSY")ready.Set();throw;}
+            },()=>false,p.FromHelper));
+            Assert(attempts>=2 && lease!=null);
+        }
+        using(lease){
+            if(mode=="upgrade"){
+                string fixtures=Path.GetDirectoryName(root);
+                string next=Path.Combine(fixtures,"next.exe");
+                lab.NextSetup=Files.Hash(next);lab.NextApp=Files.Hash(Path.Combine(fixtures,"fixture.dll"));
+                var release=p.PreviewUpdate(next);
+                p.Upgrade(release,_=>{},()=>false);
+                Assert(Files.Hash(l.App)==lab.NextApp);
+            }else{
+                Assert(mode=="uninstall");
+                p.Uninstall();
+                Assert(!Files.Exists(l.Root) && !lab.Present());
+            }
+            Assert(p.HelperRetained && p.HelperDeferred && Files.Exists(l.Helper) && Files.Exists(p.Retirement));
+        }
+        return 0;
+    }
+    static void LiveRetirement(string parent,string mode){
+        string id="qa-"+Guid.NewGuid().ToString("N").Substring(0,10);
+        string root=Path.Combine(parent,id);
+        var l=LiveLayout(root,id);
+        var lab=new Lab{SimulateSmoke=true};
+        var p=new Product(l,lab,lab);
+        Directory.CreateDirectory(Path.GetDirectoryName(l.Menu));
+        Directory.CreateDirectory(Path.GetDirectoryName(l.Root));
+        p.Install(false,_=>{},()=>false);
+        File.Copy(p.Source,l.Helper);
+        var info=new System.Diagnostics.ProcessStartInfo(l.Helper,"--live-helper "+id+" "+mode){
+            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(l.Helper),RedirectStandardError=true};
+        string damaged=Path.ChangeExtension(l.HelperFor(new string('B',64)),".retire");
+        File.WriteAllText(damaged,"keep older invalid receipt");
+        File.WriteAllText(p.LegacyRetirement,"keep old invalid receipt");
+        using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\YV-Live-"+id))
+        using(var held=l.Enter())
+        using(var child=System.Diagnostics.Process.Start(info)){
+            bool overlapped=ready.WaitOne(12000);
+            held.Dispose();
+            Assert(child.WaitForExit(45000));
+            if(child.ExitCode!=0)throw new Exception("Maintenance child "+child.ExitCode+": "+child.StandardError.ReadToEnd());
+            Assert(overlapped);
+        }
+        Assert(File.ReadAllText(damaged)=="keep older invalid receipt" && File.ReadAllText(p.LegacyRetirement)=="keep old invalid receipt");
+        File.Delete(p.LegacyRetirement);
+        byte[] proof=File.ReadAllBytes(p.Retirement);
+        File.AppendAllText(p.Retirement,"damaged");
+        Assert(!p.SweepLab() && Files.Exists(l.Helper));
+        var corrupt=(byte[])proof.Clone();corrupt[corrupt.Length/2]^=1;
+        File.WriteAllBytes(p.Retirement,corrupt);
+        Assert(!p.SweepLab() && Files.Exists(l.Helper));
+        File.WriteAllBytes(p.Retirement,proof);
+        File.Move(l.Helper,l.Helper+".original");
+        File.Copy(p.Source,l.Helper);
+        Assert(!p.SweepLab() && Files.Exists(l.Helper) && Files.Exists(p.Retirement));
+        File.Delete(l.Helper);
+        File.Move(l.Helper+".original",l.Helper);
+        if(mode=="upgrade"){
+            // Emulate the next signed version consuming the older proof.
+            string hash=new string('A',64);
+            var raw=Product.LabEnvelope(proof,false);
+            var rows=System.Text.Encoding.UTF8.GetString(raw).Split('\n');
+            string prior=l.HelperFor(hash);
+            File.Move(l.Helper,prior);
+            rows[1]=hash;rows[4]=prior;
+            var bytes=System.Text.Encoding.UTF8.GetBytes(String.Join("\n",rows));
+            string earlierProof=Path.ChangeExtension(prior,".retire");
+            File.WriteAllBytes(p.Retirement,Product.LabEnvelope(bytes,true));
+            lab.NextSetup=Files.Hash(prior);
+            Assert(!p.SweepLab() && Files.Exists(prior) && Files.Exists(p.Retirement));
+            File.Move(p.Retirement,earlierProof);
+            lab.NextSetup=null;
+            Assert(!p.SweepLab() && Files.Exists(prior));
+            lab.NextSetup=Files.Hash(prior);
+            Assert(!p.SweepLab() && !Files.Exists(prior) && !Files.Exists(earlierProof));
+        }else{
+            Assert(!Files.Exists(l.Root) && !Files.Exists(l.Menu));
+            lab.Registry=null; // The fixture ledger is process-local.
+            p.Install(false,_=>{},()=>false);
+            Assert(!p.HelperRetained);
+        }
+        Assert(!Files.Exists(l.Helper) && !Files.Exists(p.Retirement) && p.OtherRetained);
+        Assert(File.ReadAllText(damaged)=="keep older invalid receipt");
+        File.Delete(damaged);
+        Assert(p.SweepLab());
+        Console.WriteLine("PASS real helper handoff and independent retirement slots "+mode);
+        Console.WriteLine("PASS mapped helper "+mode+", protected retirement, substitution rejected and verified retry");
+    }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool CreateHardLink(string target,string source,IntPtr ptr);
     static void Expect(string code,Action action) {
         try {action();}
@@ -482,6 +607,10 @@ static class Tests {
         if(args.Length==1 && args[0]=="--test-timeout"){Thread.Sleep(10000);return 1;}
         string id="YV-"+Guid.NewGuid().ToString("N").Substring(0,16);
         string parent=Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+        if(args.Length==3 && args[0]=="--live-helper"){
+            try{return LiveChild(parent,args[1],args[2]);}
+            catch(Exception e){Console.Error.WriteLine(e);return 2;}
+        }
         if(args.Length==3 && args[0]=="--test-crash"){CrashFixture(parent,args[1],int.Parse(args[2]),true);return 1;}
         string root=Path.Combine(parent,id);
         var l=new Layout(root,Path.Combine(root,"Menu"),Path.Combine(root,"Desk"),id);
@@ -493,6 +622,13 @@ static class Tests {
             File.WriteAllText(keep,"preserve");
             var lab=new Lab();
             var p=new Product(l,lab,lab);
+            Assert(l.Data==Path.Combine(root,"YamiVPS","Stable") && p.ReserveEntry()==null);
+            string oldData=Path.Combine(root,"YamiVPS","Workspace");
+            Directory.CreateDirectory(oldData);
+            string oldFile=Path.Combine(oldData,"workspace.db");
+            File.WriteAllText(oldFile,"preview");
+            LiveRetirement(parent,"uninstall");
+            LiveRetirement(parent,"upgrade");
             Application.EnableVisualStyles();
             // Neutral example paths for UI evidence. No write operations use these paths.
             var sample=new Product(new Layout(@"C:\Users\Demo\AppData\Local",@"C:\Menu",@"C:\Desk",id),lab,lab);
@@ -519,6 +655,19 @@ static class Tests {
                 Capture(w,Path.Combine(parent,"blocked.png"));
                 CheckFrame(w);
             }
+            using(var overlap=new EventWaitHandle(false,EventResetMode.ManualReset,l.Lock)){
+                using(l.Enter())Assert(!Entry.WhenFree(()=>p.ReserveMaintenance().Dispose(),()=>false));
+                using(p.ReserveMaintenance())
+                using(var w=new Wizard(p,true)){
+                    w.CheckReservedHome();
+                    Expect("BUSY",()=>l.Enter().Dispose());
+                    Expect("BUSY",()=>p.ReserveMaintenance().Dispose());
+                    System.Threading.Tasks.Task.Run(()=>p.ReconcileStages()).GetAwaiter().GetResult();
+                    Expect("BUSY",()=>l.Enter().Dispose());
+                }
+                using(l.Enter()){}
+                Console.WriteLine("PASS maintenance window reserves actual profile across threads and releases on close");
+            }
             using(var w=new Wizard(sample,true)){
                 Capture(w,Path.Combine(parent,"remove.png"));
                 w.CaptureSolid(Path.Combine(parent,"uninstall.png"));
@@ -542,7 +691,39 @@ static class Tests {
             lab.NoSpace=true;
             Expect("SPACE",()=>p.Check(false));
             lab.NoSpace=false;
-            using(l.Enter())Expect("BUSY",()=>p.Install(false,_=>{},()=>false));
+            using(l.Enter()){
+                Expect("BUSY",()=>p.Install(false,_=>{},()=>false));
+                Expect("BUSY",()=>l.Enter().Dispose());
+            }
+            using(var legacy=new Mutex(false,l.Lock)){
+                Expect("BUSY",()=>l.Enter().Dispose());
+                Assert(!Entry.WhenFree(p.ReconcileStages,()=>false));
+            }
+            foreach(string dacl in new[]{"D:P(A;;RC;;;OW)","D:P(A;;0x100000;;;OW)","D:P(D;;GA;;;OW)"}){
+                var security=new System.Security.AccessControl.MutexSecurity();
+                security.SetSecurityDescriptorSddlForm(dacl);
+                bool created;
+                using(var restricted=new Mutex(false,l.Lock,out created,security)){
+                    Assert(created);
+                    if(dacl.Contains("RC"))Expect("BUSY",()=>l.Enter().Dispose());
+                    else using(l.Enter())Expect("BUSY",()=>l.Enter().Dispose());
+                }
+            }
+            Console.WriteLine("PASS legacy owner-read, synchronize-only and denied with exclusive profile");
+            using(var unrelated=new EventWaitHandle(false,EventResetMode.ManualReset,l.Lock)){
+                using(l.Enter())Expect("BUSY",()=>l.Enter().Dispose());
+            }
+            using(var lease=l.Enter()){
+                int attempts=0;
+                Assert(Entry.WhenFree(p.ReconcileStages,()=>{lease.Dispose();return ++attempts==1;}));
+                Assert(attempts==1);
+            }
+            File.WriteAllText(l.LockFile,"foreign");
+            Expect("LOCK",()=>l.Enter().Dispose());
+            Assert(File.ReadAllText(l.LockFile)=="foreign");
+            File.Delete(l.LockFile);
+            using(l.Enter()){}
+            Console.WriteLine("PASS exclusive profile lease, release, legacy and unexpected file");
             File.WriteAllText(l.Menu,"unowned");
             Expect("OCCUPIED",()=>p.Check(false));
             Assert(File.ReadAllText(l.Menu)=="unowned");
@@ -584,8 +765,20 @@ static class Tests {
             Assert(lab.Registry["UninstallString"]=="\""+l.Remove+"\"" && Files.Exists(l.Desk));
             Expect("OCCUPIED",()=>p.Check(false));
             using(l.Enter())Expect("BUSY",p.Uninstall);
+            using(var lease=p.ReserveEntry()){
+                Assert(lease!=null);
+                using(var w=new Wizard(p,true))w.CheckReservedHome();
+                Expect("BUSY",()=>l.Enter().Dispose());
+            }
+            Assert(lab.Present() && Files.Exists(l.App) && !Files.Exists(l.Helper));
+            Expect("SIGNATURE",()=>new Product(l,new Signed(),lab).ReserveEntry());
+            lab.Registry["DisplayVersion"]="0.0.1.0";
+            Expect("REGISTRY",()=>p.ReserveEntry());
+            lab.Registry["DisplayVersion"]=Product.Version;
+            Console.WriteLine("PASS external maintenance opt-in, cancel, signature, version and held lease");
             byte[] receipt=File.ReadAllBytes(l.Receipt);
             File.AppendAllText(l.Receipt,"tamper");
+            Expect("REGISTRY",()=>p.ReserveEntry());
             Expect("REGISTRY",p.Uninstall);
             Assert(lab.Present() && File.Exists(l.App) && File.Exists(l.Desk));
             File.WriteAllBytes(l.Receipt,receipt);
@@ -607,13 +800,23 @@ static class Tests {
             File.AppendAllText(l.App,"x");
             Expect("CHANGED",()=>p.Uninstall());
             using(var f=File.OpenWrite(l.App))f.SetLength(f.Length-1);
-            p.Uninstall();
+            File.Copy(p.Source,l.Helper);
+            using(var lease=p.ReserveEntry()){
+                Assert(lease!=null && !p.FromHelper);
+                p.Uninstall();
+            }
+            Assert(File.Exists(p.Source) && File.ReadAllText(oldFile)=="preview" && File.ReadAllText(keep)=="preserve");
+            Console.WriteLine("PASS external package uninstall preserves source and both data roots");
+            Assert(!p.HelperRetained && !Files.Exists(l.Helper));
             Assert(!Files.Exists(l.Root) && !lab.Present() && !Files.Exists(l.Desk) && !Files.Exists(l.Menu));
             File.WriteAllText(l.Desk,"keep");
             Expect("DESKTOP",()=>p.Check(true));
             p.Install(false,_=>{},()=>false);
             File.WriteAllText(Path.Combine(l.Root,"foreign"),"keep");
+            File.WriteAllText(l.Helper,"unowned");
             p.Uninstall();
+            Assert(p.HelperRetained && File.ReadAllText(l.Helper)=="unowned");
+            Console.WriteLine("PASS verified helper retired, unowned copy preserved");
             Assert(p.Residue && File.ReadAllText(Path.Combine(l.Root,"foreign"))=="keep" && File.ReadAllText(l.Desk)=="keep" &&
                 File.ReadAllText(keep)=="preserve" && !lab.Present());
             Console.WriteLine("PASS isolated install, locked smoke, uninstall, reinstall, preserve data, foreign file");

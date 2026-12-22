@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Threading;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Security.Principal;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -9,28 +11,84 @@ using System.Security.Cryptography.X509Certificates;
 using System.Collections.Generic;
 
 internal sealed class Layout {
-    internal readonly string Root,App,Remove,Menu,Desk,Receipt,Data,Lock,Helper;
+    internal readonly string Root,App,Remove,Menu,Desk,Receipt,Data,Lock,Helper,LockFile;
     internal Layout(string local,string menu,string desk,string product) {
         Root=Path.Combine(local,"Programs","YamiVPS");
-        Data=Path.Combine(local,"YamiVPS");
+        Data=Path.Combine(local,"YamiVPS","Stable");
         App=Path.Combine(Root,"YamiVPS.exe");
         Remove=Path.Combine(Root,"Uninstall.exe");
         Menu=Path.Combine(menu,"YamiVPS.lnk");
         Desk=Path.Combine(desk,"YamiVPS.lnk");
         Receipt=Path.Combine(Root,"install.sha256");
-        Helper=Path.Combine(local,"Programs","YamiVPS-Maintenance-"+Package.Hash+".exe");
+        Helper=HelperFor(Package.Hash);
+        LockFile=Path.Combine(local,product+".lock");
         Lock=@"Global\"+product+"."+Files.User;
+    }
+    internal string HelperFor(string digest){
+        return Path.Combine(Path.GetDirectoryName(Root),"YamiVPS-Maintenance-"+digest+".exe");
     }
     internal static Layout Current() {
         return new Layout(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.Programs),
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"YamiVPS.M7");
     }
-    internal Mutex Enter() {
-        bool created;
-        var m=new Mutex(false,Lock,out created);
-        if(!created){m.Dispose();throw new InvalidDataException("BUSY");}
-        return m;
+    static bool OurOwner(SafeWaitHandle h){
+        var owner=Owner(h);
+        return owner==Files.User || owner=="S-1-5-18" || owner=="S-1-5-32-544";
+    }
+    internal IDisposable Enter() {
+        var file=Files.ProfileLock(LockFile);
+        try {return new ProfileLease(file,LegacyGuard());}
+        catch {file.Dispose();throw;}
+    }
+    // Companion for old RC1 binaries. A foreign mutex must not act as an
+    // authority over the profile. Keep its name occupied until release.
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern SafeWaitHandle CreateMutex(IntPtr attributes,bool own,string name);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern SafeWaitHandle OpenMutex(uint access,bool inherit,string name);
+    SafeWaitHandle LegacyGuard(){
+        var h=CreateMutex(IntPtr.Zero,false,Lock);
+        int error=Marshal.GetLastWin32Error();
+        try {
+            if(!h.IsInvalid && error!=183)return h;
+            if(h.IsInvalid){
+                if(error==6)return h; // different object type, not an older client
+                Files.Require(error==5,"LOCK");
+                // Use the owner's READ_CONTROL right directly, as in claimProfile.
+                h.Dispose();h=OpenMutex(0x20000,false,Lock);
+                if(h.IsInvalid && Marshal.GetLastWin32Error()==5){
+                    // Pin a synchronizable name, then recheck. A private
+                    // foreign object can deny even SYNCHRONIZE. The verified
+                    // per-profile file is still held throughout this lease.
+                    h.Dispose();h=OpenMutex(0x100000,false,Lock);
+                    Files.Require(!h.IsInvalid || Marshal.GetLastWin32Error()==5,"LOCK");
+                    var readable=OpenMutex(0x20000,false,Lock);
+                    if(readable.IsInvalid && Marshal.GetLastWin32Error()==5){
+                        readable.Dispose();return h;
+                    }
+                    h.Dispose();h=readable;
+                }
+                Files.Require(!h.IsInvalid,"LOCK");
+            }
+            Files.Require(!OurOwner(h),"BUSY");
+            return h;
+        } catch {h.Dispose();throw;}
+    }
+    [DllImport("advapi32.dll")]
+    static extern uint GetSecurityInfo(SafeWaitHandle handle,int type,uint info,out IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl,out IntPtr descriptor);
+    [DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr value);
+    static string Owner(SafeWaitHandle h) {
+        IntPtr owner,descriptor;
+        Files.Require(GetSecurityInfo(h,6,1,out owner,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out descriptor)==0,"LOCK");
+        try {return new SecurityIdentifier(owner).Value;}
+        finally {LocalFree(descriptor);}
+    }
+    sealed class ProfileLease:IDisposable {
+        readonly SafeFileHandle file;
+        readonly SafeWaitHandle companion;
+        internal ProfileLease(SafeFileHandle f,SafeWaitHandle m){file=f;companion=m;}
+        public void Dispose(){companion.Dispose();file.Dispose();}
     }
 }
 internal interface Registration {

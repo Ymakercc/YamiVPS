@@ -15,6 +15,7 @@ import (
 
 	"github.com/Ymakercc/YamiVPS/internal/app"
 	sshclient "github.com/Ymakercc/YamiVPS/internal/ssh"
+	"github.com/Ymakercc/YamiVPS/internal/storage"
 	"github.com/Ymakercc/YamiVPS/internal/terminal"
 )
 
@@ -324,6 +325,9 @@ func (b *Backend) Unlock() error {
 		return denied
 	}
 	v, e := openVault(b.dir)
+	if errors.Is(e, storage.ErrPermissions) {
+		return storage.ErrPermissions
+	}
 	if e != nil {
 		return unavailable
 	}

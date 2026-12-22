@@ -4,7 +4,9 @@
 
 [简体中文](README.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Changes](CHANGELOG.md) · [Documentation in Chinese](docs/README.md)
 
-> **1.0 RC1 · Windows 11 x64 · Simplified Chinese interface**
+> **1.0 RC1 security update · Windows 11 x64 · Simplified Chinese interface**
+>
+> This revision uses a separate local workspace. If it opens empty, leave your previous files in place and review [storage and migration](PRIVACY.md). Keep the original installer for maintenance. See the [change log](CHANGELOG.md).
 >
 > Source preview for isolated testing. No signed installer is available. Setup rejects unsigned builds. Keep Windows security protections enabled. Original project source is available under [MPL-2.0](LICENSE).
 

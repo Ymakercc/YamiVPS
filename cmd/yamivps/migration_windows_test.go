@@ -15,7 +15,10 @@ func migrationPair(t *testing.T) (*Backend, *Backend, *time.Time) {
 	old := currentChannel
 	currentChannel = "1"
 	t.Cleanup(func() { currentChannel = old })
-	root := t.TempDir()
+	base := t.TempDir()
+	root := filepath.Join(base, "YamiVPS")
+	_, err := prepareStableWorkspace(base)
+	check(t, err)
 	now := time.Now()
 	makeBackend := func(dir string) *Backend {
 		b := &Backend{dir: filepath.Join(root, dir), now: func() time.Time { return now }, verify: func(context.Context) bool { return true }}
@@ -37,7 +40,7 @@ func migrationPair(t *testing.T) (*Backend, *Backend, *time.Time) {
 	d.KeyDates = map[string]int64{h.Identity: 123}
 	d.Shortcuts = []Shortcut{{ID: randomID(), Host: id, Kind: "journal", Name: "logs", Lines: 20}}
 	check(t, src.data.save(d))
-	return src, makeBackend("Workspace"), &now
+	return src, makeBackend(filepath.Join("Stable", "Workspace")), &now
 }
 func fileSum(t *testing.T, p string) [32]byte {
 	raw, e := os.ReadFile(p)

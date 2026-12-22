@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	fileops "github.com/Ymakercc/YamiVPS/internal/sftp"
+	"github.com/Ymakercc/YamiVPS/internal/storage"
 )
 
 // Persist only metadata in the encrypted vault. The renderer never supplies
@@ -252,6 +253,9 @@ func partSize(c *sftp.Client, j transfer) (int64, error) {
 		}
 		return info.Size(), nil
 	}
+	if !storage.PrivateDirectory(filepath.Dir(j.Local)) {
+		return 0, unsafeDestination
+	}
 	if _, e := os.Lstat(j.Local); !os.IsNotExist(e) {
 		return 0, exists
 	}
@@ -266,6 +270,9 @@ func partSize(c *sftp.Client, j transfer) (int64, error) {
 		return 0, fileops.ErrFile
 	}
 	defer f.Close()
+	if !storage.TrustedFile(f) {
+		return 0, unsafeDestination
+	}
 	n, e := localPart(f)
 	if e != nil || n > j.Size {
 		return 0, fileops.ErrUnsafePath
@@ -433,8 +440,38 @@ func uploadFile(ctx context.Context, c *sftp.Client, h saved, p *proposal, mark 
 	_ = c.Remove(j.part())
 	return nil
 }
+
+var unsafeDestination = errors.New("保存位置的权限无法确认或允许其他账户写入，请重新选择当前用户的私有目录")
+
+// Pin the exact partial file until the final non-replacing, handle-based rename.
+// A pre-existing file is opened only during an explicitly authorized resume.
+func openDownloadPart(name string, resume bool) (*os.File, error) {
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, unsafeDestination
+	}
+	mode := uint32(windows.CREATE_NEW)
+	if resume {
+		mode = windows.OPEN_EXISTING
+	}
+	h, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE, 0, nil, mode, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, fileops.ErrFile
+	}
+	f := os.NewFile(uintptr(h), name)
+	if !storage.TrustedFile(f) {
+		f.Close()
+		return nil, unsafeDestination
+	}
+	return f, nil
+}
 func downloadFile(ctx context.Context, c *sftp.Client, p *proposal, mark func() error, report func(string), resume bool) error {
 	j := p.job
+	parent, err := storage.PinDirectory(filepath.Dir(j.Local))
+	if err != nil {
+		return unsafeDestination
+	}
+	defer windows.CloseHandle(parent)
 	n, e := partSize(c, j)
 	if e != nil {
 		return e
@@ -454,12 +491,12 @@ func downloadFile(ctx context.Context, c *sftp.Client, p *proposal, mark func() 
 		return fileops.ErrFile
 	}
 	defer src.Close()
-	flags := os.O_CREATE | os.O_EXCL | os.O_RDWR
+	existing := false
 	if _, e = os.Lstat(j.part()); e == nil {
 		if !resume {
 			return exists
 		}
-		flags = os.O_RDWR | os.O_APPEND
+		existing = true
 	} else if !os.IsNotExist(e) {
 		return fileops.ErrUnsafePath
 	}
@@ -469,13 +506,19 @@ func downloadFile(ctx context.Context, c *sftp.Client, p *proposal, mark func() 
 	if e = mark(); e != nil {
 		return e
 	}
-	out, e := os.OpenFile(j.part(), flags, 0600)
+	if !storage.TrustedHandle(parent) {
+		return unsafeDestination
+	}
+	out, e := openDownloadPart(j.part(), existing)
 	if e != nil {
-		return fileops.ErrFile
+		return e
 	}
 	defer out.Close()
 	if size, e := localPart(out); e != nil || size != n {
 		return fileops.ErrUnsafePath
+	}
+	if _, err := out.Seek(n, io.SeekStart); err != nil {
+		return fileops.ErrFile
 	}
 	sum, e := copyRemainder(ctx, out, io.NewSectionReader(out, 0, n), src, n, j.Size, report)
 	if e != nil {
@@ -496,14 +539,16 @@ func downloadFile(ctx context.Context, c *sftp.Client, p *proposal, mark func() 
 	if size, e := localPart(out); e != nil || size != j.Size {
 		return conflict
 	}
-	if out.Close() != nil || !fileops.LocalSafe(j.Local) || !fileops.LocalSafe(j.part()) || ctx.Err() != nil {
+	if !storage.TrustedHandle(parent) || !storage.TrustedFile(out) || !fileops.LocalSafe(j.Local) || !fileops.LocalSafe(j.part()) {
+		return unsafeDestination
+	}
+	if ctx.Err() != nil {
 		return cancelled
 	}
 	p.publishing = true
-	if os.Link(j.part(), j.Local) != nil {
+	if publishByHandle(out, j.Local) != nil {
 		return exists
 	}
-	_ = os.Remove(j.part())
 	return nil
 }
 func (b *Backend) startDownload(ctx context.Context, t *tab, token, local, remote string, size, modified int64) error {

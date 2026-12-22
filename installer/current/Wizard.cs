@@ -14,6 +14,22 @@ using System.Runtime.InteropServices;
 
 static class Entry {
     [DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
+    internal static bool WhenFree(Action operation,Func<bool> retry,bool handoff=false){
+        int grace=handoff?4:0;
+        for(;;){
+            try{operation();return true;}
+            catch(InvalidDataException e){
+                if(e.Message!="BUSY")throw;
+                // Only the child can legitimately overlap its launching parent.
+                if(grace>0){grace--;Thread.Sleep(100);continue;}
+                if(!retry())return false;
+            }
+        }
+    }
+    static bool RetryBusy(){
+        return MessageBox.Show("请先关闭当前账户下的 YamiVPS 和其他安装向导，再重试。未提交本次操作。",
+            "YamiVPS · 正在使用",MessageBoxButtons.RetryCancel,MessageBoxIcon.Information)==DialogResult.Retry;
+    }
     [STAThread] static void Main(string[] args) {
         if(args.Length!=0)return;
         SetProcessDpiAwarenessContext(new IntPtr(-4));
@@ -25,16 +41,24 @@ static class Entry {
             product=new Product(paths,new Signed(),new CurrentUser());
             // The installed helper is launched while its parent still owns the
             // mutex. Its parent has already reconciled staging directories.
-            if(!String.Equals(product.Source,paths.Helper,StringComparison.OrdinalIgnoreCase))
-                product.ReconcileStages();
+            if(!product.FromHelper)
+                if(!WhenFree(product.ReconcileStages,RetryBusy))return;
             if(product.StageWarning)
                 MessageBox.Show("有升级暂存文件未通过归属或完整性检查，已保留。请人工核对安装目录，勿手动覆盖工作区。","YamiVPS · 暂存检查",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             if(!product.Interrupted && String.Equals(product.Source,paths.Remove,StringComparison.OrdinalIgnoreCase)) {
-                product.Maintenance();return;
+                WhenFree(product.Maintenance,RetryBusy);return;
             }
-            Application.Run(new Wizard(product,product.Interrupted || String.Equals(product.Source,paths.Helper,StringComparison.OrdinalIgnoreCase)));
-        } catch {
-            MessageBox.Show("无法验证维护程序或安装记录。请保留文件，检查签名并关闭正在运行的 YamiVPS。"+(product==null?"":product.RetainedNotice()),"YamiVPS",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            IDisposable lease=null;
+            if(!WhenFree(()=>lease=product.ReserveEntry(),RetryBusy,product.FromHelper))return;
+            using(lease)
+            using(var wizard=new Wizard(product,lease!=null))Application.Run(wizard);
+        } catch(Exception e) {
+            var message=e is InvalidDataException && (e.Message=="REGISTRY" || e.Message=="CHANGED" || e.Message=="VERSION")
+                ?"安装包与本机安装记录不匹配，已停止操作。请使用安装当前版本时的原始安装包，或从 Windows 已安装的应用进入维护。"
+                :e is InvalidDataException && (e.Message=="LOCK" || e.Message=="ACL" || e.Message=="IDENTITY")
+                ?"访问权限或文件身份异常。请检查当前账户及安装位置，保留现有文件。"
+                :"无法验证维护程序或安装记录。请保留文件，检查签名并关闭正在运行的 YamiVPS。";
+            MessageBox.Show(message+(product==null?"":product.RetainedNotice()),"YamiVPS",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         }
     }
 }
@@ -274,7 +298,7 @@ internal sealed partial class Wizard:Form {
         if(remove && product.Interrupted){
             updating=true;Text="YamiVPS · 恢复";
             Page(0,"检测到未完成的升级","核验并恢复",()=>ApplyUpdate(null));
-            Row("请退出所有 YamiVPS 窗口。将核对程序、数据快照、收据和快捷方式。",muted);
+            Row("已独占维护工作区。将核对程序、数据快照、收据和快捷方式。",muted);
             Row("已提交的升级只核对结果。未提交的升级将尝试恢复上一版，无法核对时保留材料并阻止启动。",ink);
             cancel.Focus();return;
         }
@@ -288,10 +312,11 @@ internal sealed partial class Wizard:Form {
             update.Click+=(s,e)=>SelectUpgrade();
             body.Controls.Add(update);
             Row("卸载并保留数据",ink,11,6,true);
-            Row("将移除已核验的程序文件、快捷方式和系统应用列表中的卸载项。",muted,10.5f,8);
+            Row(product.FromHelper?"系统卸载将保留正在运行的维护副本。若要一并清理，请关闭此窗口并打开原安装包。":
+                "将移除已核验的程序、快捷方式、卸载登记和维护副本。你打开的安装包会保留。",muted,10.5f,8);
             Row("加密工作区、历史记录、备份、密钥和旧版数据都会保留。",good,10.5f,16);
             LocationBox("保留数据的位置",product.Paths.Data);
-            Row("请先关闭 YamiVPS。卸载不会连接服务器，也不会更改系统服务。",muted);
+            Row("维护窗口关闭前无法启动桌面程序。卸载不会连接服务器或更改系统服务。",muted);
             body.Controls.Add(confirm);
             cancel.Focus();return;
         }
@@ -323,7 +348,7 @@ internal sealed partial class Wizard:Form {
             Row("发布者    "+product.Publisher,muted);
             Row("安装包 SHA-256    "+release.SetupHash,muted,9.5f);
             Row("桌面程序 SHA-256    "+release.AppHash,muted,9.5f);
-            Row("保留程序、收据、工作区和历史的恢复集。仅支持数据格式兼容的升级。请先退出桌面应用。",ink);
+            Row("保留程序、收据、工作区和历史的恢复集。仅支持数据格式兼容的升级。",ink);
             cancel.Focus();
         }catch(Exception e){Fail(e);}
         finally{running=false;if(closeRequested)Close();}
@@ -347,6 +372,7 @@ internal sealed partial class Wizard:Form {
             });
             Page(2,current?"升级完成":"已恢复上一版本","关闭",Close);cancel.Visible=false;
             Row("已核对程序、工作区、历史和安装登记。下次打开时需要重新解锁。",good);
+            if(current)RetirementNotice();
         }catch(Exception e){Fail(e);}
         finally{running=false;if(closeRequested)Close();}
     }
@@ -405,15 +431,22 @@ internal sealed partial class Wizard:Form {
                 Row("工作区、历史和备份已保留。",good);
                 Row(product.Paths.Data,muted);
                 if(product.Residue)Row("以下位置保留了未移除的文件，请检查。\n"+String.Join("\n",product.Remaining),danger);
-                Row("独立维护副本保留在以下位置",muted);
-                Row(product.Paths.Helper,muted,9.5f);
+                if(product.HelperRetained || product.OtherRetained)RetirementNotice();
+                else Row("维护副本清理完成。",good);
             } else {
+                RetirementNotice();
                 Row("锁定页自检通过。应用将在你选择打开后启动。",good);
                 LocationBox("程序位置",product.Paths.App);
                 Row(desktop?"已创建开始菜单与桌面快捷方式。":"已创建开始菜单快捷方式。",ForeColor);
             }
         } catch(Exception e){Fail(e);}
         finally {running=false;commit=false;if(closeRequested)Close();}
+    }
+    void RetirementNotice(){
+        if(product.OtherRetained)Row("另有旧版维护记录未能核实或处理，已保留原件。",muted);
+        if(!product.HelperRetained)return;
+        Row(product.HelperDeferred?"当前维护副本仍在运行。下次安装或维护时将再次核验，若不再安装则继续保留。":"未能核实或移除维护副本，请保留原件并检查程序目录。",muted);
+        Row(product.HelperDeferred?product.Paths.Helper:Path.GetDirectoryName(product.Paths.Helper),muted,9.5f);
     }
     internal void Fail(Exception e) {
         string code=e is InvalidDataException?e.Message:"IO";
@@ -434,7 +467,7 @@ internal sealed partial class Wizard:Form {
             case "DESKTOP":message="桌面已有同名快捷方式。原件已保留，请取消桌面选项。";break;
             case "SPACE":message="目标磁盘可用空间不足，请释放空间。";break;
             case "SMOKE":message="锁定页自检未通过，请检查 WebView2。";break;
-            case "ACL":case "PATH":case "IDENTITY":message="目录权限、文件身份或路径不安全。请检查安装位置。";break;
+            case "LOCK":case "ACL":case "PATH":case "IDENTITY":message="目录权限、文件身份或路径不安全。请检查安装位置。";break;
             case "CHANGED":case "REGISTRY":case "PAYLOAD":case "LINK":case "VERSION":message="文件或安装记录无法核实。请保留现场并检查来源。";break;
             default:code="IO";message="操作未能完成。请检查文件占用、签名和权限。";break;
         }

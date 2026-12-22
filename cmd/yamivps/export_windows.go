@@ -15,6 +15,8 @@ import (
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	fileops "github.com/Ymakercc/YamiVPS/internal/sftp"
+	"github.com/Ymakercc/YamiVPS/internal/storage"
+	"golang.org/x/sys/windows"
 )
 
 var stamp = regexp.MustCompile("^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}")
@@ -64,22 +66,32 @@ func localPublish(ctx context.Context, file string, src io.Reader, size int64, n
 		return exists
 	}
 	dir := filepath.Dir(file)
-	f, e := os.CreateTemp(dir, ".yv-part-*")
-	if e != nil {
-		return fileops.ErrFile
+	parent, err := storage.PinDirectory(dir)
+	if err != nil {
+		return unsafeDestination
 	}
-	defer os.Remove(f.Name())
+	defer windows.CloseHandle(parent)
+	f, e := openDownloadPart(filepath.Join(dir, "yv-part-"+randomID()), false)
+	if e != nil {
+		return e
+	}
+	published := false
+	defer func() {
+		if !published {
+			remove := [4]byte{1}
+			_ = windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileDispositionInfo, &remove[0], 4)
+		}
+		f.Close()
+	}()
 	hash, e := fileops.Copy(ctx, f, src, size, notify)
 	if e != nil || f.Sync() != nil {
-		f.Close()
 		return fileops.ErrFile
 	}
 	if _, e = f.Seek(0, io.SeekStart); e != nil {
-		f.Close()
 		return fileops.ErrFile
 	}
 	got, e := fileops.Copy(ctx, io.Discard, f, size, nil)
-	if f.Close() != nil || e != nil || got != hash {
+	if e != nil || got != hash {
 		return conflict
 	}
 	if !fileops.LocalSafe(file) || ctx.Err() != nil {
@@ -88,10 +100,16 @@ func localPublish(ctx context.Context, file string, src io.Reader, size int64, n
 	if e = before(); e != nil {
 		return e
 	}
-	// Windows rename may replace an existing destination. Link refuses collisions.
-	if os.Link(f.Name(), file) != nil {
-		return errors.New("无法安全创建新文件。请检查同名冲突并使用支持硬链接的本地目录")
+	if !storage.TrustedHandle(parent) || !storage.TrustedFile(f) || !fileops.LocalSafe(file) {
+		return unsafeDestination
 	}
+	if ctx.Err() != nil {
+		return cancelled
+	}
+	if publishByHandle(f, file) != nil {
+		return exists
+	}
+	published = true
 	return nil
 }
 func (b *Backend) saveDialog(title, name string) (string, error) {
@@ -104,6 +122,9 @@ func (b *Backend) saveDialog(title, name string) (string, error) {
 	}
 	if !fileops.LocalSafe(file) {
 		return "", fileops.ErrUnsafePath
+	}
+	if !storage.PrivateDirectory(filepath.Dir(file)) {
+		return "", unsafeDestination
 	}
 	return file, nil
 }

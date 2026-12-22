@@ -61,7 +61,7 @@ internal sealed class Release {
             using(var manifest=assembly.GetManifestResourceStream("ReleaseInfo")){
                 Files.Require(desktop!=null && manifest!=null && manifest.Length<=512 && desktop.Length>0,"PAYLOAD");
                 release.AppHash=Trust.Hash(desktop);
-                string expected="YamiVPS|stable|x64|workspace1|desktop|"+version+"|"+
+                string expected="YamiVPS|stable|x64|stable-workspace1|desktop|"+version+"|"+
                     desktop.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)+"|"+release.AppHash;
                 using(var reader=new StreamReader(manifest,Encoding.ASCII,false))
                     Files.Require(reader.ReadToEnd()==expected,"PAYLOAD");
@@ -117,7 +117,7 @@ internal sealed partial class Product {
     internal bool Interrupted {get{Files.Local(Pending);return Files.Exists(Pending);}}
     void RequireSettled(){Files.Require(!Interrupted,"RECOVERY");}
     internal Release PreviewUpdate(string path){
-        using(Paths.Enter()){
+        using(EnterOperation()){
             RequireSettled();SourceCheck();Audit();policy.Check();
             return Release.Read(path,policy,null);
         }
@@ -132,7 +132,7 @@ internal sealed partial class Product {
             using(var stream=new MemoryStream(Encoding.ASCII.GetBytes(Body(next))))return Trust.Hash(stream);
         }
         internal string Save(string dir){
-            var rows=new List<string>{"YamiVPS-M7/1",Id,Version,App,Setup,Menu,Desk,From,OldApp,OldSetup};
+            var rows=new List<string>{"YamiVPS-Stable/1",Id,Version,App,Setup,Menu,Desk,From,OldApp,OldSetup};
             foreach(var item in Data)rows.Add(item.Key+"|"+item.Value);
             byte[] doc=ProtectedData.Protect(Encoding.ASCII.GetBytes(String.Join("\n",rows.ToArray())),null,DataProtectionScope.CurrentUser);
             using(var stream=new MemoryStream(doc)){
@@ -147,7 +147,7 @@ internal sealed partial class Product {
                 Files.Require(f.Length<=65536,"RECOVERY");
                 var data=new BinaryReader(f).ReadBytes((int)f.Length);
                 string[] rows=Encoding.ASCII.GetString(ProtectedData.Unprotect(data,null,DataProtectionScope.CurrentUser)).Split('\n');
-                Files.Require(rows.Length>=10 && rows[0]=="YamiVPS-M7/1" && Regex.IsMatch(rows[1],@"\A[0-9a-f]{32}\z") &&
+                Files.Require(rows.Length>=10 && rows[0]=="YamiVPS-Stable/1" && Regex.IsMatch(rows[1],@"\A[0-9a-f]{32}\z") &&
                     Hash(rows[3]) && Hash(rows[4]) && Hash(rows[5]) && (rows[6]=="-" || Hash(rows[6])) &&
                     rows[7]==Product.Version && Hash(rows[8]) && Hash(rows[9]),"RECOVERY");
                 Release.Newer(rows[2]);
@@ -374,6 +374,7 @@ internal sealed partial class Product {
         string dest=Paths.Root+(committed?".previous-":".reverted-")+r.Id;
         Files.NewFile(dest);
         Directory.Move(Pending,dest);
+        if(committed)RetireHelper();
     }
     // Only a complete checkpoint is eligible for unattended cleanup. Directory
     // names are discovery hints, never deletion authority. Both checkpoints use
@@ -469,7 +470,7 @@ internal sealed partial class Product {
     internal bool StageWarning;
     internal void ReconcileStages() {
         StageWarning=false;
-        using(Paths.Enter()){
+        using(EnterOperation()){
             if(Interrupted)return;
             string parent=Path.GetDirectoryName(Paths.Root);
             Files.Local(parent);
@@ -485,7 +486,7 @@ internal sealed partial class Product {
     }
 
     internal void Upgrade(Release candidate,Action<int> progress,Func<bool> cancel){
-        using(Paths.Enter()){
+        using(EnterOperation()){
             RequireSettled();SourceCheck();policy.Check();
             var old=Audit();
             var r=new UpdateRecord{Id=Guid.NewGuid().ToString("N"),From=Version,OldApp=Package.Hash,OldSetup=SelfHash,
@@ -556,7 +557,7 @@ internal sealed partial class Product {
         }
     }
     internal bool Recover(){
-        using(Paths.Enter()){SourceCheck();return RecoverLocked();}
+        using(EnterOperation()){SourceCheck();return RecoverLocked();}
     }
     bool RecoverLocked(){
         try{

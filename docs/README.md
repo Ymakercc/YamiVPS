@@ -2,6 +2,11 @@
 
 [简体中文首页](../README.md) · [English](../README_EN.md) · [版本变化](../CHANGELOG.md)
 
+## 1.0 安全修订
+
+- 升级前先读[本次变更](../CHANGELOG.md)和[本机数据位置](../PRIVACY.md)。
+- 复核源码时先看[安全边界与测试入口](security/README.md)。复现构建请记录分支和完整提交号。
+
 ## 许可与分发
 
 [许可全文](../LICENSE) · [适用范围](../NOTICE) · [第三方声明](../THIRD_PARTY_NOTICES.md) · [名称与标志](../BRANDING.md) · [参与指南](../CONTRIBUTING.md)

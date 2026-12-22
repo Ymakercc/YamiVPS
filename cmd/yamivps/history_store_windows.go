@@ -61,6 +61,9 @@ func openHistory(ctx context.Context, dir, file string, create bool) (*historyDB
 		return nil, invalid
 	}
 	path := historyPath(dir, file)
+	if !storage.PrivateDirectory(filepath.Dir(path)) {
+		return nil, storage.ErrPermissions
+	}
 	if _, e := os.Lstat(path + ".blocked"); !os.IsNotExist(e) {
 		return nil, invalid
 	}
@@ -76,6 +79,10 @@ func openHistory(ctx context.Context, dir, file string, create bool) (*historyDB
 		if e != nil {
 			return nil, e
 		}
+		if !storage.TrustedFile(f) {
+			f.Close()
+			return nil, fileops.ErrUnsafePath
+		}
 		n, e := localPart(f)
 		f.Close()
 		if e != nil || create || n > historyBudget || suffix == "" && n < 512 {
@@ -86,6 +93,10 @@ func openHistory(ctx context.Context, dir, file string, create bool) (*historyDB
 		f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if e != nil {
 			return nil, e
+		}
+		if !storage.TrustedFile(f) {
+			f.Close()
+			return nil, fileops.ErrUnsafePath
 		}
 		f.Close()
 	}

@@ -1,7 +1,7 @@
 package main
 
 import (
-	fileops "github.com/Ymakercc/YamiVPS/internal/sftp"
+	"github.com/Ymakercc/YamiVPS/internal/storage"
 
 	"context"
 	"embed"
@@ -108,6 +108,28 @@ func detachStreams() func() {
 		}
 	}
 }
+
+// Some managed machines grant additional accounts write access to TEMP.
+// Only create a fresh WebView profile below a trusted local parent.
+func makeWebProfile(temp, base string) (string, error) {
+	for _, parent := range []string{temp, base} {
+		h, err := storage.PinDirectory(parent)
+		if err != nil {
+			continue
+		}
+		profile, err := os.MkdirTemp(parent, "YamiVPS-web-")
+		ok := err == nil && storage.TrustedHandle(h) && storage.PrivateDirectory(profile)
+		windows.CloseHandle(h)
+		if ok {
+			return profile, nil
+		}
+		if err == nil {
+			_ = os.Remove(profile)
+		}
+	}
+	return "", storage.ErrPermissions
+}
+
 func main() {
 	if hardened != "1" {
 		fmt.Fprintln(os.Stderr, "Build with the desktop host policy")
@@ -139,8 +161,15 @@ func main() {
 		if len(os.Args) != 1 {
 			return
 		}
-		release, err := claimDesktop()
+		release, err := claimDesktop(base)
 		if err != nil {
+			msg := "无法验证当前账户的启动锁。请检查本机目录权限和文件身份，工作区保持关闭。"
+			if err == errDesktopBusy {
+				msg = err.Error()
+			}
+			text, _ := windows.UTF16PtrFromString(msg)
+			title, _ := windows.UTF16PtrFromString("YamiVPS · 启动检查")
+			windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONWARNING)
 			return
 		}
 		defer release()
@@ -155,16 +184,20 @@ func main() {
 			title, _ := windows.UTF16PtrFromString("YamiVPS · 暂存检查")
 			windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONWARNING)
 		}
-		root = filepath.Join(base, "YamiVPS", "Workspace")
-		for _, dir := range []string{filepath.Dir(root), root, dataFolder(root, "History"), dataFolder(root, "Backups")} {
-			if !fileops.LocalSafe(dir) || os.MkdirAll(dir, 0700) != nil || !fileops.LocalSafe(dir) {
-				return
-			}
+		root, e = prepareStableWorkspace(base)
+		if e != nil {
+			text, _ := windows.UTF16PtrFromString("无法确认本机数据目录的身份或权限。请检查当前账户与目录权限，原件已保留。")
+			title, _ := windows.UTF16PtrFromString("YamiVPS · 目录检查")
+			windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONWARNING)
+			return
 		}
 	}
-	profile, e := os.MkdirTemp("", "YamiVPS-web-")
+	profile, e := makeWebProfile(os.TempDir(), base)
 	if e != nil {
-		panic(e)
+		text, _ := windows.UTF16PtrFromString("无法安全创建界面临时目录，请检查当前用户的临时目录和本地应用数据目录权限。")
+		title, _ := windows.UTF16PtrFromString("YamiVPS · 目录检查")
+		windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONWARNING)
+		return
 	}
 	defer func() {
 		for n := 0; n < 15; n++ {

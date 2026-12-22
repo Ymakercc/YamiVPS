@@ -9,6 +9,7 @@ import (
 	"time"
 
 	fileops "github.com/Ymakercc/YamiVPS/internal/sftp"
+	"github.com/Ymakercc/YamiVPS/internal/storage"
 )
 
 type historyTrack struct {
@@ -73,7 +74,7 @@ func (b *Backend) historyWorker(ctx context.Context, dir string, p historyPolicy
 		if msg == historyBroken && ctx.Err() == nil {
 			// Sticky quarantine. Never write into or replace a damaged database.
 			marker := historyPath(dir, p.File) + ".blocked"
-			if fileops.LocalSafe(marker) {
+			if fileops.LocalSafe(marker) && storage.PrivateDirectory(dataFolder(dir, "History")) {
 				if f, e := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); e == nil {
 					f.Close()
 				}

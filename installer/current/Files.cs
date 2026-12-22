@@ -59,6 +59,25 @@ internal static class Files
         Parent(path);
         Require(!Exists(path),"OCCUPIED");
     }
+    // The name alone is not a lock. Only a live, exclusive handle to a
+    // verified, empty file in the user's own profile allows maintenance.
+    internal static SafeFileHandle ProfileLock(string path) {
+        Parent(path);
+        var h=CreateFile(path,0xc0000000u,0,IntPtr.Zero,4,0x00200000,IntPtr.Zero);
+        int error=Marshal.GetLastWin32Error();
+        try {
+            if(h.IsInvalid)throw new InvalidDataException(error==32?"BUSY":"LOCK");
+            Info i;
+            string actual=Identity(h);
+            var name=new StringBuilder(2048);
+            Require(actual.Length>0 && GetFileInformationByHandle(h,out i) && i.Links==1 &&
+                (i.Attr&0x410)==0 && i.High==0 && i.Low==0 &&
+                GetFinalPathNameByHandle(h,name,2048,0)>0 &&
+                String.Equals(name.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase),"LOCK");
+            Access(File.GetAccessControl(path));
+            return h;
+        } catch { h.Dispose();throw; }
+    }
     internal static FileStream Open(string path,bool remove=false) {
         return OpenChecked(path,remove,false);
     }

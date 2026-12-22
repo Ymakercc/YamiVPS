@@ -46,6 +46,17 @@ await p.addInitScript(()=>{
  backend.Send=async(id,n,s)=>window.sent.push([n,s])
  window.memCalls=0
  window.memoryScenario='full'
+ let originalTabs
+ window.archiveMode=offline=>{
+  if(offline){originalTabs=state.Tabs;state.Tabs={}}
+  else state.Tabs=originalTabs
+ }
+ backend.ArchiveUnknown=async id=>{
+  window.archiveAttempts=(window.archiveAttempts||0)+1
+  if(window.archiveAttempts===1)throw new Error('cancelled')
+  state.Changes=state.Changes.filter(r=>r.ID!==id)
+ }
+ window.addUnknown=()=>{state.Changes=[{ID:'unknown',Host:'gone',Action:'模拟操作',Status:'结果未知',Target:'demo.service',At:now},...state.Changes]}
  window.legacyAdmin=admin=>{state.Hosts=state.Hosts.map(h=>h.ID==='a'?{...h,Admin:admin}:h)}
  window.setOnline=v=>{state.Tabs={...state.Tabs,a:{...state.Tabs.a,Status:v?'在线':'等待重连'}}}
  backend.MemoryHealth=async (id,token)=>{
@@ -222,6 +233,7 @@ await p.locator('.unlock summary').click()
 const help=await p.locator('.unlock details').innerText()
 assert.ok(help.includes('设置 → 备份与恢复')&&!help.includes('M6.5 指南'))
 assert.equal(help.includes('Workspace、History 和 Backups'),currentBuild)
+assert.equal(help.includes('%LOCALAPPDATA%\\YamiVPS\\Stable'),currentBuild)
 assert.ok(await p.locator('.lock').evaluate(el=>{
  const details=el.querySelector('details').getBoundingClientRect()
  const footer=el.querySelector('small').getBoundingClientRect()
@@ -454,6 +466,24 @@ await p.locator('.dialog input').fill('安全中心')
 await p.keyboard.press('Enter')
 await p.getByText(/有密钥被其他档案复用/).waitFor()
 await snap('security')
+await p.evaluate(()=>window.addUnknown())
+await button('待核实操作').click()
+await p.getByText(/已移除 · 模拟操作/).waitFor()
+assert.equal(await button('归档').isDisabled(),true)
+await p.getByText('请先断开全部主机连接再归档。').waitFor()
+await p.evaluate(()=>window.archiveMode(true))
+await button('归档').click()
+await p.locator('.safety .audit').getByRole('button',{name:'取消'}).click()
+assert.equal(await p.evaluate(()=>window.archiveAttempts),undefined)
+await button('归档').click()
+await button('验证 Windows Hello 并归档').click()
+await p.getByText(/归档未完成/).waitFor()
+await p.getByText('待核实操作 1 / 500',{exact:true}).waitFor()
+await button('归档').click()
+await button('验证 Windows Hello 并归档').click()
+await p.getByText('待核实操作 0 / 500',{exact:true}).waitFor()
+assert.equal(await p.evaluate(()=>window.archiveAttempts),2)
+await p.evaluate(()=>window.archiveMode(false))
 await button('授权记录').click()
 await p.getByText('已撤销',{exact:true}).waitFor()
 await button('连接诊断').click()

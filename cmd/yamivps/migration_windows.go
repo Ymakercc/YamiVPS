@@ -36,10 +36,12 @@ type migrationTicket struct {
 }
 
 func (b *Backend) m6Source() string {
-	if currentChannel != "1" || filepath.Base(b.dir) != "Workspace" {
+	stable := filepath.Dir(b.dir)
+	parent := filepath.Dir(stable)
+	if currentChannel != "1" || filepath.Base(b.dir) != "Workspace" || filepath.Base(stable) != "Stable" || filepath.Base(parent) != "YamiVPS" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(b.dir), "Desktop-M6", "workspace.db")
+	return filepath.Join(parent, "Desktop-M6", "workspace.db")
 }
 
 // Only presence is exposed to the unlocked UI. No arbitrary paths cross the bridge.
@@ -76,7 +78,7 @@ func bookDigest(d book) [32]byte {
 }
 
 func cleanDatabase(path string) bool {
-	if !fileops.LocalSafe(path) {
+	if !fileops.LocalSafe(path) || !storage.PrivateDirectory(filepath.Dir(path)) {
 		return false
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
@@ -103,6 +105,9 @@ func inspectM6(path string, consume func(book, os.FileInfo, [32]byte) error) err
 	}
 	f := os.NewFile(uintptr(handle), path)
 	defer f.Close()
+	if !storage.TrustedFile(f) {
+		return migrationBlocked
+	}
 	n, err := localPart(f)
 	if err != nil || n < 512 || n > 16<<20 {
 		return migrationBlocked
@@ -258,7 +263,7 @@ func (b *Backend) ImportM6(ticket string, bills bool) error {
 			return err
 		}
 		next.Events = append([]Event{{b.now().UnixMilli(), "", "迁移 M6", "已清除信任和写入名单"}}, b.data.Events...)
-		if !fileops.LocalSafe(b.dir) {
+		if !fileops.LocalSafe(b.dir) || !storage.PrivateDirectory(b.dir) {
 			return migrationTarget
 		}
 		stage, err := os.MkdirTemp(b.dir, "import-")
@@ -266,7 +271,7 @@ func (b *Backend) ImportM6(ticket string, bills bool) error {
 			return unavailable
 		}
 		defer os.Remove(stage)
-		if !fileops.LocalSafe(stage) {
+		if !fileops.LocalSafe(stage) || !storage.PrivateDirectory(stage) {
 			return unavailable
 		}
 		tmp, err := openVault(stage)

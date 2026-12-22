@@ -12,7 +12,7 @@ $preview=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'preview.txt') -Raw)
 if($preview -cnotmatch '\A1\.0 RC[1-9][0-9]*\z'){throw 'Invalid internal preview label'}
 "static class Package { internal const string Preview=""$preview""; internal static readonly string Hash=""$hash"", Pin=""""; }" | Set-Content -LiteralPath $meta -Encoding ascii
 $descriptor=Join-Path $dir 'release.txt'
-[IO.File]::WriteAllText($descriptor,"YamiVPS|stable|x64|workspace1|desktop|1.0.0.0|$((Get-Item $app).Length)|$hash",[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($descriptor,"YamiVPS|stable|x64|stable-workspace1|desktop|1.0.0.0|$((Get-Item $app).Length)|$hash",[Text.Encoding]::ASCII)
 $common=@('/reference:System.Security.dll',"/resource:$descriptor,ReleaseInfo",'/nologo','/utf8output','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',"/resource:$app,Desktop",$meta,(Join-Path $PSScriptRoot '../Trust.cs'))
 foreach($source in 'Files.cs','Windows.cs','Product.cs','Upgrade.cs','Glass.cs','TitleBar.cs','Wizard.cs'){$common+=Join-Path $PSScriptRoot $source}
 # Give only this fresh test directory a private DACL. Never modify the parent.
@@ -34,7 +34,7 @@ $next=Join-Path $stage 'next.exe'
 $spec=Join-Path $stage 'test.txt'
 [IO.File]::WriteAllText($stub,'public sealed class Fixture {}')
 & $compiler /target:library /nologo /platform:x64 "/out:$fixture" $stub
-[IO.File]::WriteAllText($spec,"YamiVPS|stable|x64|workspace1|desktop|1.0.1.0|$((Get-Item $fixture).Length)|$((Get-FileHash $fixture).Hash)",[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($spec,"YamiVPS|stable|x64|stable-workspace1|desktop|1.0.1.0|$((Get-Item $fixture).Length)|$((Get-FileHash $fixture).Hash)",[Text.Encoding]::ASCII)
 & $compiler /target:library /nologo /platform:x64 "/out:$next" "/resource:$fixture,Desktop" "/resource:$spec,ReleaseInfo" $stub
 & $test $setup
 if((Get-FileHash -LiteralPath $app).Hash -cne $hash){throw 'Payload changed'}

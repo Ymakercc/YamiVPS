@@ -61,8 +61,8 @@ func AEAD(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(b)
 }
 func (v *Workspace) Save(data any) error {
-	if !v.guard.safe() {
-		return errIdentity
+	if err := v.guard.check(); err != nil {
+		return err
 	}
 	g, e := AEAD(v.key)
 	if e != nil {
@@ -169,8 +169,11 @@ func Open(dir string, dest any) (*Workspace, error) {
 func (v *Workspace) Publish(staged *Workspace) error {
 	var k, data, gotKey, gotData []byte
 	const query = "SELECT wrapped,sealed FROM workspace WHERE id=1"
-	if !v.guard.safe() || !staged.guard.safe() {
-		return errIdentity
+	if err := v.guard.check(); err != nil {
+		return err
+	}
+	if err := staged.guard.check(); err != nil {
+		return err
 	}
 	if len(staged.key) != 32 || staged.DB.QueryRow(query).Scan(&k, &data) != nil {
 		return errors.New("stage")

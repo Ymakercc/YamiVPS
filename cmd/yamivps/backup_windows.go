@@ -152,7 +152,7 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 
 	// Do not hold the session lock during a directory scan or DPAPI work.
 	var rows []BackupInfo
-	if !fileops.LocalSafe(backupDir(dir)) {
+	if _, err := os.Lstat(backupDir(dir)); !os.IsNotExist(err) && !storage.PrivateDirectory(backupDir(dir)) {
 		return nil, corrupt
 	}
 	entries, e := os.ReadDir(backupDir(dir))
@@ -230,7 +230,7 @@ func writeBackup(dir string, d book, include bool) (string, error) {
 
 // FILE_RENAME_INFO with ReplaceIfExists=false. Use the same exclusive handle
 // for writing, re-reading, publishing and (on failure) discarding our temp file.
-func renameBackup(f *os.File, dst string) error {
+func publishByHandle(f *os.File, dst string) error {
 	type renameInfo struct {
 		Flags  uint32
 		Root   windows.Handle
@@ -253,7 +253,24 @@ func publishBackup(dir, id string, data []byte) error {
 		return corrupt
 	}
 	dst := filepath.Join(backupDir(dir), id+".yvb")
-	temp := filepath.Join(backupDir(dir), randomID()+".tmp")
+	return publishChecked(dst, data, func(raw []byte) bool {
+		x, err := decodeBackup(id, raw)
+		if err != nil {
+			return false
+		}
+		_, err = x.restore(book{})
+		return err == nil
+	})
+}
+
+// Exclusive temporary file, durable write and verified readback before non-replacing publication.
+func publishChecked(dst string, data []byte, verify func([]byte) bool) error {
+	parent, err := storage.PinDirectory(filepath.Dir(dst))
+	if err != nil {
+		return storage.ErrPermissions
+	}
+	defer windows.CloseHandle(parent)
+	temp := filepath.Join(filepath.Dir(dst), randomID()+".tmp")
 	if !fileops.LocalSafe(temp) || !fileops.LocalSafe(dst) {
 		return corrupt
 	}
@@ -274,6 +291,9 @@ func publishBackup(dir, id string, data []byte) error {
 		}
 		f.Close()
 	}()
+	if !storage.TrustedFile(f) {
+		return storage.ErrPermissions
+	}
 	if _, e = f.Write(data); e != nil || f.Sync() != nil {
 		return corrupt
 	}
@@ -284,14 +304,10 @@ func publishBackup(dir, id string, data []byte) error {
 	if e != nil || !bytes.Equal(data, raw) {
 		return corrupt
 	}
-	x, e := decodeBackup(id, raw)
-	if e != nil {
+	if !verify(raw) {
 		return corrupt
 	}
-	if _, e = x.restore(book{}); e != nil {
-		return corrupt
-	}
-	if !fileops.LocalSafe(dst) || renameBackup(f, dst) != nil {
+	if !storage.TrustedHandle(parent) || !storage.TrustedFile(f) || !fileops.LocalSafe(dst) || publishByHandle(f, dst) != nil {
 		return corrupt
 	}
 	published = true
@@ -323,10 +339,18 @@ func readSnapshot(dir, id string) (snapshot, error) {
 	var pack envelope
 	if legacyPath(dir, id) != "" {
 		path := legacyPath(dir, id)
-		if !fileops.LocalSafe(path) {
+		if !fileops.LocalSafe(path) || !storage.PrivateDirectory(filepath.Dir(path)) {
 			return x, corrupt
 		}
-		st, e := os.Stat(path)
+		legacy, err := os.Open(path)
+		if err != nil {
+			return x, corrupt
+		}
+		defer legacy.Close()
+		if !storage.TrustedFile(legacy) {
+			return x, corrupt
+		}
+		st, e := legacy.Stat()
 		if e != nil || st.Size() > 16<<20 || !st.Mode().IsRegular() {
 			return x, corrupt
 		}
@@ -352,7 +376,7 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		return x, invalid
 	}
 	name := filepath.Join(backupDir(dir), id+".yvb")
-	if !fileops.LocalSafe(name) {
+	if !fileops.LocalSafe(name) || !storage.PrivateDirectory(filepath.Dir(name)) {
 		return x, corrupt
 	}
 	f, e := os.Open(name)
@@ -360,6 +384,9 @@ func readSnapshot(dir, id string) (snapshot, error) {
 		return x, corrupt
 	}
 	defer f.Close()
+	if !storage.TrustedFile(f) {
+		return x, storage.ErrPermissions
+	}
 	raw, e := readBackupFile(f)
 	if e != nil {
 		return x, corrupt

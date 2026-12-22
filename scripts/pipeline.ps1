@@ -10,13 +10,16 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Windows x64 require
 
 # Only source files from the index are eligible. Never copy a working profile or old dist.
 $root = Split-Path $PSScriptRoot
-$temp = [IO.Directory]::CreateTempSubdirectory('yamivps-')
-$envNames = @('VITE_YAMI_M73','GOOS','GOARCH','GOAMD64','GOWORK','GOFLAGS','CGO_ENABLED','GOTOOLCHAIN','GOPROXY',
+$temp = & "$PSScriptRoot/private-temp.ps1" -Prefix 'yamivps-'
+$envNames = @('TEMP','TMP','VITE_YAMI_M73','GOOS','GOARCH','GOAMD64','GOWORK','GOFLAGS','CGO_ENABLED','GOTOOLCHAIN','GOPROXY',
               'YAMI_SCALE','YAMI_LAB','YAMI_VERIFY_ROUTE','YAMI_WINDOWS_AGENT_LAB','YAMI_READ_AGENT')
 $previous = @{}
 foreach ($name in $envNames) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 Push-Location $root
 try {
+    # Go deliberately ignores go.mod in the OS temp root.
+    $env:TEMP=[IO.Directory]::CreateDirectory((Join-Path $temp.FullName '.tmp')).FullName
+    $env:TMP=$env:TEMP
     $env:GOOS='windows'
     $env:GOARCH='amd64'
     $env:GOAMD64='v1'
