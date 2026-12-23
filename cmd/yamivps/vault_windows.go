@@ -37,6 +37,8 @@ type Event struct {
 	Result string
 }
 type book struct {
+	FileRecords []fileReceipt               `json:",omitempty"`
+	Managed     []managedRecord             `json:",omitempty"`
 	Performance historyPolicy               `json:",omitempty"`
 	Inspections map[string]inspectionRecord `json:",omitempty"`
 	KeyDates    map[string]int64            `json:",omitempty"`
@@ -72,7 +74,11 @@ func (v *vault) save(data book) error {
 }
 func openVault(dir string) (*vault, error) {
 	v := new(vault)
-	store, err := storage.Open(dir, &v.book)
+	open := storage.Open
+	if currentChannel == "87" {
+		open = storage.OpenWorkspace87
+	}
+	store, err := open(dir, &v.book)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +86,7 @@ func openVault(dir string) (*vault, error) {
 	if v.Settings == (Preferences{}) {
 		v.Settings = defaults()
 	}
-	if !v.Settings.valid() || !v.Alerts.valid() || !validBills(v.Hosts, v.Bills) || !v.validInspections() {
+	if !validReceipts(v.FileRecords) || !validManaged(v.Managed) || !v.Settings.valid() || !v.Alerts.valid() || !validBills(v.Hosts, v.Bills) || !v.validInspections() {
 		v.close()
 		return nil, invalid
 	}

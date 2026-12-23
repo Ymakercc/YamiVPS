@@ -1,5 +1,7 @@
 # Desktop build and isolated WebView probes. Keep upstream sources and the module cache unchanged.
-param([switch]$Baseline,[switch]$RegressionOnly,[switch]$Desktop,[switch]$Current)
+param([switch]$Baseline,[switch]$RegressionOnly,[switch]$Desktop,[switch]$Current,[switch]$M87,[switch]$RemotePreview)
+if ($RemotePreview -and !$M87){throw "Remote preview requires M87"}
+if ($M87 -and (!$Desktop -or !$Current)) {throw "M8.7 requires -Desktop -Current"}
 if ($Desktop -and ($Baseline -or $RegressionOnly)) {throw 'Desktop always requires host policies'}
 $ErrorActionPreference='Stop'
 function Assert-SingleHook([string]$Text,[string]$Needle) {
@@ -115,32 +117,37 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $version=if ($Current) {'1.0.0.0'} else {'6.5.1.0'}
-        $binary=Join-Path $build.FullName $(if ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
-        $defines=if ($Current) {'/define:CURRENT'} else {'/define:LEGACY'}
+        $version=if ($M87) {'0.8.8.1'} elseif ($Current) {'1.0.0.0'} else {'6.5.1.0'}
+        $binary=Join-Path $build.FullName $(if ($RemotePreview) {'YamiVPS-M8.8.1-Remote.exe'} elseif ($M87) {'YamiVPS-M8.8.1.exe'} elseif ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
+        $defines=if ($M87) {'/define:CURRENT,PREVIEW87'} elseif ($Current) {'/define:CURRENT'} else {'/define:LEGACY'}
         $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $stamp=Join-Path $scratch.FullName 'stamp.exe'
-        & $compiler $defines /nologo /platform:x64 /optimize+ "/out:$stamp" /utf8output /codepage:65001 (Resolve-Path 'installer/Stamp.cs').Path
+        $resources=@()
+        if ($Current) { $resources += "/win32icon:$((Resolve-Path 'installer/current/YamiVPS.ico').Path)" }
+        & $compiler $defines @resources /nologo /platform:x64 /optimize+ "/out:$stamp" /utf8output /codepage:65001 (Resolve-Path 'installer/Stamp.cs').Path
         if ($LASTEXITCODE) {throw 'Version resource build failed'}
         $object=Join-Path $scratch.FullName 'app.syso'
         & $stamp $object
         if ($LASTEXITCODE) {throw 'Version resource failed'}
         # Keep generated COFF objects out of the source tree and concurrent test builds.
         $appSource=New-Item -ItemType Directory -Path (Join-Path $scratch.FullName 'desktop')
+        if ((Test-Path -LiteralPath 'frontend/dist/m87.txt') -ne [bool]$M87) {throw 'Desktop channel does not match frontend'}
         $assets=New-Item -ItemType Directory -Path (Join-Path $appSource.FullName 'web')
         Get-ChildItem -Path 'cmd/yamivps/*.go' -File -Exclude '*_test.go' | Copy-Item -Destination $appSource.FullName
         Copy-Item -LiteralPath 'cmd/yamivps/scripts' -Destination $appSource.FullName -Recurse
         Copy-Item -LiteralPath 'frontend/dist' -Destination $assets.FullName -Recurse
         Copy-Item -LiteralPath $object -Destination $appSource.FullName
         if ($flags -cnotcontains '-ldflags=-H=windowsgui -s -w -X=main.hardened=1') { throw 'Missing desktop policy flag' }
-        if ($Current) { $flags[-1]+=' -X=main.currentChannel=1' }
+        if ($M87) { $flags[-1]+=' -X=main.currentChannel=87' } elseif ($Current) { $flags[-1]+=' -X=main.currentChannel=1' }
+        if ($RemotePreview) { $flags[-1]+=' -X=main.remoteBuild=1' }
         go build @flags -o $binary "./build/$($scratch.Name)/desktop"
         if ($LASTEXITCODE) {throw 'Desktop build failed'}
         $metadata=go version -m $binary | Select-Object -Skip 1
         if($LASTEXITCODE -or !$metadata -or $metadata -match '(?i)[a-z]:[\\/]'){throw 'Unexpected desktop build metadata'}
         $info=(Get-Item -LiteralPath $binary).VersionInfo
         if($info.ProductName -ne 'YamiVPS' -or $info.FileVersion -ne $version){throw 'Invalid version resource'}
-        & $binary --smoke | Out-Null
+        $smokeMode=if ($RemotePreview) {'--smoke-m87-remote'} elseif ($M87) {'--smoke-m87'} else {'--smoke'}
+        & $binary $smokeMode | Out-Null
         if ($LASTEXITCODE) {throw 'Desktop locked-window smoke failed'}
         Get-FileHash $binary | Format-List Hash,Path
         return

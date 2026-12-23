@@ -25,7 +25,8 @@ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'Full
 [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($stage),$acl)
 $test=Join-Path $stage 'CurrentTests.exe'
 $setup=Join-Path $stage 'YamiVPS-Setup.exe'
-& $compiler /target:winexe /main:Entry "/out:$setup" @common
+$icon=Join-Path $PSScriptRoot 'YamiVPS.ico'
+& $compiler /target:winexe /main:Entry "/win32icon:$icon" "/out:$setup" @common
 & $compiler /target:exe /main:Tests "/out:$test" @common (Join-Path $PSScriptRoot 'Tests.cs')
 # Test-only inert assembly. Neither payload nor package is ever executed.
 $stub=Join-Path $stage 'Next.cs'

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,6 +20,7 @@ type Workspace struct {
 	DB    *sql.DB
 	key   []byte
 	guard *workspaceGuard
+	aad   string
 }
 
 func Wrap(raw []byte, decrypt bool) ([]byte, error) {
@@ -76,7 +78,7 @@ func (v *Workspace) Save(data any) error {
 	if len(b) > 2<<20 {
 		return errors.New("vault limit")
 	}
-	blob := g.Seal(nil, nil, b, []byte(WorkspaceAAD))
+	blob := g.Seal(nil, nil, b, []byte(v.aad))
 	r, e := v.DB.Exec("UPDATE workspace SET sealed=? WHERE id=1", blob)
 	if e != nil {
 		return e
@@ -88,18 +90,35 @@ func (v *Workspace) Save(data any) error {
 	return nil
 }
 func Open(dir string, dest any) (*Workspace, error) {
+	return openScoped(dir, dest, WorkspaceAAD)
+}
+
+// OpenPreview never falls back to a legacy workspace, even on the same account.
+func OpenPreview(dir string, dest any) (*Workspace, error) {
+	return openScoped(dir, dest, "YamiVPS/Preview-M86/0.8.6/workspace/1/encrypted")
+}
+func openScoped(dir string, dest any, aad string) (*Workspace, error) {
 	guard, fresh, err := pinWorkspace(dir)
 	if err != nil {
 		return nil, err
 	}
 	path := guard.path
+	// Never let SQLite replay a journal from an unverified preview copy.
+	if aad != WorkspaceAAD && !fresh {
+		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+			if _, e := os.Lstat(path + suffix); !os.IsNotExist(e) {
+				guard.close()
+				return nil, errIdentity
+			}
+		}
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		guard.close()
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	v := &Workspace{DB: db, guard: guard}
+	v := &Workspace{DB: db, guard: guard, aad: aad}
 	ok := false
 	defer func() {
 		if !ok {
@@ -128,7 +147,7 @@ func Open(dir string, dest any) (*Workspace, error) {
 		if _, e = tx.Exec(WorkspaceSchema); e != nil {
 			return nil, e
 		}
-		if _, e = tx.Exec("INSERT INTO workspace VALUES(1,?,?)", k, g.Seal(nil, nil, []byte("{}"), []byte(WorkspaceAAD))); e != nil {
+		if _, e = tx.Exec("INSERT INTO workspace VALUES(1,?,?)", k, g.Seal(nil, nil, []byte("{}"), []byte(v.aad))); e != nil {
 			return nil, e
 		}
 		if e = tx.Commit(); e != nil {
@@ -150,7 +169,7 @@ func Open(dir string, dest any) (*Workspace, error) {
 		if e != nil {
 			return nil, e
 		}
-		plain, e := g.Open(nil, nil, blob, []byte(WorkspaceAAD))
+		plain, e := g.Open(nil, nil, blob, []byte(v.aad))
 		if e != nil {
 			return nil, e
 		}
@@ -167,6 +186,9 @@ func Open(dir string, dest any) (*Workspace, error) {
 // Publish copies the independently generated, verified row in one SQLite
 // transaction, keeping the existing exclusive target handle throughout.
 func (v *Workspace) Publish(staged *Workspace) error {
+	if v.aad == "" || v.aad != staged.aad {
+		return errors.New("workspace channel mismatch")
+	}
 	var k, data, gotKey, gotData []byte
 	const query = "SELECT wrapped,sealed FROM workspace WHERE id=1"
 	if err := v.guard.check(); err != nil {
@@ -196,4 +218,9 @@ func (v *Workspace) Publish(staged *Workspace) error {
 	clear(v.key)
 	v.key = bytes.Clone(staged.key)
 	return nil
+}
+
+// OpenWorkspace87 isolates the multi-session preview from all prior profiles.
+func OpenWorkspace87(dir string, dest any) (*Workspace, error) {
+	return openScoped(dir, dest, "YamiVPS/Preview-M87/0.8.7/workspace/1/encrypted")
 }

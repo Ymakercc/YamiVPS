@@ -2,7 +2,7 @@
 import {computed,ref} from 'vue'
 import {Activity,ArrowUpRight,LayoutGrid,List,Search,Star,HeartPulse,Unplug,Server,ShieldAlert,Clock3,RefreshCw,ChevronDown,Radio} from '@lucide/vue'
 import {bytes,type Fleet,type FleetRow,type Host} from './types'
-const p=defineProps<{fleet:Fleet,hosts:Host[],trust:Record<string,string>,busy:boolean}>()
+const p=defineProps<{monitorOnly?:boolean,fleet:Fleet,hosts:Host[],trust:Record<string,string>,busy:boolean}>()
 const emit=defineEmits<{alerts:[h:Host],open:[h:Host],diagnose:[h:Host],disconnect:[h:Host],extend:[h:Host],measure:[id:string,n:number]}>()
 const layout=ref<'cards'|'list'>('cards'),keyword=ref(''),group=ref(''),fav=ref(false),status=ref(''),order=ref('异常优先')
 const groups=computed(()=>Array.from(new Set(p.hosts.map(h=>h.Group||'未分组'))))
@@ -73,7 +73,7 @@ function probe(r:FleetRow,h:Host){
 <template>
 <div class="fleet" :class="{compact:layout==='list'}">
  <div class="fhead">
-  <div><h1>全部主机 <span>{{hosts.length}}</span></h1><small><Clock3/>最近采样　{{showTime(totals.last)}}</small></div>
+  <div><h1>{{monitorOnly?'持续监控':'全部主机'}} <span>{{hosts.length}}</span></h1><small><Clock3/>最近采样　{{showTime(totals.last)}}</small></div>
   <div class="mode"><button aria-label="卡片视图" :aria-pressed="layout==='cards'" @click="layout='cards'"><LayoutGrid/>卡片</button><button aria-label="列表视图" :aria-pressed="layout==='list'" @click="layout='list'"><List/>列表</button></div>
  </div>
  <div class="counters">

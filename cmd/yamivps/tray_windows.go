@@ -5,6 +5,7 @@ import (
 	"errors"
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/sys/windows"
+	"sync"
 	"time"
 	"unsafe"
 )
@@ -20,12 +21,29 @@ type trayInfo struct {
 
 var notifyIcon = windows.NewLazySystemDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 
+// Wails uses group 3 for the window. LoadIcon returns a shared process-lifetime handle.
+func desktopIcon() uintptr {
+	load := user.NewProc("LoadIconW")
+	if currentChannel == "1" || currentChannel == "87" {
+		var module windows.Handle
+		if windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &module) == nil {
+			icon, _, _ := load.Call(uintptr(module), 3)
+			if icon != 0 {
+				return icon
+			}
+		}
+	}
+	icon, _, _ := load.Call(0, 32512)
+	return icon
+}
+
+var appIcon = sync.OnceValue(desktopIcon)
+
 func tray(h, op uintptr) bool {
 	if h == 0 {
 		return false
 	}
-	icon, _, _ := user.NewProc("LoadIconW").Call(0, 32512)
-	data := trayInfo{Window: h, ID: 1, Flags: 7, Message: 0x8039, Icon: icon}
+	data := trayInfo{Window: h, ID: 1, Flags: 7, Message: 0x8039, Icon: appIcon()}
 	data.Size = uint32(unsafe.Sizeof(data))
 	tip, _ := windows.UTF16FromString("YamiVPS · 点击打开工作区")
 	copy(data.Tip[:], tip)

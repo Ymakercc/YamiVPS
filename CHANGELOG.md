@@ -1,5 +1,11 @@
 # 更新记录
 
+## M8.8.1 · 开发预览
+
+- 新建 Docker 卷时，单独核对固定摘要的 BusyBox 镜像。断网辅助容器初始化新空卷，再以 UID 65532 验证读写。已有卷保持原样。
+- 本分支同时收录 M8 管理连接、多标签会话、sudo、可恢复文件操作、Nginx 受限编辑与 Docker 模板部署。构建参数和权限范围见[开发交接](CLAUDE.md)。
+- [真实隔离环境复验](docs/development/M8.8.1-validation.md)已完成，完整真人操作及正式签名待完成。
+
 [项目首页](README.md) · [历史资料](docs/archive/README.md)
 
 ## 1.0 RC1 安全修订 · 源码预览

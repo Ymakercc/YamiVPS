@@ -16,12 +16,13 @@ import (
 )
 
 type Entry struct {
-	Name      string
-	Directory bool
-	Link      bool
-	Mode      string
-	Bytes     int64
-	Modified  int64
+	Restriction string
+	Name        string
+	Directory   bool
+	Link        bool
+	Mode        string
+	Bytes       int64
+	Modified    int64
 }
 type Listing struct {
 	Path      string
@@ -138,7 +139,7 @@ func browse(ctx context.Context, client *sftp.Client, p string, preview bool) (v
 			v.Truncated = true
 			break
 		}
-		v.Rows = append(v.Rows, Entry{item.Name(), item.IsDir(), item.Mode()&os.ModeSymlink != 0, item.Mode().String(), item.Size(), item.ModTime().UnixMilli()})
+		v.Rows = append(v.Rows, Entry{Name: item.Name(), Directory: item.IsDir(), Link: item.Mode()&os.ModeSymlink != 0, Mode: item.Mode().String(), Bytes: item.Size(), Modified: item.ModTime().UnixMilli()})
 	}
 	return v, nil
 }

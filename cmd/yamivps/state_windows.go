@@ -162,6 +162,8 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	managed        *managedSession
+	parked         map[string]*managedSession
 	migration      *migrationTicket
 	hist           historySession
 	histIO         sync.Mutex
@@ -221,6 +223,7 @@ func (b *Backend) revoke(t *tab) {
 	t.Until = 0
 }
 func (b *Backend) lock() {
+	b.endManaged()
 	b.migration = nil
 	if b.data != nil {
 		b.histLockedAt = b.now().UnixMilli()
@@ -273,6 +276,7 @@ func (b *Backend) alive() bool {
 		return false
 	}
 	now := b.now()
+	b.checkManaged(now)
 	if app.IdleExpired(b.last, now, b.data.Settings.Idle) {
 		b.lock()
 		return false
@@ -382,6 +386,16 @@ func (b *Backend) audit(id, what, outcome string) error {
 		}
 	}
 	d.Events = events
+	if len(d.FileRecords) > 0 {
+		cutoff := stamp.Add(-time.Duration(d.Settings.HistoryDays) * 24 * time.Hour).UnixMilli()
+		kept := make([]fileReceipt, 0, len(d.FileRecords))
+		for _, r := range d.FileRecords {
+			if r.At > cutoff && len(kept) < 128 {
+				kept = append(kept, r)
+			}
+		}
+		d.FileRecords = kept
+	}
 	if b.data.save(d) != nil {
 		b.lock()
 		return unavailable
@@ -538,7 +552,7 @@ func (b *Backend) drop(id string) {
 	}
 	if b.active == id {
 		b.active = ""
-		b.epoch++
+		b.nextMonitorEpoch()
 	}
 }
 func (b *Backend) Remove(id string) error { return b.removeHost(id, "") }
@@ -595,6 +609,7 @@ func (b *Backend) Disconnect(id string) error {
 	return b.audit(id, "断开", "已停止自动重连")
 }
 func (b *Backend) selectTab(id string) {
+	b.endFront()
 	if b.active == id {
 		return
 	}
@@ -609,7 +624,7 @@ func (b *Backend) selectTab(id string) {
 		t.Token = randomID()
 		t.pending = false
 	}
-	b.epoch++
+	b.nextMonitorEpoch()
 	b.active = id
 }
 func (b *Backend) Select(id string) error {

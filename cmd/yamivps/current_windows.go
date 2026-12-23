@@ -18,7 +18,9 @@ func stableWorkspace(base string) string {
 }
 
 func prepareStableWorkspace(base string) (string, error) {
-	root := stableWorkspace(base)
+	return prepareWorkspace(base, stableWorkspace(base))
+}
+func prepareWorkspace(base, root string) (string, error) {
 	for _, dir := range []string{filepath.Join(base, "YamiVPS"), filepath.Dir(root), root, dataFolder(root, "History"), dataFolder(root, "Backups")} {
 		if !fileops.LocalSafe(dir) || os.MkdirAll(dir, 0700) != nil || !storage.PrivateDirectory(dir) {
 			return "", storage.ErrPermissions
@@ -28,7 +30,7 @@ func prepareStableWorkspace(base string) (string, error) {
 }
 
 func dataFolder(root, kind string) string {
-	if currentChannel == "1" && filepath.Base(root) == "Workspace" {
+	if (currentChannel == "1" || currentChannel == "87") && filepath.Base(root) == "Workspace" {
 		return filepath.Join(filepath.Dir(root), kind)
 	}
 	if kind == "History" {

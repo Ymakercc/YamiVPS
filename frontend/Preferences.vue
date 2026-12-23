@@ -24,7 +24,8 @@ async function forget(){
  }
 }
 const withBills=ref(false),review=ref<{Revision:string,IncludesBills:boolean,Current:number,Incoming:number}>()
-const current=import.meta.env.VITE_YAMI_M73==='1'
+const m87=import.meta.env.VITE_YAMI_M87==='1'
+const current=m87||import.meta.env.VITE_YAMI_M73==='1'
 const hasM6=ref(false),includeBills=ref(false),done=ref('')
 const migration=ref<{Ticket:string,Hosts:number,Commands:number,Bills:number}>()
 let leaving=false
@@ -45,7 +46,7 @@ async function migrate(commit:boolean){
   }else if(migration.value){
    const preview=migration.value
    await bridge().ImportM6(preview.Ticket,includeBills.value)
-   done.value='已迁移 '+preview.Hosts+' 份档案。'+(includeBills.value?'已迁移 '+preview.Bills+' 份账单。':'账单留在旧版。')+'连接前请核对主机指纹和密钥。写入名单和快捷命令需要重新启用。'
+   done.value=m87?'已导入 '+preview.Hosts+' 份密钥档案。连接前请重新核对主机指纹。':'已迁移 '+preview.Hosts+' 份档案。'+(includeBills.value?'已迁移 '+preview.Bills+' 份账单。':'账单留在旧版。')+'连接前请核对主机指纹和密钥。写入名单和快捷命令需要重新启用。'
    migration.value=undefined;hasM6.value=false
   }
  }catch(e){migration.value=undefined;message.value=String(e)}finally{waiting.value=false}
@@ -69,7 +70,8 @@ async function load(){
  try{rows.value=await bridge().Backups()||[];listFailed.value=false}
  catch{rows.value=[];listFailed.value=true}
  await tasks
- if(current && bridge().HasM6)hasM6.value=await bridge().HasM6()
+ if(m87)hasM6.value=true
+ else if(current && bridge().HasM6)hasM6.value=await bridge().HasM6()
 }
 onMounted(()=>load().catch(e=>message.value=String(e)))
 async function act(kind:string){
@@ -102,10 +104,10 @@ async function act(kind:string){
 <template v-else>
 <section v-if="done" role="status"><h3>迁移完成</h3><p>{{done}}</p><div class="actions"><button class="primary" @click="emit('changed')">返回工作区</button></div></section>
 <section v-else-if="hasM6&&!selected&&!removing">
-<h3>从 M6 迁移</h3>
-<p>请先退出 M6。仅可导入到空工作区。专项 Windows Hello 验证后读取旧版档案，原件保留。</p>
+<h3 v-if="m87">从 Stable 导入密钥档案</h3><h3 v-else>从 M6 迁移</h3>
+<p v-if="m87">仅在旧版未运行、预览工作区为空时可导入。经 Windows Hello 验证后只读检查旧版，原件保留。若旧版仍在运行，请稍后再试。</p><p v-else>请先退出 M6。仅可导入到空工作区。专项 Windows Hello 验证后读取旧版档案，原件保留。</p>
 <template v-if="migration">
-<p>将导入 {{migration.Hosts}} 份档案和 {{migration.Commands}} 条停用的快捷命令，以及偏好、收藏和告警规则。</p>
+<p v-if="m87">仅导入 {{migration.Hosts}} 份主机档案及原角色公钥引用，不启用管理登录。</p><p v-else>将导入 {{migration.Hosts}} 份档案和 {{migration.Commands}} 条停用的快捷命令，以及偏好、收藏和告警规则。</p>
 <p>不继承主机信任、写入名单、通知或探测授权。历史记录和未完成传输留在旧版。</p>
 <label v-if="migration.Bills" style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:15px;margin:0" v-model="includeBills" :disabled="waiting">同时迁移 {{migration.Bills}} 份账单及提醒进度</label>
 <div class="actions"><button :disabled="waiting" @click="cancelMigration">取消</button><button class="primary" :disabled="waiting" @click="migrate(true)">确认迁移</button></div>
@@ -131,13 +133,13 @@ async function act(kind:string){
 <template v-if="!removing">
 <h3>本机加密备份</h3>
 <p>保存服务器档案、公钥引用、偏好、告警规则及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、探测选择、通知授权、历史和传输任务。</p>
-<code v-if="current">%LOCALAPPDATA%\YamiVPS\Stable\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
+<p v-if="m87">此处只备份和恢复密钥监控模式的配置，单次登录的管理档案不在备份中。</p><code v-if="m87">%LOCALAPPDATA%\YamiVPS\Preview-M87\Backups</code><code v-else-if="current">%LOCALAPPDATA%\YamiVPS\Stable\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
 <label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" style="width:15px;margin:0" v-model="withBills" :disabled="waiting||!!selected">本次加密备份包含账单和到期提醒进度</label>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <p v-if="listFailed" class="warn">备份列表读取失败，请检查本机备份目录。</p>
 <div v-else-if="!rows.length"><p>还没有可恢复的配置。</p></div>
 <div v-for="r in rows" class="item" :key="r.ID"><div class="grow">{{['M2.1','M3','M3.1','M4','M5'].includes(r.ID)?'从 '+r.ID+' 迁移':'配置备份 · '+r.ID.slice(0,8)}}<small>{{r.At?date(r.At):'时间未知'}}</small><small v-if="r.Invalid" class="warn">校验失败，无法恢复。请检查文件或 Windows 账户。</small></div><button class="line" :disabled="waiting||r.Invalid" @click="!r.Invalid&&preview(r.ID)">{{r.Invalid?'不可恢复':'选择恢复'}}</button></div>
-<div v-if="selected&&review" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。恢复后需重新核对主机指纹、设置写入名单，并逐项启用导入的快捷命令。恢复会关闭并清除本机性能历史，清空巡检基准与密钥登记日期。这些数据不在配置备份中。
+<div v-if="selected&&review" class="warn">即将用 {{selected.slice(0,8)}} 替换配置。请先断开连接并处理未完成的传输。验证后自动备份当前配置。<span v-if="m87">仅恢复密钥监控配置，保留管理档案、原指纹以及本次解锁期间的管理冲突隔离状态。</span>恢复后需重新核对监控主机指纹、设置写入名单，并逐项启用导入的快捷命令。恢复会关闭并清除本机性能历史，清空巡检基准与密钥登记日期。这些数据不在配置备份中。
 <p v-if="review.IncludesBills" class="warn">确认后会先将现有 {{review.Current}} 份账单一并加密备份，再整批替换为备份中的 {{review.Incoming}} 份账单。</p>
 <p v-else>此备份不含账单。保留原有 {{review.Current}} 份账单，端点改变时需复核。</p>
 <div class="actions"><button @click="selected=''" :disabled="waiting">取消</button><button class="danger" :disabled="waiting" @click="act('restore')">验证并恢复</button></div></div>

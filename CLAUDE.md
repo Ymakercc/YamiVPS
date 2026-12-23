@@ -1,0 +1,72 @@
+# YamiVPS 开发交接 · M8.8.1
+
+这个分支交付 Windows 11 x64 桌面应用的开发预览源码。产品目标是让用户通过简体中文界面管理 Linux VPS，日常查看资源、文件和服务时尽量少敲命令。安全确认必须对应具体主机、身份和操作。
+
+| 项目 | 当前状态 |
+| --- | --- |
+| 接手分支 | `handoff/m8.8.1`，基于公开的 [1.0 安全修订](https://github.com/Ymakercc/YamiVPS/commit/33bdfbd9a198cbce2e9bdf7844ff19285d8a2b4b) 整理。未合入 main |
+| 最新开发版 | M8.8.1，Windows 文件版本 0.8.8.1，未正式签名。预览通道仍为 87 |
+| 本轮修复 | Docker 专用新卷现在直接支持 UID 65532 写入 /data。旧卷不改权，不自动迁移 |
+| 上次验证 | [自动化与真实隔离 Docker 验收](docs/development/M8.8.1-validation.md)通过。尚未走完真人 Windows Hello 到隔离目标机的桌面全流程 |
+| 文档优先级 | 本页用于构建和接手。[Docker 指南](docs/guides/m88.md)用于当前功能。README 和旧阶段资料里的 RC1 构建、Stable 工作区及预览文件名只适用于对应阶段 |
+
+## 第一轮接手
+
+1. 先核对 `git status -sb` 和 `git log -1 --oneline`，阅读本页、[安全说明](SECURITY.md)和[测试记录](docs/development/M8.8.1-validation.md)。先向维护者用简体中文说明当前状态、待核实项和验证计划。
+2. 先在干净的 Windows 工作副本里完成下方构建和本机回归。不要自行连接已保存的 VPS、加载真实密钥、修改服务器、重启电脑或调整其他长稳任务。不要把凭据、生产档案、IP、终端内容或原始测试日志提交到仓库。
+3. 首要剩余任务是真人桌面验收。由维护者确认时间与独立测试环境后再进行。Windows Hello 只能由本人在系统窗口操作，无需向开发者发送 PIN、密码或私钥。
+4. 暂不合并 main 或发布安装包。新增功能、改变授权/数据位置或引入运行依赖前先说明影响并取得确认。若验收失败，先记录复现条件、已确认事实和未知项，再给出最小修复计划。
+
+## 工程地图
+
+| 要查的问题 | 从哪里读 |
+| --- | --- |
+| 启动、单实例、工作区隔离 | [桌面入口](cmd/yamivps/main_windows.go)、[工作区检查](cmd/yamivps/current_windows.go)、[本地存储](internal/storage)、[系统验证](internal/winconsent) |
+| 首页主机、标签和连接 | [管理面板](frontend/ManagementPanel.vue)、[前台会话](frontend/ManagedSession.vue)、[标签](cmd/yamivps/managed_tabs_windows.go)、[SSH](cmd/yamivps/managed_ssh_windows.go) |
+| 权限与终端 | [管理员会话](cmd/yamivps/admin_windows.go)、[原生提示](cmd/yamivps/managed_prompt_windows.go)、[终端](cmd/yamivps/shell_windows.go)、[连接策略](docs/guides/m871.md) |
+| 监控、历史和诊断 | [监控模块](internal/monitoring)、[趋势](frontend/Performance.vue)、[内存健康](frontend/MemoryHealth.vue)。持续监控和交互管理有不同的身份与重连策略 |
+| 文件浏览、传输与恢复 | [文件界面](frontend/FileDesk.vue)、[操作与审批](cmd/yamivps/desk_windows.go)、[传输](cmd/yamivps/desk_transport_windows.go)、[回执](cmd/yamivps/file_outcome_windows.go)、[Linux 文件操作](cmd/yamivps/scripts/managed_files.py) |
+| 服务、进程、日志和已有容器 | [运维界面](frontend/OpsDesk.vue)、[后台策略](cmd/yamivps/ops_windows.go)、[Linux 运维](cmd/yamivps/scripts/managed_ops.py) |
+| Nginx 静态站点 | [配置表单](frontend/SiteConfig.vue)、[后台](cmd/yamivps/site_windows.go)、[站点脚本](cmd/yamivps/scripts/nginx_sites.py) |
+| Docker 新部署 | [部署表单](frontend/DeployDesk.vue)、[计划与摘要](cmd/yamivps/deploy_windows.go)、[提交与审计](cmd/yamivps/recovery_windows.go)、[Engine 调用](cmd/yamivps/scripts/docker_deploy.py) |
+
+## Windows 上复现预览版
+
+在独立的 PowerShell 7.3+ 窗口、仓库根目录执行。使用 Go 1.27.5、Node.js 22.22.1、npm 10、Git、Python 3、WebView2 和 .NET Framework 4.x x64 C# 编译器。首次运行需要访问依赖源或准备本地缓存。前端两个环境变量必须同时设置。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:VITE_YAMI_M73 = '1'
+$env:VITE_YAMI_M87 = '1'
+python -I .github/check_docs.py
+$privateTemp = & ./scripts/private-temp.ps1 -Prefix 'yamivps-'
+$env:TEMP = $privateTemp.FullName
+$env:TMP = $env:TEMP
+Push-Location frontend
+try {
+    npm ci --ignore-scripts --no-audit --no-fund
+    npm run build
+} finally {
+    Pop-Location
+}
+if (!(Test-Path frontend/dist/m87.txt)) { throw 'Missing preview marker' }
+New-Item -ItemType Directory -Force cmd/yamivps/web | Out-Null
+Copy-Item -LiteralPath frontend/dist -Destination cmd/yamivps/web -Recurse -Force
+go test -tags production -count=1 -run '^(TestDeploy|TestVolumeHelper|TestSite)' ./cmd/yamivps
+go mod verify
+& ./scripts/host.ps1 -Desktop -Current -M87
+```
+
+直接运行 Go 测试需要 `cmd/yamivps/web/dist` 内嵌资源。桌面构建脚本从 `frontend/dist` 单独暂存资源。输出为 `build/YamiVPS-M8.8.1.exe`。若还需临时远程只读版，执行 `./scripts/host.ps1 -Desktop -Current -M87 -RemotePreview`。脚本会执行锁定启动检查。检查 Wails 或宿主策略哈希失败时，请先核对锁定依赖及换行符，保留安全校验。
+
+预览版使用 `%LOCALAPPDATA%\YamiVPS\Preview-M87\Workspace` 和同系列单实例锁。不要覆盖 Stable、并行打开共用档案的旧预览版，或为了测试关闭他人的工作窗口。[RC1 安装包流程](docs/development/build.md)是另一个构建目标。
+
+## 修改前必须理解的约束
+
+- **连接和授权**　首次信任要核对主机指纹。切换已连接的标签保留该连接，前台令牌与待执行确认不能跨主机复用。普通登录账户开启的 [sudo 管理员模式](docs/guides/m872.md)随连接撤销。保留工作区锁定、失焦撤销、原生确认和高风险操作的 Windows Hello。一次性密码不持久化。
+- **两种程序**　本机版默认保护屏幕。临时远程版仅用于浏览，不提供部署与配置写入。应用的远程显示开关无法判断所有第三方远控软件。不能用前端隐藏按钮替代 Go 后台校验。
+- **文件与配置**　[可恢复删除](docs/guides/m874.md)保留隔离区与回执。[文件整理与传输](docs/guides/m875.md)限定目标和容量，单文件最大 1 GiB。[Nginx 编辑](docs/guides/m876.md)限已有简单站点和受控字段，做备份、受限检查及恢复，不自动执行 nginx -t 或重载服务。
+- **Docker**　直接 root 登录不开放部署入口。普通账户需在本机显式开启 sudo。镜像按摘要固定，端口仅发布到服务器回环地址。Compose 表单支持 1–4 个服务，由 Compose v2 规范化，再用 Engine 受控创建。不要透传任意 YAML、命令、宿主路径或特权配置。
+- **中断**　收到不完整回执时先核对远端状态。不能把超时当成未执行，也不能自动重放。辅助容器仍在时未完成卷会被排除。外部清理后，空闲列表不能证明初始化成功。不要手动重启遗留的初始化容器。
+- **公开范围**　遵守 [MPL-2.0](LICENSE)、[第三方声明](THIRD_PARTY_NOTICES.md)和[标志使用说明](BRANDING.md)。启动和交接不要求提交任何用户数据。安全报告使用 [私密渠道](SECURITY.md)。

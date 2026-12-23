@@ -85,11 +85,68 @@ func verifyFor(ctx context.Context, flag string) bool {
 	if e != nil {
 		return false
 	}
+	restore := currentChannel == "87" && windowEnabled(h)
 	c := exec.CommandContext(ctx, path, flag, strconv.FormatUint(uint64(h), 10))
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	c.WaitDelay = time.Second
 	b, e := c.Output()
-	return e == nil && ctx.Err() == nil && string(b) == "verified\n" && hwnd() == h
+	verified := e == nil && ctx.Err() == nil && string(b) == "verified\n" && hwnd() == h
+	if restore && c.ProcessState != nil && !verified {
+		recoverConsentOwner(h, hwnd)
+	}
+	return verified
+}
+
+func windowEnabled(h uintptr) bool {
+	enabled, _, _ := user.NewProc("IsWindowEnabled").Call(h)
+	return enabled != 0
+}
+
+// A disabled owner can return NULL for GW_ENABLEDPOPUP. Check ownership
+// explicitly and treat a failed enumeration as an unsafe recovery.
+var skipOwnedPopup = windows.NewCallback(func(window, owner uintptr) uintptr {
+	parent, _, _ := user.NewProc("GetWindow").Call(window, 4) // GW_OWNER
+	if parent == owner {
+		// Windows maintains a hidden IME helper for text input even when no
+		// modal is present. It is not an approval surface.
+		visible, _, _ := user.NewProc("IsWindowVisible").Call(window)
+		if visible == 0 {
+			var cls [96]uint16
+			user.NewProc("GetClassNameW").Call(window, uintptr(unsafe.Pointer(&cls[0])), uintptr(len(cls)))
+			if windows.UTF16ToString(cls[:]) == "IME" {
+				return 1
+			}
+		}
+		return 0
+	}
+	return 1
+})
+
+// A timed-out verifier can leave its parent disabled. Only repair our original
+// owner after the worker exits, with no enabled popup or active native prompt.
+// This is synchronous while the verification slot is still held, never a grant.
+func recoverConsentOwner(h uintptr, current func() uintptr) {
+	if h == 0 || current() != h || windowEnabled(h) {
+		return
+	}
+	for i := 0; i < 12; i++ {
+		if current() != h || windowEnabled(h) {
+			return
+		}
+		if i > 0 {
+			complete, _, _ := user.NewProc("EnumWindows").Call(skipOwnedPopup, h)
+			pending := false
+			activePrompts.Range(func(_, _ any) bool { pending = true; return false })
+			if pending {
+				return
+			}
+			if complete != 0 && current() == h && !windowEnabled(h) {
+				user.NewProc("EnableWindow").Call(h, 1)
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // A GUI started from a parent with redirected stdio must not pass those streams
@@ -142,13 +199,17 @@ func main() {
 	}
 	detachStreams()
 	trayCheck := len(os.Args) == 2 && os.Args[1] == "--check-tray"
-	smoke := trayCheck || len(os.Args) == 2 && os.Args[1] == "--smoke"
+	previewCheck := len(os.Args) == 2 && (os.Args[1] == "--smoke-m87" || os.Args[1] == "--smoke-m87-remote")
+	if previewCheck && (currentChannel != "87" || (os.Args[1] == "--smoke-m87-remote") != (remoteBuild == "1")) {
+		os.Exit(2)
+	}
+	smoke := trayCheck || previewCheck || len(os.Args) == 2 && os.Args[1] == "--smoke"
 	assets, e := fs.Sub(resources, "web/dist")
 	if e != nil {
 		panic(e)
 	}
 	var base string
-	if currentChannel == "1" {
+	if currentChannel == "1" || currentChannel == "87" {
 		base, e = windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
 	} else {
 		base, e = os.UserCacheDir()
@@ -157,6 +218,27 @@ func main() {
 		panic(e)
 	}
 	root := filepath.Join(base, "YamiVPS", "Desktop-M6")
+	if currentChannel == "87" && !smoke {
+		if len(os.Args) != 1 {
+			return
+		}
+		u, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			return
+		}
+		release, err := claimProfile(base, "YamiVPS.M87", u.User.Sid)
+		if err != nil {
+			return
+		}
+		defer release()
+		if remoteBuild == "1" && !consentRemotePreview() {
+			return
+		}
+		root, e = prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M87", "Workspace"))
+		if e != nil {
+			return
+		}
+	}
 	if currentChannel == "1" && !smoke {
 		if len(os.Args) != 1 {
 			return
@@ -214,13 +296,17 @@ func main() {
 	if smoke {
 		b.verify = func(context.Context) bool { return false }
 	}
+	bindings := []interface{}{b}
+	if currentChannel == "87" {
+		bindings = append(bindings, &OpsDesk{b: b, front: terminalForeground, confirm: confirmOperation, run: runOperation}, &ShellDesk{b: b, front: terminalForeground, confirm: confirmShell}, &FileDesk{b: b, watch: watchRecovery, front: terminalForeground, confirm: confirmFileAction, run: runFileScript}, &Management{b: b, front: terminalForeground, approveAdmin: confirmAdmin, confirm: confirmTarget, loginHooks: loginHooks{password: nativeSecret, signer: managementKey}})
+	}
 	var ready, checking bool
 	var handle uintptr
 	wts := windows.NewLazySystemDLL("wtsapi32.dll")
 	e = wails.Run(&options.App{Title: "YamiVPS", Width: 1400, Height: 900, MinWidth: 920, MinHeight: 600, Frameless: true, StartHidden: smoke, BackgroundColour: options.NewRGB(19, 21, 26),
 		Windows:     &win.Options{WindowClassName: class(os.Getpid()), OnSuspend: b.Lock, OnResume: b.Lock, ContentProtection: true, WebviewUserDataPath: profile},
 		AssetServer: &assetserver.Options{Assets: assets}, DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
-		Bind: []interface{}{b},
+		Bind: bindings,
 		OnStartup: func(ctx context.Context) {
 			b.mu.Lock()
 			b.ui = ctx
@@ -236,6 +322,9 @@ func main() {
 					case <-timer.C:
 						b.mu.Lock()
 						if b.alive() {
+							if s := b.managed; s != nil {
+								s.shell.watchForeground(terminalForeground)
+							}
 							b.trimHistory(b.now().UnixMilli())
 							b.refreshBills(b.now(), false)
 						}
@@ -254,6 +343,9 @@ func main() {
 					h := handle
 					b.mu.Unlock()
 					ok := !trayCheck || b.checkTray(h)
+					if previewCheck {
+						ok = checkPreviewDisplay(h)
+					}
 					b.mu.Lock()
 					ready = b.data == nil && handle == h && ok
 					b.mu.Unlock()
@@ -280,6 +372,13 @@ func main() {
 				panic("session tracking unavailable")
 			}
 			handle = h
+			if !smoke && currentChannel == "87" && remoteBuild == "1" {
+				beginRemotePreview(ctx, b, h)
+			}
+			if currentChannel == "1" || currentChannel == "87" {
+				// Wails sets ICON_SMALL. Supply ICON_BIG for the taskbar and Alt+Tab.
+				user.NewProc("PostMessageW").Call(h, 0x0080, 1, appIcon())
+			}
 			if smoke && !trayCheck {
 				rt.WindowExecJS(ctx, "window.dispatchEvent(new Event('desktop-ready'))")
 				return

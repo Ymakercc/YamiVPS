@@ -79,10 +79,14 @@ func (x snapshot) restore(d book) (book, error) {
 	d.Performance.Streams = nil
 	prior := d.Hosts
 	d.Hosts = nil
+	managedIDs := map[string]bool{}
+	for _, h := range d.Managed {
+		managedIDs[h.ID] = true
+	}
 	seen := map[string]bool{}
 	for _, p := range x.Hosts {
 		v, e := normalizeStored(p)
-		if e != nil || v != p || !idPattern.MatchString(p.ID) || seen[p.ID] || p.ServiceAccess != "" || p.ContainerAccess != "" {
+		if e != nil || v != p || !idPattern.MatchString(p.ID) || managedIDs[p.ID] || seen[p.ID] || p.ServiceAccess != "" || p.ContainerAccess != "" {
 			return book{}, corrupt
 		}
 		seen[p.ID] = true
@@ -492,7 +496,7 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 		b.mu.Unlock()
 		return denied
 	}
-	if len(b.tabs) > 0 || len(b.data.Transfers) > 0 {
+	if b.managed != nil || len(b.parked) > 0 || len(b.tabs) > 0 || len(b.data.Transfers) > 0 {
 		b.mu.Unlock()
 		return errors.New("请先断开全部会话并处理未完成的传输")
 	}
@@ -532,7 +536,7 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 	if !b.alive() || ctx.Err() != nil {
 		return denied
 	}
-	d.Events = append([]Event{{b.now().UnixMilli(), "", "恢复配置", "已清除信任，需重新核对"}}, d.Events...)
+	d.Events = append([]Event{{b.now().UnixMilli(), "", "恢复配置", "已清除监控信任和写入名单，管理档案及其隔离状态保留"}}, d.Events...)
 	if b.data.save(d) != nil {
 		b.lock()
 		return unavailable
@@ -543,7 +547,20 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 	b.alerts = alertStore{}
 	b.billing = billingSession{}
 	b.invalidateBills()
-	b.isolated = nil
+	// Only monitoring profiles were replaced. Never clear an unrelated
+	// management conflict, including other identities at the same endpoint.
+	retained := make(map[string]bool)
+	for _, h := range d.Managed {
+		if b.isolated[h.ID] {
+			retained[h.ID] = true
+			for _, p := range d.Hosts {
+				if p.Address == h.Address && p.Port == h.Port {
+					retained[p.ID] = true
+				}
+			}
+		}
+	}
+	b.isolated = retained
 	b.resume = nil
 	return nil
 }

@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var migrationBlocked = errors.New("无法验证 M6 工作区。请退出旧版，检查来源、账户和数据完整性，再重新预览")
+var migrationBlocked = errors.New("无法验证旧版工作区。请退出旧版，检查来源、账户和数据完整性，再重新预览")
 var migrationTarget = errors.New("仅可迁移到未配置的空工作区。已有数据不会被覆盖")
 
 type MigrationReview struct {
@@ -38,6 +38,9 @@ type migrationTicket struct {
 func (b *Backend) m6Source() string {
 	stable := filepath.Dir(b.dir)
 	parent := filepath.Dir(stable)
+	if currentChannel == "87" && filepath.Base(b.dir) == "Workspace" && filepath.Base(stable) == "Preview-M87" && filepath.Base(parent) == "YamiVPS" {
+		return filepath.Join(parent, "Stable", "Workspace", "workspace.db")
+	}
 	if currentChannel != "1" || filepath.Base(b.dir) != "Workspace" || filepath.Base(stable) != "Stable" || filepath.Base(parent) != "YamiVPS" {
 		return ""
 	}
@@ -166,7 +169,7 @@ func inspectM6(path string, consume func(book, os.FileInfo, [32]byte) error) err
 	return consume(d, st, sum)
 }
 func importable(d book, bills bool) (book, error) {
-	if !d.Settings.valid() || !d.validInspections() || !d.Alerts.valid() || !d.Performance.valid() || !validBills(d.Hosts, d.Bills) || len(d.Shortcuts) > 100 || len(d.Hosts) > 200 {
+	if len(d.FileRecords) > 0 || len(d.Managed) > 0 || !d.Settings.valid() || !d.validInspections() || !d.Alerts.valid() || !d.Performance.valid() || !validBills(d.Hosts, d.Bills) || len(d.Shortcuts) > 100 || len(d.Hosts) > 200 {
 		return book{}, migrationBlocked
 	}
 	for _, bill := range d.Bills {
@@ -206,6 +209,25 @@ func importable(d book, bills bool) (book, error) {
 	}
 	return out, nil
 }
+
+// Reuse the existing authenticated immutable read and single-use ticket.
+// The preview receives only validated dual-account profiles. Stable identity
+// references remain in their original roles, never in the new management API.
+func migrationContent(d book, bills bool) (book, error) {
+	next, e := importable(d, bills)
+	if e != nil || currentChannel != "87" {
+		return next, e
+	}
+	if bills || len(next.Hosts) == 0 {
+		return book{}, migrationBlocked
+	}
+	for _, h := range next.Hosts {
+		if h.hasRootAccount() {
+			return book{}, migrationBlocked
+		}
+	}
+	return book{Hosts: next.Hosts, Settings: defaults()}, nil
+}
 func (b *Backend) PreviewM6() (MigrationReview, error) {
 	b.mu.Lock()
 	if !b.migrationReady() {
@@ -228,11 +250,16 @@ func (b *Backend) PreviewM6() (MigrationReview, error) {
 	}
 	var review MigrationReview
 	err := inspectM6(b.m6Source(), func(d book, st os.FileInfo, sum [32]byte) error {
-		if _, err := importable(d, true); err != nil {
+		if _, err := migrationContent(d, currentChannel != "87"); err != nil {
 			return err
 		}
 		t.file, t.sum, t.until = st, sum, b.now().Add(2*time.Minute)
 		review = MigrationReview{t.id, len(d.Hosts), len(d.Shortcuts), len(d.Bills)}
+		if currentChannel == "87" {
+			review.Bills = 0
+			review.Commands = 0
+			t.until = b.now().Add(90 * time.Second)
+		}
 		return nil
 	})
 	if err != nil || !b.alive() || ctx.Err() != nil {
@@ -258,11 +285,15 @@ func (b *Backend) ImportM6(ticket string, bills bool) error {
 		if !os.SameFile(t.file, st) || sum != t.sum || !t.file.ModTime().Equal(st.ModTime()) {
 			return stale
 		}
-		next, err := importable(src, bills)
+		next, err := migrationContent(src, bills)
 		if err != nil {
 			return err
 		}
-		next.Events = append([]Event{{b.now().UnixMilli(), "", "迁移 M6", "已清除信任和写入名单"}}, b.data.Events...)
+		action := "迁移 M6"
+		if currentChannel == "87" {
+			action = "导入旧版密钥档案"
+		}
+		next.Events = append([]Event{{b.now().UnixMilli(), "", action, "已清除信任和写入名单"}}, b.data.Events...)
 		if !fileops.LocalSafe(b.dir) || !storage.PrivateDirectory(b.dir) {
 			return migrationTarget
 		}

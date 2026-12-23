@@ -1,5 +1,11 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
+> **M8.8.1 开发预览 · Windows 11 x64 · 尚未正式签名**
+>
+> [开发交接与构建](CLAUDE.md) · [隔离验收记录](docs/development/M8.8.1-validation.md) · [Docker 部署](docs/guides/m88.md)
+>
+> 本分支包含多标签管理、可视化 sudo、文件恢复、Nginx 站点编辑和 Docker 部署。M8.8.1 修复了新卷默认用户无法写入的问题。首次准备辅助镜像须单独确认。真人桌面验收仍待完成。下方的 RC1 介绍和截图保留供对照。
+
 **在 Windows 桌面管理 Linux VPS。** 从全部主机中找到异常服务器，回看告警时的性能曲线，再打开日志、SSH 终端或 SFTP 目录。
 
 [English](README_EN.md) · [首次连接](docs/guides/first-connection.md) · [构建指南](docs/development/build.md) · [安全](SECURITY.md) · [隐私](PRIVACY.md) · [更新记录](CHANGELOG.md)

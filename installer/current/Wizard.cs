@@ -84,6 +84,7 @@ internal sealed partial class Wizard:Form {
         product=p;remove=uninstall;
         steps=remove?new[]{"维护选项","执行维护","完成"}:new[]{"安装说明","检查环境","安装选项","安装","完成"};
         Text=remove?"YamiVPS   ·   卸载程序":"YamiVPS   ·   安装向导";
+        Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.FromArgb(186,206,231);ForeColor=ink;
         Font=new Font("Microsoft YaHei UI",10.5f);

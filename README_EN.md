@@ -1,5 +1,9 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
+> **M8.8.1 development preview · Windows 11 x64 · Unsigned**
+>
+> Start with the [handoff and build instructions](CLAUDE.md), [validation record](docs/development/M8.8.1-validation.md) and [Docker guide](docs/guides/m88.md) in Chinese. This branch adds session tabs, scoped sudo, file recovery, Nginx site editing and Docker deployment. M8.8.1 initializes new volumes for non-root workloads. Interactive acceptance is pending. The RC1 overview below describes the earlier release candidate.
+
 **Manage Linux VPS hosts from a Windows desktop.** Find a host that needs attention, inspect the performance graph around an alert, then check logs, browse files over SFTP or open an SSH terminal.
 
 [简体中文](README.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Changes](CHANGELOG.md) · [Documentation in Chinese](docs/README.md)

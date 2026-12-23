@@ -1,7 +1,8 @@
 import preview from '../installer/current/preview.txt?raw'
 
+export const preview87=import.meta.env.VITE_YAMI_M87==='1'
 export const currentBuild=import.meta.env.VITE_YAMI_M73==='1'
-export const buildLabel=currentBuild?preview.trim():'M6.5.1'
+export const buildLabel=preview87?'M8.8.1':currentBuild?preview.trim():'M6.5.1'
 
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export const hasRootAccount=(h:Host)=>[h.User,h.FilesUser,h.Admin].includes('root')

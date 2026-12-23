@@ -149,6 +149,19 @@ func candidate(ctx context.Context, h saved) (string, error) {
 
 // A second profile for the same endpoint cannot override an earlier pin.
 func (b *Backend) conflictingHost(p Profile, key string) (saved, bool) {
+	for _, s := range b.parked {
+		if s.host.Address == p.Address && s.host.Port == p.Port && s.host.Pin != "" && s.host.Pin != key {
+			return saved{Profile: s.host.target()}, true
+		}
+	}
+	if s := b.managed; s != nil && s.host.Address == p.Address && s.host.Port == p.Port && s.host.Pin != "" && s.host.Pin != key {
+		return saved{Profile: s.host.target(), Pin: s.host.Pin}, true
+	}
+	for _, h := range b.data.Managed {
+		if p.Address == h.Address && p.Port == h.Port && h.Pin != "" && key != h.Pin {
+			return saved{Profile: h.target(), Pin: h.Pin}, true
+		}
+	}
 	for _, old := range b.data.Hosts {
 		if old.Address == p.Address && old.Port == p.Port && old.Pin != "" && old.Pin != key {
 			return old, true
@@ -260,6 +273,19 @@ func (b *Backend) quarantine(h saved) {
 	if b.isolated == nil {
 		b.isolated = make(map[string]bool)
 	}
+	for _, other := range b.data.Managed {
+		if other.Address == h.Address && other.Port == h.Port {
+			b.isolated[other.ID] = true
+		}
+	}
+	if s := b.managed; s != nil && s.host.Address == h.Address && s.host.Port == h.Port {
+		b.endFront()
+	}
+	for id, s := range b.parked {
+		if s.host.Address == h.Address && s.host.Port == h.Port {
+			b.endParked(id)
+		}
+	}
 	// A later conflict supersedes even an in-flight recheck of an already
 	// isolated host. Background tabs need not change the foreground epoch.
 	for _, other := range b.data.Hosts {
@@ -287,17 +313,18 @@ func (b *Backend) hostConflict(t *tab, err error, action string) bool {
 }
 
 type channel struct {
-	link *localLink
-	cmd  *exec.Cmd
-	dir  string
-	diag *limited
+	files *channelFiles
+	link  *localLink
+	cmd   *exec.Cmd
+	dir   string
+	diag  *limited
 }
 
 func (c *channel) cleanup() {
 	if c.link != nil {
 		c.link.stop()
 	}
-	os.RemoveAll(c.dir)
+	c.files.close()
 }
 func (c *channel) failure() error {
 	if c.link != nil && c.link.failed.Load() {
@@ -344,20 +371,21 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	if e != nil {
 		return nil, e
 	}
-	dir, e := os.MkdirTemp("", "YamiVPS-session-")
+	files, e := newChannelFiles()
 	if e != nil {
 		return nil, sshclient.ErrChannel
 	}
 	ok := false
 	defer func() {
 		if !ok {
-			os.RemoveAll(dir)
+			files.close()
 		}
 	}()
+	dir := files.dir.Name()
 	file := filepath.Join(dir, "identity.pub")
 	trust := filepath.Join(dir, "known_hosts")
 	alias := "yv-" + h.ID
-	if os.WriteFile(file, pub, 0600) != nil || os.WriteFile(trust, []byte(alias+" "+h.Pin+"\n"), 0600) != nil {
+	if files.add("identity.pub", pub) != nil || files.add("known_hosts", []byte(alias+" "+h.Pin+"\n")) != nil {
 		return nil, sshclient.ErrChannel
 	}
 	address, port := h.Address, h.Port
@@ -390,7 +418,7 @@ func newChannel(ctx context.Context, h saved, mode, query string, keys []ssh.Pub
 	diag := &limited{n: 8192}
 	cmd.Stderr = diag
 	ok = true
-	return &channel{cmd: cmd, dir: dir, diag: diag, link: link}, nil
+	return &channel{files: files, cmd: cmd, dir: dir, diag: diag, link: link}, nil
 }
 func dial(ctx context.Context, h saved, mode, query string) (*channel, error) {
 	if ctx.Err() != nil {

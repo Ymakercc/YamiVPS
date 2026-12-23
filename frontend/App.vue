@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,shallowRef,nextTick} from 'vue'
 import {Plus,Search,LockKeyhole,Settings,Minus,Square,X,ShieldCheck,ChevronRight,Star,Server,SquareTerminal,History,Fingerprint,KeyRound,Unplug,Ellipsis,Trash2,Pencil,Copy,ArrowRight,Check,ShieldAlert} from '@lucide/vue'
-import {buildLabel,currentBuild,hasRootAccount,legacyRootNotice,blank,bridge,native,routeName,type Report,commands,date,type Host,type State} from './types'
+import ManagementPanel from './ManagementPanel.vue'
+import {preview87,buildLabel,currentBuild,hasRootAccount,legacyRootNotice,blank,bridge,native,routeName,type Report,commands,date,type Host,type State} from './types'
 import Onboarding from './Onboarding.vue'
 import SafetyCenter from './SafetyCenter.vue'
 import Preferences from './Preferences.vue'
@@ -94,7 +95,7 @@ function recheck(key:string){
  const h=live.value,t=current.value;if(!h||!t)return
  act(async()=>{const v=await bridge().Recheck(h.ID,t.Token,key);if(state.value?.Current===h.ID&&current.value?.Token===t.Token)evidence.value=v})
 }
-const results=computed(()=>[...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['历史分析','事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','安全巡检','连接历史','设置'].map(label=>({id:label,label,act:()=>show(label==='添加服务器'?'接入向导':label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const results=computed(()=>[...managedCatalog.value.map(h=>({id:'managed-'+h.ID,label:h.Name+' · '+h.Address+' · 管理',act:()=>{close();void openManagement(h.ID)}})),...hosts.value.map(h=>({id:h.ID,label:h.Name+' · '+h.Address,act:()=>open(h)})),...commands.map(x=>({id:x[0],label:x[1],act:()=>quick(x[0])})),{id:'fleet',label:'全部主机 · 多机总览',act:()=>preview87?allHosts():goFleet()},{id:'memory-health',label:'内存健康诊断 · Swap / PSI / OOM',act:()=>quick('memory-health')},...['历史分析','事件中心','费用与到期','添加服务器','密钥管理','命令库','安全中心','连接诊断','接入帮助','安全巡检','连接历史','设置'].map(label=>({id:label,label,act:()=>label==='添加服务器'?addHost():show(label)}))].filter(x=>x.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 let generation=0,fetchID=0,applied=0,lastActivity=0
 const keyPending=ref(false)
 const inSetup=computed(()=>['接入向导','密钥管理'].includes(modal.value))
@@ -117,7 +118,59 @@ async function checkRoute(){
  }catch(e){if(id===probeID)error.value=String(e)}
  finally{if(id===probeID)runningCheck.value=false}
 }
+const management=ref(preview87)
+const managementPanel=ref<InstanceType<typeof ManagementPanel>>()
+const nav=computed(()=>managementPanel.value?.navigation)
+const managedCatalog=computed(()=>nav.value?.hosts??[])
+const homeActive=computed(()=>management.value&&nav.value?.home)
+const managedCurrent=computed(()=>managedCatalog.value.find(h=>h.ID===nav.value?.current))
+async function enterMonitoring(){
+ if(!management.value)return true
+ if(!await managementPanel.value?.park()||locked.value)return false
+ management.value=false
+ return true
+}
+async function monitorDetails(h:Host){
+ if(!preview87){selected.value=h.ID;return}
+ if(live.value?.ID===h.ID||busy.value||modal.value||!safeLeave())return
+ const id=live.value?.ID,t=current.value?.Token
+ if(id&&t)await act(()=>bridge().EnterFleet(id,t))
+ if(locked.value||live.value)return
+ management.value=true
+ await nextTick()
+ managementPanel.value?.viewMonitor(h)
+}
+function searchFirst(){
+ const h=shownManaged.value[0]
+ if(h)void openManagement(h.ID)
+ else if(visible.value[0]){if(preview87)void monitorDetails(visible.value[0]);else open(visible.value[0])}
+}
+function allHosts(){close();filter.value='';void openManagement()}
+function addHost(){close();if(preview87)void openManagement(undefined,true);else show('接入向导')}
+const shownManaged=computed(()=>managedCatalog.value.filter(h=>[h.Name,h.Group,h.Address].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
+async function showMonitoring(id?:string,connect=false){
+ if(locked.value)return
+ if(!id&&connect){show('接入向导');return}
+ management.value=false
+ await nextTick()
+ if(locked.value)return
+ const h=hosts.value.find(x=>x.ID===id)
+ if(h&&connect)fleetOpen(h)
+}
+async function openManagement(profileID?:string,add=false,connect=false){
+ if(busy.value||keyPending.value||modal.value||!safeLeave())return
+ const id=live.value?.ID,token=current.value?.Token
+ if(id&&token)await act(()=>bridge().EnterFleet(id,token))
+ if(!locked.value&&!live.value){
+  close();management.value=true
+  await nextTick()
+  if(add)managementPanel.value?.add()
+  else if(profileID&&connect)managementPanel.value?.connectByID(profileID)
+  else managementPanel.value?.openProfile(profileID)
+ }
+}
 function reset(){
+ management.value=preview87
  workspace.value?.leaveTerminal()
  keyPending.value=false;clearCheck()
  generation++;removal.value=undefined;fleet.value=undefined;views.clear();override.value=undefined;evidence.value='';state.value=undefined;selected.value='';filter.value='';modal.value='';error.value='';search.value='';fold.value=[]
@@ -215,8 +268,9 @@ async function finishSetup(h:Host,connect:boolean){
 }
 function save(){if(rootDraft.value)return;act(async()=>{const id=await bridge().Save({...draft.value,Port:Number(draft.value.Port)});if(locked.value)return;selected.value=id;close()})}
 function star(h:Host){act(()=>bridge().Save({...h,Favorite:!h.Favorite}))}
-function goFleet(){
+async function goFleet(){
  if(busy.value||keyPending.value||!safeLeave())return
+ if(management.value&&!await enterMonitoring())return
  const id=live.value?.ID,token=current.value?.Token
  close();selected.value=''
  if(id&&token)act(()=>bridge().EnterFleet(id,token))
@@ -249,9 +303,11 @@ async function measure(id:string,connection:number){
  catch(e){if(g===generation&&inFleet.value)error.value=String(e)}
  finally{if(g===generation&&inFleet.value)await refresh()}
 }
-function open(h:Host){
+async function open(h:Host){
  if(busy.value||atCapacity(h)||h.ID!==live.value?.ID&&!safeLeave())return
- close();selected.value=h.ID
+ close()
+ if(management.value&&!await enterMonitoring())return
+ selected.value=h.ID
  if(!state.value?.Trust[h.ID]||fleet.value?.Rows.some(r=>r.ID===h.ID&&r.Status==='身份异常')){
   show('核对主机指纹',h)
   act(async()=>{const v=await bridge().Inspect(h.ID);if(target.value.ID===h.ID)fingerprint.value=v})
@@ -266,7 +322,7 @@ function remove(){
  act(async()=>{await bridge().RemoveReviewed(target.value.ID,v.Revision);close()})
 }
 function disconnect(id:string){if(id===live.value?.ID&&!safeLeave())return;act(()=>bridge().Disconnect(id))}
-function active(id:string){if(id!==live.value?.ID&&!safeLeave())return;close();selected.value=id;act(()=>bridge().Select(id))}
+async function active(id:string){if(id!==live.value?.ID&&!safeLeave())return;close();if(management.value&&!await enterMonitoring())return;selected.value=id;act(()=>bridge().Select(id))}
 function navSelect(e:KeyboardEvent){
  if(keyPending.value||busy.value||document.querySelector('.shield-layer'))return
  if(e.key==='Escape')close()
@@ -306,34 +362,47 @@ onMounted(()=>{
   <details v-if="error"><summary>无法解锁或需要恢复配置</summary>
    <p>请在 Windows 设置中检查“账户 → 登录选项”，再重试 Windows Hello。</p>
    <p>能解锁时，请在“设置 → 备份与恢复”中选择本机当前 Windows 账户的加密备份。</p>
-   <p v-if="currentBuild">若仍无法解锁，请退出应用，保留 <code>%LOCALAPPDATA%\YamiVPS\Stable</code> 下的 Workspace、History 和 Backups。请勿用旧版文件覆盖这些目录。</p>
+   <p v-if="preview87">此版本只使用本机 Preview-M87 目录。请勿覆盖正式工作区。</p>
+   <p v-else-if="currentBuild">若仍无法解锁，请退出应用，保留 <code>%LOCALAPPDATA%\YamiVPS\Stable</code> 下的 Workspace、History 和 Backups。请勿用旧版文件覆盖这些目录。</p>
    <p v-else>若仍无法解锁，请退出应用，保留原工作区和备份，不要覆盖原文件。</p>
   </details>
  </div>
  <small><ShieldCheck/> 本机加密存储　·　{{buildLabel}} 本机测试版</small>
 </section>
-<template v-else>
+<template v-if="!locked">
 <div class="layout" :inert="!!modal" :class="[settings.Accent,{collapsed}]" :style="{'--side':settings.Side+'px'}">
  <aside v-show="!collapsed">
   <div class="sidehead">
-   <div class="input"><Search/><input v-model="filter" placeholder="搜索主机或分组" @keydown.enter="visible[0]&&open(visible[0])"></div>
-   <button class="primary" @click="show('接入向导')"><Plus/>添加服务器</button>
+   <div class="input"><Search/><input v-model="filter" aria-label="搜索所有主机" placeholder="搜索主机或分组" @keydown.enter="searchFirst" @keydown.esc="filter=''"></div>
+   <button class="primary" @click="addHost"><Plus/>添加服务器</button>
   </div>
-  <button class="fleetEntry" :aria-pressed="inFleet" @click="goFleet"><LayoutGrid/>全部主机<span class="grow"/>{{hosts.length}}</button>
+  <button v-if="preview87" class="fleetEntry" :aria-pressed="homeActive" @click="allHosts"><LayoutGrid/>全部主机<span class="grow"/>{{hosts.length+managedCatalog.length}}</button>
+  <button v-if="!preview87||hosts.length" class="fleetEntry" :aria-pressed="!management&&inFleet" @click="goFleet"><LayoutGrid/>{{preview87?'持续监控':'全部主机'}}<span class="grow"/>{{hosts.length}}</button>
   <button class="fleetEntry" aria-label="历史分析" @click="show('历史分析')"><ChartNoAxesCombined/>历史分析</button>
   <button class="fleetEntry" aria-label="打开费用清单" @click="show('费用与到期')"><Wallet/>费用与到期<span class="grow"/><small v-if="dueCount" style="color:#f3c371">{{dueCount}} 待核对</small></button>
   <div class="tree grow">
-   <section v-for="(group,j) in lists" :key="j+group.label">
+   <section v-if="shownManaged.length">
+    <div class="group managedGroup">管理主机 <small>{{shownManaged.length}}</small></div>
+    <div class="hostlist">
+     <button v-for="h in shownManaged" :key="'m'+h.ID" class="server managedRow"
+      :class="{selected:management&&nav?.selected===h.ID}" :title="h.User+'@'+h.Address+' · '+h.Port"
+      @click="$event.detail<2&&openManagement(h.ID)" @dblclick="!h.quick&&openManagement(h.ID,false,true)" @keydown.enter.prevent="openManagement(h.ID,false,true)">
+      <i class="dot" :class="{green:h.online,gold:h.blocked}"/><span class="grow ellipsis">{{h.Name}}<small>{{h.User}}@{{h.Address}}</small></span>
+      <span v-if="h.blocked" class="warn">隔离</span>
+     </button>
+    </div>
+   </section>
+   <section v-for="(group,j) in (preview87&&!hosts.length?[]:lists)" :key="j+group.label">
     <button class="group" @click="toggle(j+group.label)"><ChevronRight :class="{down:!fold.includes(j+group.label)}"/><Star v-if="j===0" class="gold"/><Server v-else/>{{group.label}}<small>{{group.items.length}}</small></button>
     <template v-if="!fold.includes(j+group.label)">
-     <div v-for="h in group.items" :key="h.ID" class="server" :class="{selected:(selected||live?.ID)===h.ID}" tabindex="0" @keydown.enter.self="open(h)" @click="selected=h.ID" @dblclick="open(h)" @contextmenu.prevent="show('服务器选项',h)">
+     <div v-for="h in group.items" :key="h.ID" class="server" :class="{selected:(management?nav?.monitor:(selected||live?.ID))===h.ID}" tabindex="0" @keydown.enter.self="open(h)" @click="$event.detail<2&&monitorDetails(h)" @dblclick="open(h)" @contextmenu.prevent="show('服务器选项',h)">
       <i class="dot" :class="{green:statusOf(h.ID)==='在线',gold:statusOf(h.ID)&&!['在线','未连接'].includes(statusOf(h.ID)!)}"></i>
       <div class="grow ellipsis">{{h.Name}}<small>{{h.Address}} · {{h.Port}}</small></div>
       <button class="icon" :title="'管理 '+h.Name" @click.stop="show('服务器选项',h)"><Ellipsis/></button>
      </div>
     </template>
    </section>
-   <p class="muted hint" v-if="!visible.length">{{filter?'没有匹配的主机':'添加后，双击主机即可连接。'}}</p>
+   <p class="muted hint" v-if="!visible.length&&!shownManaged.length">{{filter?'没有匹配的主机':'添加后，双击主机即可连接。'}}</p>
   </div>
   <nav class="links">
    <button @click="show('命令库')"><SquareTerminal/>命令库</button>
@@ -347,16 +416,27 @@ onMounted(()=>{
  <section class="main">
   <nav class="tabs">
    <button class="icon" :title="collapsed?'展开服务器栏':'折叠服务器栏'" @click="collapsed=!collapsed"><PanelLeft/></button>
-   <button v-if="collapsed" class="tab" :class="{active:inFleet}" @click="goFleet"><LayoutGrid/>全部主机</button>
+   <template v-if="preview87">
+    <button class="tab homeTab" :class="{active:homeActive}" @click="allHosts"><LayoutGrid/>首页</button>
+    <div class="tab" v-for="h in nav?.tabs" :key="'managed-'+h.ID" :class="{active:management&&nav?.selected===h.ID}">
+     <button role="tab" :disabled="nav?.busy" :aria-selected="management&&nav?.selected===h.ID" :title="h.title" @click="openManagement(h.ID)"><i class="dot" :class="{green:h.online}"/><span class="ellipsis">{{h.Name}}</span></button>
+     <button :aria-label="'关闭标签 '+h.Name" :disabled="nav?.busy" @click="managementPanel?.closeByID(h.ID)"><X :size="14"/></button>
+    </div>
+    <button v-if="hosts.length" class="tab" :class="{active:!management&&inFleet}" @click="goFleet">持续监控</button>
+   </template>
+   <button v-else-if="collapsed" class="tab" :class="{active:inFleet}" @click="goFleet"><LayoutGrid/>全部主机</button>
    <button v-else-if="!Object.keys(tabs).length" class="tab active" @click="goFleet"><Server/>服务器</button>
    <div class="tab" v-for="(_,id) in tabs" :key="id" :class="{active:state?.Current===id}">
     <button @click="active(String(id))"><i class="dot" :class="statusOf(String(id))==='在线'?'green':'gold'"></i>{{hosts.find(h=>h.ID===id)?.Name}}</button>
     <button title="断开并关闭" @click="inFleet?show('断开会话',hosts.find(h=>h.ID===id)):disconnect(String(id))"><X :size="14"/></button>
    </div>
-   <button class="icon" title="添加服务器" @click="show('接入向导')"><Plus/></button>
+   <button class="icon" title="添加服务器" :aria-label="preview87?'新建主机标签':'添加服务器'" @click="addHost"><Plus/></button>
   </nav>
+  <div v-if="preview87" id="managed-confirmation"></div>
+  <ManagementPanel v-if="preview87" v-show="management" ref="managementPanel" :visible="management" :covered="!!modal" :filter="filter" :monitors="hosts" :readings="fleet?.Rows||[]" :status="statusOf" @legacy="showMonitoring" @lock="lock"/>
+  <template v-if="!management">
   <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
-  <FleetOverview v-else-if="inFleet&&fleet" :fleet="fleet" :hosts="hosts" :trust="state?.Trust||{}" :busy="busy"
+  <FleetOverview v-else-if="inFleet&&fleet" :fleet="fleet" :monitor-only="preview87" :hosts="hosts" :trust="state?.Trust||{}" :busy="busy"
    @alerts="show('事件中心',$event)" @open="fleetOpen" @diagnose="show('连接诊断',$event)" @disconnect="show('断开会话',$event)" @measure="measure" @extend="extend"/>
   <div v-else class="empty">
    <div class="emptyinner">
@@ -364,15 +444,17 @@ onMounted(()=>{
     <h1>{{hosts.length?'选择一台服务器':'添加第一台服务器'}}</h1>
     <p>{{hosts.length?'双击左侧主机，或使用 Ctrl + K 快速查找。':'使用 SSH 密钥连接 Linux 主机，首次连接前会核对主机指纹。'}}</p>
     <button v-if="hosts.length" class="primary" @click="show('快速查找')"><Search/>查找服务器</button>
-    <button v-else class="primary" @click="show('接入向导')"><Plus/>开始接入</button>
+    <button v-else class="primary" @click="addHost"><Plus/>开始接入</button>
     <button v-if="!hosts.length" class="text" @click="show('接入帮助')">接入帮助</button>
     <button v-if="!hosts.length" class="text" @click="show('迁移旧版配置')">从旧版迁移</button>
     <button class="text" @click="show('密钥管理')"><KeyRound/>检查本机密钥</button>
    </div>
   </div>
+  </template>
  </section>
 </div>
-<footer><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?'全部主机':live?.Name||'本地工作区'}}<i/> {{buildLabel}} 本机测试版</footer>
+<footer v-if="management"><ShieldCheck/> Windows Hello 已验证 <i/> {{managedCurrent?managedCurrent.Name+' · 管理连接':'本地工作区'}}<span class="grow"/><i class="dot" :class="{green:nav?.connected}"/>管理连接 {{nav?.connected??0}} / 4 <i/> {{buildLabel}} 本机测试版</footer>
+<footer v-else><ShieldCheck/> Windows Hello 已验证 <i/> {{current?.Until?'临时管理':'默认只读'}} <i/> UTF-8 <span class="grow"></span><i class="dot" :class="{green:current?.Status==='在线'}"></i>{{inFleet?'监控 '+(fleet?.Rows.filter(r=>r.Fresh).length||0)+' 台':current?.Status||'未连接'}}<i/>{{inFleet?(preview87?'持续监控':'全部主机'):live?.Name||'本地工作区'}}<i/> {{buildLabel}} 本机测试版</footer>
 <div class="backdrop" v-if="modal" @mousedown.self="!busy&&!inSetup&&close()">
  <section class="dialog" :class="{perfDialog:modal==='历史分析',costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'||modal==='历史分析'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
@@ -518,10 +600,19 @@ onMounted(()=>{
 </template>
 
 <style scoped>
+.managedGroup{display:flex;align-items:center;padding:6px 9px}
+.managedRow{width:100%;text-align:left;padding:8px 10px;justify-content:flex-start}
+.managedRow small{display:block;font-size:11px;margin-top:3px}
+.tabs>.tab{flex-shrink:0}
+#managed-confirmation:empty{display:none}
+.homeTab{padding:5px 12px}
+.fleetEntry[aria-pressed="true"]{background:#282e40;color:#c8ceff}
+
 .lock.withHelp{grid-template-rows:1fr auto;min-height:0;overflow:auto;padding:16px 20px 20px;gap:12px}
 .withHelp .unlock{margin:0}
 .withHelp small{position:static}
 .unlock details{max-width:440px;margin:auto}
 .unlock details p{font-size:12px;text-align:left;max-width:none;margin:8px 0;overflow-wrap:anywhere}
 .unlock details code{color:var(--ink)}
+@media(max-width:1240px){.frame .find{position:static;transform:none;margin-left:18px;width:min(31vw,340px);min-width:0;overflow:hidden;white-space:nowrap}}
 </style>

@@ -1,0 +1,135 @@
+<script setup lang="ts">
+import {defineAsyncComponent,watch,computed,onBeforeUnmount,onMounted,ref} from 'vue'
+import {ArrowRight,RefreshCw,ShieldAlert,ShieldCheck,Unplug} from '@lucide/vue'
+import {type Sample} from './types'
+import Trend from './Trend.vue'
+import DeployDesk from './DeployDesk.vue'
+const deploy=ref<InstanceType<typeof DeployDesk>>()
+import SiteConfig from './SiteConfig.vue'
+const config=ref<InstanceType<typeof SiteConfig>>()
+import FileDesk from './FileDesk.vue'
+import OpsDesk from './OpsDesk.vue'
+import NetworkDesk from './NetworkDesk.vue'
+const network=ref<InstanceType<typeof NetworkDesk>>()
+const source=ref('services')
+const desk=(k:string)=>opsKind(k)||k==='network'||k==='logs'
+const ops=ref<InstanceType<typeof OpsDesk>>()
+const opsKind=(k:string)=>['services','process','docker'].includes(k)
+const failures=ref<number>(),partial=ref(false),failedOnly=ref(false)
+function serviceSummary(n:number,truncated:boolean){failures.value=n;partial.value=truncated}
+
+const ShellDesk=defineAsyncComponent(()=>import('./ShellDesk.vue'))
+const shellVisited=ref(false),shellCount=ref(0)
+import {api,type Host} from './managed'
+
+const props=defineProps<{remote:boolean,admin:boolean,hasSudo:boolean,localOnly:boolean,online:Host,token:string,until:number,visible:boolean,navigating:boolean}>()
+const emit=defineEmits<{disconnect:[],sample:[Sample],admin:[boolean]}>()
+const active=computed(()=>props.online.ID),token=computed(()=>props.token),until=computed(()=>props.until)
+const unavailable=computed(()=>props.admin?'':props.localOnly?'远程查看期间仅可浏览，请用本机标准版开启管理员模式':!props.hasSudo?'服务器缺少 sudo 或 Python 3':shellCount.value?'请先关闭交互终端':'')
+const area=ref<HTMLElement>(),now=ref(Date.now()),reading=ref(false),error=ref(''),busy=ref(false)
+const chart=ref<Sample[]>([]),sample=computed(()=>chart.value.at(-1))
+const tabs=computed(()=>[['overview','概览'],['shell','终端'],['files','文件目录'],['services','服务状态'],['process','进程'],['docker','Docker'],['logs','日志'],['network','网络与系统'],['disk','磁盘'],...(props.admin&&!props.remote&&!props.localOnly&&props.online.User!=='root'?[['deploy','Docker 部署'],['config','系统配置']]:[])])
+const fields=['CPU','Memory','Disk','Down'] as const
+const labels=['处理器','内存','根分区','下载']
+const pane=ref('overview'),fileDesk=ref<InstanceType<typeof FileDesk>>(),text=ref('')
+const remaining=computed(()=>{const seconds=Math.min(600,Math.max(0,Math.ceil((until.value-now.value)/1000)));return Math.floor(seconds/60)+' 分 '+seconds%60+' 秒'})
+function metric(n:number|undefined,net=false){
+ if(n===undefined||n<0)return '—'
+ return net?(n/1048576).toFixed(2)+' MB/s':n.toFixed(1)+'%'
+}
+
+let revision=0,timer=0,last=0,disposed=false
+const filesVisited=ref(false)
+const filters:Record<string,{query:string,filter:string,sort:string,selected:string}>={}
+function canLeave(){
+ if(reading.value||config.value&&!config.value.canLeave()||deploy.value&&!deploy.value.canLeave())return false
+ if(pane.value==='files' && fileDesk.value&&!fileDesk.value.canLeave())return false
+ return !ops.value || ops.value.canLeave()
+}
+async function ready(){
+ if(reading.value&&pane.value==='overview'){
+  await new Promise<void>(resolve=>{
+   const stop=watch(reading,()=>{stop();clearTimeout(limit);resolve()})
+   const limit=setTimeout(()=>{stop();resolve()},12500)
+  })
+ }
+ return !disposed&&canLeave()
+}
+defineExpose({ready,canLeave})
+async function read(kind:string,path='',failed=false){
+ const id=active.value,t=token.value,g=revision
+ if(!props.visible||!t||reading.value||disposed||config.value&&!config.value.canLeave()||deploy.value&&!deploy.value.canLeave())return
+ if(pane.value==='files'&&kind!=='files'&&fileDesk.value&&!fileDesk.value.canLeave())return
+ if(pane.value==='files'&&kind==='files'){void fileDesk.value?.refresh();return}
+ const inspector=ops.value||network.value
+ const switching=kind==='logs'&&['services','docker'].includes(path)&&path!==source.value
+ if(inspector&&kind===pane.value&&!switching){inspector.refresh();return}
+ if(ops.value&&!ops.value.canLeave())return
+ reading.value=true
+ if(inspector){
+  try{await inspector.leave()}catch{reading.value=false;error.value='未能关闭原页面，请断开后重新连接。';return}
+  if(disposed||revision!==g||token.value!==t)return
+ }
+ if(kind==='logs'&&switching)source.value=path
+ failedOnly.value=failed
+ error.value='';text.value='';pane.value=kind;last=Date.now();area.value?.scrollTo(0,0)
+ if(kind==='shell'){shellVisited.value=true;reading.value=false;return}
+ if(kind==='files')filesVisited.value=true
+ if(kind==='files'||kind==='deploy'||kind==='config'||desk(kind)){reading.value=false;return}
+ try{
+ const result=await api().Read(id,t,kind,path)
+ if(disposed||g!==revision||t!==token.value)return
+ if(result.Sample){chart.value=[...chart.value.slice(-59),result.Sample];emit('sample',result.Sample)}
+ text.value=result.Text??''
+ }catch(e){if(g===revision){error.value=String(e);if(kind==='overview')chart.value=[]}}
+ finally{if(g===revision)reading.value=false}
+}
+
+function poll(){
+ now.value=Date.now()
+ if(props.visible&&!props.navigating&&!error.value&&pane.value==='overview'&&!reading.value&&Date.now()-last>=3000)void read('overview')
+}
+watch(()=>props.visible,visible=>{
+ if(!visible){revision++;reading.value=false;error.value=''}
+ else poll()
+})
+onMounted(()=>{poll();timer=window.setInterval(poll,1000)})
+onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
+</script>
+<template>
+<main ref="area" :class="{fileMode:pane==='files'||pane==='shell'||desk(pane)}">
+  <section class="session">
+   <div class="target"><div class="bar"><div><small><strong class="sudo" v-if="admin">sudo · root　</strong>已连接　 /　{{online.SOCKS?'本机 SOCKS5':'直连'}}　 /　{{online.Method==='agent'?'Agent':'单次密码'}}</small><h1>{{online.User}}@{{online.Address}} · {{online.Port}}</h1></div>
+   <span class="grow"></span><span v-if="until" :class="{expiring:until-now<=60000}">剩余 {{remaining}}</span><span v-else-if="!admin" title="锁定工作区会结束此连接">锁定时断开</span>
+   <span v-if="online.User!=='root'" :title="unavailable||'仅当前主机。切换标签保留授权，断开或锁定后撤销。'">
+    <button :class="{elevated:admin}" :aria-pressed="admin" :disabled="!!unavailable||navigating" @click="emit('admin',!admin)"><ShieldCheck/>{{admin?'退出管理员模式':'管理员模式'}}</button>
+   </span><button :disabled="busy" @click="emit('disconnect')"><Unplug/>断开</button></div>
+   <p v-if="online.User==='root'" class="risk"><ShieldAlert/> root 高权限会话　此账户可以修改整台服务器。交互终端能执行任意命令，图形文件写入须另行验证。</p>
+   </div>
+   <nav><button v-for="[id,title] in tabs" :key="id" :class="{chosen:pane===id}" :title="remote&&(id==='shell'||admin&&id==='logs')?'远程只读期间此操作不可用':admin&&id==='shell'?'请先退出管理员模式，终端仅使用登录账户':''" :disabled="reading||((admin||remote)&&id==='shell')||(admin&&remote&&id==='logs')" @click="pane!==id&&read(id)">{{title}}<small v-if="id==='shell'&&shellCount"> {{shellCount}}</small></button><span class="grow"/><button v-if="pane!=='deploy'&&pane!=='config'&&pane!=='files'&&pane!=='shell'&&!desk(pane)" :disabled="reading" @click="read(pane)"><RefreshCw/>刷新</button></nav>
+   <p v-if="error" class="risk" role="alert">{{error}}</p>
+   <template v-if="pane==='overview'">
+    <div class="metrics"><article v-for="(k,i) in fields" :key="k"><small>{{labels[i]}}</small><strong>{{metric(sample?.[k],i===3)}}</strong><Trend v-if="chart.length>1" :values="chart" :fields="[k]" mini/><small v-else>正在建立趋势</small></article></div>
+    <article><h3>近期趋势　  <span class="cpu">处理器</span>　<span class="ram">内存</span></h3><Trend v-if="chart.length>1" :values="chart" :fields="['CPU','Memory']"/><p v-else>收到两次采样后显示趋势</p>
+    <p>{{sample?.System||'等待采样'}}　{{sample?'已运行 '+Math.floor(sample.Uptime/3600)+' 小时':''}}</p></article>
+    <button class="failure-card" @click="read('services','',true)" :disabled="reading"><ShieldAlert/>异常服务　{{failures===undefined?'点击检查':'上次检查 '+failures+' 项'+(partial?'（部分）':'')}} <ArrowRight/></button>
+    <p>{{admin&&remote?'临时只读。可浏览系统目录和服务状态，无法查看文件内容或更改服务器。':admin?'可浏览系统目录。切换主机保留授权，断开或锁定时撤销。':'文件管理操作需要单独授权。'}}{{shellCount?'后台终端已暂停输入。':'未开启终端。'}}断线后需手动重新连接。</p>
+   </template>
+   <DeployDesk v-if="visible&&pane==='deploy'&&admin&&!remote&&!localOnly&&online.User!=='root'" ref="deploy" :id="online.ID" :token="token" :key="token" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
+   <SiteConfig v-if="visible&&pane==='config'&&admin&&!remote&&!localOnly&&online.User!=='root'" ref="config" :id="online.ID" :token="token" :key="token" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
+   <FileDesk :principal="online.User+'@'+online.Address+' · '+online.Port" :remote="remote" :admin="admin" v-if="filesVisited" v-show="pane==='files'" :host="online.ID" :token="token" ref="fileDesk"/>
+   <NetworkDesk v-if="visible&&pane==='network'" ref="network" :key="token" :id="online.ID" :token="token" :port="online.Port" :host="online.User+'@'+online.Address"/>
+   <OpsDesk :remote="remote" :admin="admin" v-else-if="visible&&(opsKind(pane)||pane==='logs')" :memory="filters" ref="ops" :key="token+pane+source" :id="online.ID" :token="token" :kind="pane==='logs'?source:pane" :logs-only="pane==='logs'" :failed-only="failedOnly" @summary="serviceSummary" @source="read('logs',$event)"/>
+   <pre v-else-if="pane==='disk'">{{reading?'正在读取…':text}}</pre>
+   <ShellDesk v-if="shellVisited" v-show="pane==='shell'" :id="online.ID" :token="token" :visible="visible&&pane==='shell'" @count="shellCount=$event"/>
+  </section>
+</main>
+</template>
+<style scoped>
+@import './management-workspace.css';
+.bar{flex-wrap:wrap}
+.bar>div{min-width:0;overflow-wrap:anywhere}
+.bar .elevated{border-color:#b88e55;background:#31291e;color:#ffd899}
+.sudo{color:#ffd899;font-weight:600}
+.bar button{white-space:nowrap}
+</style>
