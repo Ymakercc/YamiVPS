@@ -6,15 +6,19 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $dir = (Get-Item -LiteralPath $Directory).FullName
 $manifest = Get-Content -LiteralPath (Join-Path $dir 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-$current=$manifest.action -ceq 'current'
-$version=if ($current) {'1.0.0.0'} else {'6.5.1.0'}
+$preview=$manifest.action -ceq 'preview'
+$current=$preview -or $manifest.action -ceq 'current'
+$version=if ($preview) {'0.8.8.2'} elseif ($current) {'1.0.0.0'} else {'6.5.1.0'}
 if ($manifest.channel -cne 'internal' -or $manifest.version -cne $version -or
     $manifest.platform -cne 'windows/amd64' -or $manifest.commit -cnotmatch '^[0-9a-f]{40}$' -or
-    $manifest.action -cnotin 'build','package','current') { throw 'Invalid internal build record' }
+    $manifest.action -cnotin 'build','package','current','preview') { throw 'Invalid internal build record' }
 $app = 'YamiVPS-M6.5.1.exe'
 $files = @($app,'M6.5.1-dependencies/inventory.csv','M6.5.1-dependencies/notices.txt')
 if ($manifest.action -eq 'package') { $files += 'YamiVPS-M6.5.1-Setup.exe' }
-if ($current) {
+if ($preview) {
+    $app='YamiVPS-M8.8.2.exe'
+    $files=@($app,'dependencies/inventory.csv','dependencies/notices.txt')
+} elseif ($current) {
     $app='YamiVPS.exe'
     $files=@($app,'YamiVPS-Setup.exe','dependencies/inventory.csv','dependencies/notices.txt')
 }
@@ -43,7 +47,7 @@ if ($current) {
     }
 }
 foreach ($file in $manifest.inputs.Keys) {
-    if (($file -cnotin $licenseInputs -and $file -cnotmatch '^(go\.(mod|sum)|(cmd|frontend|installer|internal|scripts)/[a-zA-Z0-9_./-]+|tests/ui-test\.cjs)$') -or
+    if (($file -cnotin $licenseInputs -and $file -cnotmatch '^(go\.(mod|sum)|(cmd|frontend|installer|internal|scripts)/[a-zA-Z0-9_./-]+|tests/(ui-test|management-ui|connection-ui)\.cjs)$') -or
         $file -match '(^|/)\.{1,2}(/|$)') { throw 'Unexpected input path' }
     if ((Get-FileHash -LiteralPath (Join-Path $root $file)).Hash -cne $manifest.inputs[$file]) { throw "Input mismatch $file" }
 }

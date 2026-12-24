@@ -1,0 +1,138 @@
+name: Code checks
+# Local fixtures only. No server, saved profile, signing key or repository secret is used.
+on:
+  push:
+    branches: ['handoff/**', 'dev/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+jobs:
+  linux:
+    name: Linux scripts and dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+      - name: Tracked paths and local Markdown links
+        run: python3 -I .github/check_docs.py
+      - name: Remote scripts as an unprivileged fixture user
+        run: |
+          set -euo pipefail
+          sudo useradd --create-home --user-group yvfixture
+          sudo install -d -o yvfixture -g yvfixture -m 700 /home/yvfixture/src
+          git archive HEAD cmd/yamivps/scripts tests | sudo -u yvfixture tar -x -C /home/yvfixture/src
+          for name in m82_files m84_ops m85_inspect m875_files m876_sites m88_deploy; do
+            echo "::group::$name"
+            sudo -u yvfixture -H env -C /home/yvfixture/src python3 -E -s -B "tests/$name.py"
+            echo '::endgroup::'
+          done
+      - name: npm advisories
+        if: ${{ !cancelled() }}
+        run: npm audit --prefix frontend --package-lock-only
+      - name: Go advisories for the Windows build
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # Analysis only. The placeholder satisfies the embedded frontend path.
+          mkdir -p cmd/yamivps/web/dist
+          echo '<!-- fixture -->' > cmd/yamivps/web/dist/index.html
+          GOFLAGS= go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" -tags production ./internal/... ./cmd/yamivps
+
+  windows:
+    name: Windows types, vet and tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VITE_YAMI_M73: '1'
+      VITE_YAMI_M87: '1'
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+      - name: Type check and build the preview frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm --prefix frontend run build
+          if (!(Test-Path frontend/dist/m87.txt)) { throw 'Missing preview marker' }
+          New-Item -ItemType Directory -Force cmd/yamivps/web | Out-Null
+          Copy-Item -LiteralPath frontend/dist -Destination cmd/yamivps/web -Recurse
+      - name: Vet
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          go mod verify
+          go vet -tags production ./internal/... ./cmd/yamivps
+      - name: Tests in a private temporary directory
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The runner sets an 8.3 short path. Workspace identity checks need the full one.
+          $env:TEMP = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+          $env:TMP = $env:TEMP
+          $env:TEMP = (& ./scripts/private-temp.ps1 -Prefix 'yamivps-').FullName
+          $env:TMP = $env:TEMP
+          $log = Join-Path $env:TEMP 'tests.txt'
+          go test -tags production -count=1 -v ./internal/... ./cmd/yamivps 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          # Skipped tests are listed on their own. They are never reported as passed.
+          $rows = Get-Content -LiteralPath $log
+          $skipped = @($rows | Where-Object { $_ -match '^\s*--- SKIP: ' })
+          $failed = @($rows | Where-Object { $_ -match '^\s*--- FAIL: ' })
+          $passed = @($rows | Where-Object { $_ -match '^\s*--- PASS: ' })
+          @("Passed $($passed.Count), failed $($failed.Count), skipped $($skipped.Count).", '', '```text') + $failed + $skipped + '```' |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          exit $code
+
+  preview:
+    name: Preview pipeline
+    # Builds and checks the unsigned preview, then discards it. Nothing is uploaded or released.
+    if: github.event_name == 'push'
+    needs: [linux, windows]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+      - name: Build, record and verify
+        shell: pwsh
+        run: |
+          $env:TEMP = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+          $env:TMP = $env:TEMP
+          ./scripts/pipeline.ps1 -Action preview

@@ -3,7 +3,7 @@ import {native} from './types'
 import {computed,ref,onMounted,onBeforeUnmount,nextTick,watch} from 'vue'
 import {Activity,Box,CircleAlert,Cog,FileText,History,RefreshCw,Search,ShieldCheck,X,LockKeyhole,ArrowLeft} from '@lucide/vue'
 type Row={Key:string,Target:string,Name:string,State:string,Policy:string,Health:string,Reason:string,CPU:number,Started:number,Memory:number,UID:string,Owner:string,Image:string,Ports:string,Detail:string,Actions:string[]|null,Allowed:boolean}
-type Review={Ticket:string,Name:string,Target:string,Label:string,Before:string,Effect:string,Until:number}
+type Review={Ticket:string,Name:string,Target:string,Label:string,Before:string,Effect:string,Until:number,Verify:boolean}
 type Receipt={ID:string,Code:string,After:string,Message:string}
 type Entry={Action:string,At:number,Result:string}
 type API={
@@ -129,7 +129,7 @@ function cancel(){
 function apply(){
  const v=review.value
  if(!v||left.value===0)return
- void work(admin?'请在本机确认管理员操作，随后将复查状态':'请核对原生窗口并验证，随后将复查状态',async ok=>{
+ void work(!v.Verify?'请在本机确认管理员操作，随后将复查状态':'请核对原生窗口并验证，随后将复查状态',async ok=>{
   let receipt:Receipt
   result.value=undefined
   try{receipt=await api().Apply(id,token,v.Ticket)}
@@ -209,7 +209,7 @@ defineExpose({canLeave,leave,refresh})
     <strong>{{review.Name}}</strong><code>{{review.Target}}</code>
     <p>当前　{{review.Before}}</p><p class="warning">{{review.Effect}}</p>
     <small>{{left?(admin?'请核对本次操作':left+' 秒内有效'):'预览已过期，请取消后重新核对'}}</small>
-    <div class="line"><button :disabled="!!working" @click="cancel"><ArrowLeft/>取消预览</button><button class="accent" :disabled="!!working||!left" @click="apply"><LockKeyhole/>{{admin?'核对并确认':'核对并验证'}}</button></div>
+    <div class="line"><button :disabled="!!working" @click="cancel"><ArrowLeft/>取消预览</button><button class="accent" :disabled="!!working||!left" @click="apply"><LockKeyhole/>{{review.Verify?'确认并验证 Windows Hello':'核对并确认'}}</button></div>
    </template>
    <template v-else-if="history">
     <h3>本机操作记录</h3>

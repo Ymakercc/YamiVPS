@@ -185,7 +185,7 @@ func (d *FileDesk) Deploy(id, token string, r DeployDraft) (DeployView, error) {
 	p.until = s.limitReview(b.now().Add(90 * time.Second))
 	out := DeployView{Summary: r.summary(), Ticket: randomID(), Hash: q.Hash, Until: p.until.UnixMilli()}
 	p.wire = q
-	p.review = FileReview{sudo: true, Ticket: out.Ticket, Op: q.Op, Path: "Docker Engine", New: out.Summary, Hash: q.Hash, Size: q.Size, Until: out.Until}
+	p.review = FileReview{sudo: true, Verify: true, Ticket: out.Ticket, Op: q.Op, Path: "Docker Engine", New: out.Summary, Hash: q.Hash, Size: q.Size, Until: out.Until}
 	s.filePlan = p
 	keep = true
 	return out, nil

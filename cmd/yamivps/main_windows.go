@@ -187,6 +187,18 @@ func makeWebProfile(temp, base string) (string, error) {
 	return "", storage.ErrPermissions
 }
 
+func previewNotice(message string) {
+	text, _ := windows.UTF16PtrFromString(message)
+	title, _ := windows.UTF16PtrFromString("YamiVPS · 启动检查")
+	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONWARNING)
+}
+func previewLockMessage(err error) string {
+	if err == errDesktopBusy {
+		return err.Error()
+	}
+	return "无法验证当前账户的启动锁。请检查本机目录权限和文件身份，工作区保持关闭。"
+}
+
 func main() {
 	if hardened != "1" {
 		fmt.Fprintln(os.Stderr, "Build with the desktop host policy")
@@ -224,10 +236,12 @@ func main() {
 		}
 		u, err := windows.GetCurrentProcessToken().GetTokenUser()
 		if err != nil {
+			previewNotice("无法确认当前 Windows 账户，工作区保持关闭。")
 			return
 		}
 		release, err := claimProfile(base, "YamiVPS.M87", u.User.Sid)
 		if err != nil {
+			previewNotice(previewLockMessage(err))
 			return
 		}
 		defer release()
@@ -236,6 +250,7 @@ func main() {
 		}
 		root, e = prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M87", "Workspace"))
 		if e != nil {
+			previewNotice("无法确认预览版数据目录的身份或权限。请检查当前账户与目录权限，原件已保留。")
 			return
 		}
 	}

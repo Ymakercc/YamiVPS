@@ -36,6 +36,7 @@ $env:TMP = $env:TEMP
 | --- | --- |
 | 前端类型检查、Go 测试、Vet | `./scripts/test.ps1` |
 | 增加 100% 与 150% 缩放离线界面测试 | `./scripts/test.ps1 -UI` |
+| 构建并核对未签名的 M8 预览版 | `./scripts/pipeline.ps1 -Action preview` |
 | 维护旧版 6.5.1 桌面程序 | `./scripts/build.ps1` |
 | 维护旧版 6.5.1 安装器 | `./scripts/package.ps1` |
 | 对照本地源码与产物清单 | `./scripts/verify.ps1 -Directory $dir` |

@@ -8,6 +8,7 @@ const props=defineProps<{monitors:Monitor[],readings:FleetRow[],visible:boolean,
 const emit=defineEmits<{legacy:[id?:string,connect?:boolean],lock:[]}>()
 const blank=():Profile=>({ID:'',Name:'',Group:'',User:'',Address:'',Port:22,Method:'password',Identity:'',ProxyPort:0,SOCKS:false})
 const draft=ref(blank()),hosts=ref<Host[]>([]),keys=ref<string[]>([]),root=ref(false),confirmRemove=ref(false)
+const label=ref({Name:'',Group:''})
 const opened=ref<string[]>([]),area=ref<HTMLElement>()
 const tabsOpen=computed(()=>opened.value.map(id=>hosts.value.find(h=>h.ID===id)).filter((h):h is Host=>!!h))
 function remember(id:string){
@@ -61,7 +62,7 @@ let initial=true,disposed=false,timer=0,seq=0,polling=false
 function select(h?:Host,fetchKeys=true){
  const p=blank()
  if(h)Object.assign(p,Object.fromEntries(Object.keys(p).map(k=>[k,h[k as keyof Profile]])))
- draft.value=h?p:{...unsaved.value};remember(p.ID);root.value=false;confirmRemove.value=false
+ draft.value=h?p:{...unsaved.value};label.value={Name:p.Name,Group:p.Group};remember(p.ID);root.value=false;confirmRemove.value=false
  screen.value='profile'
  if(fetchKeys&&draft.value.Method==='agent'&&!session(p.ID))void loadKeys()
 }
@@ -233,6 +234,18 @@ function submit(connect:boolean){
   if(props.visible&&!props.covered)await login(id,p.User==='root'&&opt)
  })
 }
+// Address, account and path stay fixed. The host verifies this again.
+function rename(){
+ const h=selected.value,next={Name:label.value.Name.trim(),Group:label.value.Group.trim()}
+ if(!h||!next.Name||next.Name===h.Name&&next.Group===h.Group)return
+ const p={...draft.value,...next}
+ void action(async()=>{
+  const id=await api().Save(p)
+  await sync()
+  if(!disposed&&draft.value.ID===id)select(hosts.value.find(x=>x.ID===id),false)
+  notice.value='已更新名称与分组。主机指纹和登录方式未变。'
+ })
+}
 function remove(){
  if(!confirmRemove.value){confirmRemove.value=true;return}
  void action(async()=>{const id=draft.value.ID;await api().Remove(id);opened.value=opened.value.filter(v=>v!==id);draft.value=blank();screen.value='home'})
@@ -300,6 +313,11 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
     <details class="access"><summary>连接详情与档案管理</summary>
      <p v-if="selected.Fingerprint">主机指纹　{{selected.Fingerprint}}</p>
      <p v-if="selected.Identity">登录公钥　{{selected.Identity}}</p>
+     <div class="extras">
+      <label>名称<input v-model="label.Name" :disabled="busy" maxlength="96" @keydown.enter.prevent="rename"></label>
+      <label>分组<input v-model="label.Group" :disabled="busy" maxlength="96" placeholder="可选" @keydown.enter.prevent="rename"></label>
+     </div>
+     <button type="button" :disabled="busy||!label.Name.trim()||label.Name.trim()===selected.Name&&label.Group.trim()===selected.Group" @click="rename">保存名称与分组</button>
      <button type="button" :disabled="busy" @click="remove">{{confirmRemove?'确认移除档案与指纹':'移除档案'}}</button>
     </details>
    </section>

@@ -236,7 +236,11 @@ func (m *Management) Save(p ManagedProfile) (string, error) {
 	if old != "" && i < 0 {
 		return "", stale
 	}
-	p.ID = randomID() // edits revoke all references to the previous generation
+	// Only labels can change below, so an edited profile keeps its identity,
+	// pin and local records. Everything else needs a new profile.
+	if old == "" {
+		p.ID = randomID()
+	}
 	if !p.valid() {
 		return "", errors.New("请检查名称、账户、端口与认证方式。高权限账户只接受小写 root")
 	}
@@ -262,9 +266,6 @@ func (m *Management) Save(p ManagedProfile) (string, error) {
 			return "", errors.New("身份或路径变化请新建独立档案")
 		}
 		h.Pin = prior.Pin
-		if b.isolated[old] {
-			b.isolated[p.ID] = true
-		}
 		b.data.Managed[i] = h
 	} else {
 		b.data.Managed = append(b.data.Managed, h)
@@ -479,6 +480,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 		return route.ErrHost
 	}
 	b.data.Managed[i].Pin = pin
+	b.adoptFileRecords(b.data.Managed[i], uid)
 	if e = b.audit(id, "管理登录", "身份已核对"); e != nil {
 		return e
 	}

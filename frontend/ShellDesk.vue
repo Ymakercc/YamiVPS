@@ -245,7 +245,7 @@ onBeforeUnmount(()=>{
   <div v-if="!panes.length" class="shell-empty">
    <TerminalSquare/>
    <h2>交互终端</h2>
-   <p>可用当前账户执行任意命令。终端与管理连接同时到期。<br>切换页面保留会话，切换主机将断开连接。</p>
+   <p>可用当前账户执行任意命令。终端与管理连接同时到期。<br>切换页面或主机时保留会话，返回后需重新点选终端才能输入。</p>
    <button :disabled="!view||opening" @click="open"><TerminalSquare/>核对并开启终端</button>
   </div>
   <div class="grid-shell" v-else :class="{split:panes.length===2}">

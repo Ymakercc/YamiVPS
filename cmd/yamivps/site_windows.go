@@ -207,7 +207,7 @@ func (d *FileDesk) Site(id, token string, r SiteDraft) (SiteView, error) {
 	out.Ticket = randomID()
 	out.Until = p.until.UnixMilli()
 	p.wire = q
-	p.review = FileReview{sudo: true, Ticket: out.Ticket, Op: r.Op, Path: out.Path, Version: q.Version, Hash: q.Hash, Size: q.Size, Until: out.Until, New: out.Diff, Quarantine: out.Backup, RecoveryID: r.Ref}
+	p.review = FileReview{sudo: true, Verify: true, Ticket: out.Ticket, Op: r.Op, Path: out.Path, Version: q.Version, Hash: q.Hash, Size: q.Size, Until: out.Until, New: out.Diff, Quarantine: out.Backup, RecoveryID: r.Ref}
 	s.filePlan = p
 	keep = true
 	return out, nil

@@ -117,8 +117,8 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $version=if ($M87) {'0.8.8.1'} elseif ($Current) {'1.0.0.0'} else {'6.5.1.0'}
-        $binary=Join-Path $build.FullName $(if ($RemotePreview) {'YamiVPS-M8.8.1-Remote.exe'} elseif ($M87) {'YamiVPS-M8.8.1.exe'} elseif ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
+        $version=if ($M87) {'0.8.8.2'} elseif ($Current) {'1.0.0.0'} else {'6.5.1.0'}
+        $binary=Join-Path $build.FullName $(if ($RemotePreview) {'YamiVPS-M8.8.2-Remote.exe'} elseif ($M87) {'YamiVPS-M8.8.2.exe'} elseif ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
         $defines=if ($M87) {'/define:CURRENT,PREVIEW87'} elseif ($Current) {'/define:CURRENT'} else {'/define:LEGACY'}
         $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $stamp=Join-Path $scratch.FullName 'stamp.exe'

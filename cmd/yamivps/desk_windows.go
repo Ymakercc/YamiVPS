@@ -40,6 +40,7 @@ type FileReview struct {
 	Quarantine                                string
 	Trash                                     []TrashItem
 	sudo                                      bool
+	Verify                                    bool
 	Ticket, Op, Path, Old, New, Version, Hash string
 	Size, Offset                              int
 	Until                                     int64
@@ -118,13 +119,36 @@ func validReceipts(records []fileReceipt) bool {
 	}
 	return true
 }
+
+// Display labels are not part of an identity. Renaming a profile must not
+// detach the rollback records of the same account on the same pinned host.
 func managedBinding(s *managedSession) string {
-	parts := []any{s.host, s.uid}
-	if s.admin != nil {
+	h := s.host
+	h.Name, h.Group = "", ""
+	return bindingOf(h, s.uid, s.admin != nil)
+}
+func bindingOf(h managedRecord, uid string, sudo bool) string {
+	parts := []any{h, uid}
+	if sudo {
 		parts = append(parts, "sudo")
 	}
 	v, _ := json.Marshal(parts)
 	return digest(v)
+}
+
+// M8.8.1 also hashed the labels. After the host and account were verified,
+// move matching records to the stable form. The caller holds the lock.
+func (b *Backend) adoptFileRecords(h managedRecord, uid string) {
+	plain := h
+	plain.Name, plain.Group = "", ""
+	for _, sudo := range []bool{false, true} {
+		old, now := bindingOf(h, uid, sudo), bindingOf(plain, uid, sudo)
+		for i := range b.data.FileRecords {
+			if b.data.FileRecords[i].Binding == old {
+				b.data.FileRecords[i].Binding = now
+			}
+		}
+	}
 }
 func safeManagedPath(name string) bool {
 	lower := strings.ToLower(name)
@@ -190,7 +214,7 @@ func confirmFileAction(ctx context.Context, h ManagedProfile, v FileReview, loca
 	} else if recoveryOp(v.Op) {
 		p.body += "\r\n恢复编号   " + v.RecoveryID + "\r\n隔离位置   " + v.Quarantine
 		p.label = "请核对完整路径和版本。仅限独占文件，请先停止其他写入。此操作需要 Windows Hello。"
-	} else if v.sudo {
+	} else if !v.Verify {
 		p.label = "请核对目标和内容摘要。仅确认本次管理员操作。"
 		p.action = "确认本次操作"
 	}
@@ -539,6 +563,7 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	out.Hash = q.Hash
 	out.Size = q.Size
 	out.Until = p.until.UnixMilli()
+	out.Verify = fileNeedsHello(q)
 	p.wire = q
 	p.review = out
 	s.filePlan = p
@@ -576,7 +601,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		b.busy = false
 		b.mu.Unlock()
 	}()
-	risk := deployWrite(p.wire.Op) || siteWrite(p.wire.Op) || recoveryOp(p.wire.Op) || pairOp(p.wire.Op) || p.wire.Stream
+	risk := guardedFile(p.wire)
 	if deployWrite(p.wire.Op) && (!p.wire.sudo || p.wire.Deployment == nil || p.review.New != p.wire.Deployment.summary()) {
 		return deployRejected
 	}
@@ -615,7 +640,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		if !live {
 			return focusExpired
 		}
-	} else if !p.review.sudo && (!focused() || !b.verify(approve) || approve.Err() != nil) {
+	} else if fileNeedsHello(p.wire) && (!focused() || !b.verify(approve) || approve.Err() != nil) {
 		return denied
 	}
 	q := p.wire

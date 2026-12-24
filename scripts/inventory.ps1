@@ -1,6 +1,7 @@
 # Called inside the disposable package stage after the desktop build.
-param([switch]$Current, [ValidatePattern('^[a-f0-9]{40}$')][string]$SourceCommit)
+param([switch]$Current, [switch]$Preview, [ValidatePattern('^[a-f0-9]{40}$')][string]$SourceCommit)
 $ErrorActionPreference='Stop'
+if ($Preview -and !$Current) { throw 'Preview requires -Current' }
 $dest=Join-Path (Resolve-Path 'build') $(if($Current){'dependencies'}else{'M6.5.1-dependencies'})
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $entries=[Collections.Generic.List[object]]::new()
@@ -26,7 +27,7 @@ if ($Current) {
     if ($LASTEXITCODE -or !$goRoot) { throw 'Go toolchain unavailable' }
     [void]$licenses.AppendLine('Go standard library').AppendLine((Get-Content -Raw -LiteralPath (Join-Path $goRoot 'LICENSE')))
 }
-$mods=go version -m $(if($Current){'build/YamiVPS.exe'}else{'build/YamiVPS-M6.5.1.exe'})
+$mods=go version -m $(if($Preview){'build/YamiVPS-M8.8.2.exe'}elseif($Current){'build/YamiVPS.exe'}else{'build/YamiVPS-M6.5.1.exe'})
 if($LASTEXITCODE){throw 'Cannot read build info'}
 foreach($row in $mods){
     if($row -notmatch '^\s+dep\s+(\S+)\s+(\S+)'){continue}

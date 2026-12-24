@@ -223,15 +223,18 @@ func TestAdminSyntheticCommit(t *testing.T) {
 				_, err = d.Apply(id, tok, v.Ticket)
 				rejectOp(t, err)
 			}
-			expected := 1
+			expected, verified := 1, count+1
 			if kind == "process" {
 				commit("term", "verified")
 			} else {
 				expected++
 				commit("allow", "allowed")
+				if f.hello.Load() != count {
+					t.Fatal("extra verification for a low-impact action")
+				}
 				commit("restart", "verified")
 			}
-			if approved != expected || count != f.hello.Load() {
+			if approved != expected || verified != f.hello.Load() {
 				t.Fatal("unexpected number of authorization prompts")
 			}
 		})

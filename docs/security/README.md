@@ -1,6 +1,6 @@
 # RC1 安全边界
 
-> 当前 M8.8.1 还需核对[连接与权限](../guides/m872.md)、[卷初始化](../guides/m88.md)及[中断测试范围](../development/M8.8.1-validation.md)。下方保留 RC1 的安全策略和验证入口。
+> 当前 M8.8.2 还需核对[连接与权限](../guides/m872.md)、[卷初始化](../guides/m88.md)及[中断测试范围](../development/M8.8.1-validation.md)。下方保留 RC1 的安全策略和验证入口。
 
 [安全反馈](../../SECURITY.md) · [数据与隐私](../../PRIVACY.md) · [文档目录](../README.md)
 

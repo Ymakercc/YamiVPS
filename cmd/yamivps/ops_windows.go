@@ -61,6 +61,7 @@ type OpList struct {
 }
 type OpReview struct {
 	sudo                                                      bool
+	Verify                                                    bool
 	Ticket, Kind, Name, Target, Action, Label, Before, Effect string
 	Until                                                     int64
 }
@@ -312,7 +313,7 @@ func confirmOperation(ctx context.Context, h ManagedProfile, r OpReview) bool {
 	}
 	body := h.summary() + "\r\n操作   " + label + "\r\n对象   " + r.Name + "\r\n标识   " + r.Target + "\r\n当前   " + r.Before + "\r\n影响   " + r.Effect
 	p := credentialPrompt{ctx: ctx, heading: label, details: true, body: body, label: "请滚动核对完整目标和影响。Windows Hello 仅授权本次操作，提交后不能撤回。", action: "核对并验证"}
-	if r.sudo {
+	if !opNeedsHello(r.sudo, r.Action) {
 		p.label = "请核对完整目标和影响。仅确认本次管理员操作。"
 		p.action = "确认本次操作"
 	}
@@ -451,7 +452,7 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	}
 	now := b.now()
 	until := s.limitReview(now.Add(90 * time.Second))
-	v = OpReview{sudo: q.sudo, Ticket: randomID(), Kind: kind, Name: row.Name, Target: row.Target, Action: action, Label: opLabels[action], Before: opBefore(kind, fresh), Effect: opEffect(kind, action), Until: until.UnixMilli()}
+	v = OpReview{sudo: q.sudo, Verify: opNeedsHello(q.sudo, action), Ticket: randomID(), Kind: kind, Name: row.Name, Target: row.Target, Action: action, Label: opLabels[action], Before: opBefore(kind, fresh), Effect: opEffect(kind, action), Until: until.UnixMilli()}
 	if v.sudo && action == "allow" {
 		v.Effect = "只允许本次管理员会话管理此对象。远端不会立即变更，每次变更仍需确认。"
 	}
@@ -675,7 +676,7 @@ func (d *OpsDesk) Apply(id, token, ticket string) (OpResult, error) {
 		b.busy = false
 		b.mu.Unlock()
 	}()
-	if !d.confirm(approve, s.host.ManagedProfile, r) || approve.Err() != nil || (!r.sudo && !b.verify(approve)) || approve.Err() != nil {
+	if !d.confirm(approve, s.host.ManagedProfile, r) || approve.Err() != nil || (opNeedsHello(r.sudo, r.Action) && !b.verify(approve)) || approve.Err() != nil {
 		return OpResult{}, denied
 	}
 	b.mu.Lock()

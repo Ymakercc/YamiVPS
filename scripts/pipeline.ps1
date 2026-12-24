@@ -1,7 +1,7 @@
 #Requires -Version 7.3
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('test','build','package','current')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('test','build','package','current','preview')][string]$Action,
     [switch]$Offline, [switch]$UI
 )
 $ErrorActionPreference = 'Stop'
@@ -11,7 +11,7 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Windows x64 require
 # Only source files from the index are eligible. Never copy a working profile or old dist.
 $root = Split-Path $PSScriptRoot
 $temp = & "$PSScriptRoot/private-temp.ps1" -Prefix 'yamivps-'
-$envNames = @('TEMP','TMP','VITE_YAMI_M73','GOOS','GOARCH','GOAMD64','GOWORK','GOFLAGS','CGO_ENABLED','GOTOOLCHAIN','GOPROXY',
+$envNames = @('TEMP','TMP','VITE_YAMI_M73','VITE_YAMI_M87','GOOS','GOARCH','GOAMD64','GOWORK','GOFLAGS','CGO_ENABLED','GOTOOLCHAIN','GOPROXY',
               'YAMI_SCALE','YAMI_LAB','YAMI_VERIFY_ROUTE','YAMI_WINDOWS_AGENT_LAB','YAMI_READ_AGENT')
 $previous = @{}
 foreach ($name in $envNames) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
@@ -34,8 +34,12 @@ try {
     $inputs = [ordered]@{}
     $untracked = git ls-files --others --exclude-standard -- frontend cmd internal scripts installer
     if ($untracked) { throw 'Untracked build input. Review and add intended source files to the index first.' }
-    $paths = git ls-files -- go.mod go.sum frontend cmd internal scripts installer tests/ui-test.cjs
-    if ($Action -eq 'current') {
+    # The preview shares the RC1 licence checks and host policy, never its channel or workspace.
+    $preview = $Action -eq 'preview'
+    $current = $preview -or $Action -eq 'current'
+    $uiTests = @(if ($preview) { 'tests/management-ui.cjs','tests/connection-ui.cjs' } else { 'tests/ui-test.cjs' })
+    $paths = git ls-files -- go.mod go.sum frontend cmd internal scripts installer @uiTests
+    if ($current) {
         $paths += @(git ls-files -- LICENSE NOTICE 'licenses/*.txt')
     }
     foreach ($path in $paths) {
@@ -50,8 +54,8 @@ try {
         $inputs[$path] = (Get-FileHash -LiteralPath $dest).Hash
     }
     Set-Location -LiteralPath $temp.FullName
-    $current = $Action -eq 'current'
-    if ($current) { $env:VITE_YAMI_M73='1' } else { $env:VITE_YAMI_M73=$null }
+    $env:VITE_YAMI_M73 = $(if ($current) { '1' })
+    $env:VITE_YAMI_M87 = $(if ($preview) { '1' })
     $tools = [ordered]@{go=(go version);node=(node --version);npm=(npm.cmd --version);pwsh=$PSVersionTable.PSVersion.ToString()}
     $options = @('ci','--prefix','frontend','--ignore-scripts','--no-audit','--no-fund')
     if ($Offline) { $options += '--offline' }
@@ -64,7 +68,9 @@ try {
     go mod verify
     go test -tags production -count=1 ./internal/... ./cmd/yamivps
     go vet -tags production ./internal/... ./cmd/yamivps
-    if ($UI) {
+    if ($UI -and $preview) {
+        foreach ($test in $uiTests) { node $test }
+    } elseif ($UI) {
         foreach ($scale in '1','1.5') {
             $env:YAMI_SCALE=$scale
             node tests/ui-test.cjs
@@ -72,14 +78,18 @@ try {
     }
     if ($Action -eq 'test') { return }
 
-    & ./scripts/host.ps1 -Desktop -Current:$current
+    & ./scripts/host.ps1 -Desktop -Current:$current -M87:$preview
     if ($Action -eq 'package') { & ./installer/build.ps1 }
-    & ./scripts/inventory.ps1 -Current:$current -SourceCommit $commit
+    & ./scripts/inventory.ps1 -Current:$current -Preview:$preview -SourceCommit $commit
     $app = 'YamiVPS-M6.5.1.exe'
     $outputs = @($app,'M6.5.1-dependencies/inventory.csv','M6.5.1-dependencies/notices.txt')
     if ($Action -eq 'package') { $outputs += 'YamiVPS-M6.5.1-Setup.exe' }
     $version='6.5.1.0'
-    if ($current) {
+    if ($preview) {
+        # Unsigned internal preview. It has no installer.
+        $version='0.8.8.2'
+        $outputs=@('YamiVPS-M8.8.2.exe','dependencies/inventory.csv','dependencies/notices.txt')
+    } elseif ($current) {
         $version='1.0.0.0'
         & ./installer/current/build.ps1
         $outputs=@('YamiVPS.exe','YamiVPS-Setup.exe','dependencies/inventory.csv','dependencies/notices.txt')

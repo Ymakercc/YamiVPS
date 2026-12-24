@@ -4,7 +4,7 @@ import {Copy,FolderInput,PenLine,Archive,ArchiveRestore,ArrowUp,ChevronRight,Fil
 type Row={Restriction?:string,Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 type Listing={Path:string,Rows:Row[]|null,Truncated:boolean}
 type Stored={RecoveryID:string,Name:string,Slot:string,Size:number,At:number}
-type Review={Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,CanRollback:boolean}
+type Review={Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,Verify:boolean,CanRollback:boolean}
 type Receipt={Detail?:string,RecoveryID?:string,ID:string,Op:string,At:number,State:string}
 type Ops=Arrange|'quarantine'|'restore'|'mkdir'|'preview'|'upload'|'resume'|'replace'|'rollback'|'download'
 const titles={copy:"复制文件",move:"移动文件",rename:"重命名文件",quarantine:'移入隔离区',restore:'恢复至原位置',mkdir:'新建目录',preview:'文本预览',upload:'上传新文件',resume:'继续上传',replace:'备份并替换',rollback:'从备份恢复',download:'下载副本'}
@@ -160,7 +160,7 @@ function propose(op:Ops,item?:Stored){
 function apply(){
  const p=plan.value
  if(!p||!seconds.value)return
- void run(props.admin&&!protectedPlan.value?'请在本机确认管理员操作':'请核对原生窗口并完成验证',async c=>{
+ void run(!p.Verify?'请在本机确认管理员操作':'请核对原生窗口并完成验证',async c=>{
   try{await api().Apply(...args(),p.Ticket)}
   catch(e){
    if(risk.value&&String(e).includes('结果待核对')){
@@ -231,7 +231,7 @@ defineExpose({refresh,canLeave})
    <div class="compare"><section><b>当前内容</b><pre>{{diff.previous||'（空）'}}</pre></section><section><b>确认后</b><pre>{{diff.next||'（空）'}}</pre></section></div>
   </template>
   <small v-if="plan.Op!=='mkdir'">SHA-256　{{plan.Hash}}</small>
-  <div class="tools82"><button :disabled="!!doing" @click="stop">返回</button><button :disabled="!!doing||!seconds" class="accent" @click="apply"><LockKeyhole/>{{protectedPlan?'确认并验证 Windows Hello':admin?'核对并确认':'核对并验证'}}</button></div>
+  <div class="tools82"><button :disabled="!!doing" @click="stop">返回</button><button :disabled="!!doing||!seconds" class="accent" @click="apply"><LockKeyhole/>{{plan.Verify?'确认并验证 Windows Hello':'核对并确认'}}</button></div>
  </section>
  <form v-else-if="arrange&&active" class="review arrange" @submit.prevent="previewPair">
   <h3>{{titles[arrange]}}</h3>
