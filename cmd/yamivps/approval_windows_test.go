@@ -58,7 +58,7 @@ func TestApprovalPolicy(t *testing.T) {
 			t.Errorf("daily write %+v", q)
 		}
 	}
-	for _, op := range []string{"quarantine", "restore", "bin", "move", "copy", "rename", "deployOne", "deployStack", "deployPull", "deployVolume", "siteEdit", "siteUndo", "", "future"} {
+	for _, op := range []string{"quarantine", "restore", "bin", "move", "copy", "rename", "deployOne", "deployStack", "deployPull", "deployVolume", "siteEdit", "siteUndo", "siteNew", "siteEnable", "siteDisable", "siteReload", "composeStart", "composeStop", "composeRestart", "composeUpdate", "", "future"} {
 		if !opNeedsHello(true, op) || !fileNeedsHello(fileWire{Op: op, sudo: true}) {
 			t.Errorf("not fail closed for %q", op)
 		}

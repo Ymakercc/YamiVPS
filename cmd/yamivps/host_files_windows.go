@@ -62,6 +62,7 @@ type hostReview struct {
 	Overwrites int      // existing files that are backed up and replaced
 	Names      []string // the first of those files
 	Binary     bool     // the versions cannot be compared as text
+	Note       string   // what the native window lists for a site or project
 }
 
 func (v FileReview) promptBody() string {
@@ -96,6 +97,12 @@ func hostOp(op string) bool {
 }
 func hostPath(p string) bool { return p != "/" && directoryPath(p) }
 
+// programPart returns a helper without its last statement, which starts it, so
+// that another helper can be appended.
+func programPart(source string) string {
+	return source[:strings.LastIndex(source, "\nif __name__ == \"__main__\":\n")]
+}
+
 // Records keep the kinds that earlier versions of this workspace can read.
 func recordOp(op string) string {
 	if op == "batch" {
@@ -104,8 +111,13 @@ func recordOp(op string) string {
 	return op
 }
 func (q fileWire) command() string {
-	if q.Wide {
+	switch {
+	case q.Wide:
 		return hostCommand
+	case siteOp(q.Op):
+		return siteCommand
+	case composeOp(q.Op):
+		return composeCommand
 	}
 	return fileCommand
 }
@@ -121,7 +133,7 @@ func (q fileWire) overwrites() bool {
 
 // These can copy a large file on the server before they reply.
 func (q fileWire) slow() bool {
-	return q.Op == "batch" || q.Wide && (q.Op == "upload" || q.Op == "resume" || q.Op == "rollback")
+	return siteWrite(q.Op) || composeWrite(q.Op) || q.Op == "batch" || q.Wide && (q.Op == "upload" || q.Op == "resume" || q.Op == "rollback")
 }
 
 // Bidirectional controls can make a line read differently from what it does.

@@ -50,8 +50,10 @@ func opRisk(action string) riskLevel {
 }
 func fileRisk(op string) riskLevel {
 	switch op {
-	case "mkdir", "upload", "resume", "download", "batch":
+	case "mkdir", "upload", "resume", "download", "batch", "siteReload", "composeStart":
 		return riskDaily
+	case "siteEdit", "siteUndo", "siteNew", "siteEnable", "siteDisable", "composeStop", "composeRestart":
+		return riskImpact
 	case "replace", "rollback", "quarantine", "restore", "move", "copy", "rename":
 		return riskImpact
 	}
@@ -61,6 +63,12 @@ func fileRisk(op string) riskLevel {
 // wireRisk also looks at where a file goes and what it replaces.
 func wireRisk(q fileWire) riskLevel {
 	level := fileRisk(q.Op)
+	if q.careful {
+		return riskHigh
+	}
+	if composeWrite(q.Op) || siteWrite(q.Op) {
+		return level
+	}
 	if level != riskDaily || q.Op == "download" {
 		return level
 	}
@@ -83,7 +91,7 @@ func opNeedsHello(sudo bool, action string) bool {
 
 // Operations that also require an unbroken foreground window.
 func guardedFile(q fileWire) bool {
-	return deployWrite(q.Op) || siteWrite(q.Op) || recoveryOp(q.Op) || pairOp(q.Op) || q.Stream
+	return deployWrite(q.Op) || siteWrite(q.Op) || composeWrite(q.Op) || recoveryOp(q.Op) || pairOp(q.Op) || q.Stream
 }
 func fileNeedsHello(q fileWire) bool {
 	if !q.sudo || guardedFile(q) || wireRisk(q) != riskDaily {
@@ -118,9 +126,9 @@ func (b *Backend) approveFile(s *managedSession, q fileWire) approval {
 	return approval{confirm: true, hello: fileNeedsHello(q)}
 }
 
-// A large upload or download is a background job in balanced mode.
+// In balanced mode these may continue while another window is in front.
 func (s *managedSession) guarded(q fileWire) bool {
-	return guardedFile(q) && !(s.relaxed && fileRisk(q.Op) == riskDaily)
+	return guardedFile(q) && !(s.relaxed && (fileRisk(q.Op) == riskDaily || siteWrite(q.Op) || composeWrite(q.Op)))
 }
 
 // Both clocks must agree, so neither sleep nor a clock change extends it.

@@ -64,7 +64,7 @@ func (e *recoveryUncertain) Error() string {
 // Commit replies are flat and small. Require exactly one outcome, known
 // fields and an echo of the per-attempt nonce (not the reusable part ID).
 func decodeCommit(raw []byte, q fileWire) (fileReply, error) {
-	if len(raw) > 2048 || !idPattern.MatchString(q.Attempt) {
+	if len(raw) > 8192 || !idPattern.MatchString(q.Attempt) {
 		return fileReply{}, uncertainFile
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -74,7 +74,7 @@ func decodeCommit(raw []byte, q fileWire) (fileReply, error) {
 	var result fileReply
 	var attempt, reason string
 	var refused bool
-	fields := map[string]any{"Attempt": &attempt, "Reason": &reason, "NotCommitted": &refused, "Error": &result.Error, "Partial": &result.Partial,
+	fields := map[string]any{"Attempt": &attempt, "Reason": &reason, "NotCommitted": &refused, "Message": &result.Message, "Error": &result.Error, "Partial": &result.Partial,
 		"Parent": &result.Parent, "Hash": &result.Hash, "Version": &result.Version, "Size": &result.Size}
 	seen := map[string]bool{}
 	for dec.More() {
@@ -112,11 +112,18 @@ func decodeCommit(raw []byte, q fileWire) (fileReply, error) {
 				return fileReply{}, uncertainFile
 			}
 		}
-		if result.Error == "reverted" && siteWrite(q.Op) && len(seen) == 4 && seen["NotCommitted"] && !refused && seen["Partial"] && !result.Partial {
-			return fileReply{}, siteReverted
+		if seen["Message"] {
+			msg := toolFault(result.Error, result.Message)
+			if !siteWrite(q.Op) && !composeWrite(q.Op) || msg == "" || len(seen) != 5 || !seen["NotCommitted"] || !seen["Partial"] || result.Partial {
+				return fileReply{}, uncertainFile
+			}
+			if refused {
+				return fileReply{}, &noFileCommit{msg}
+			}
+			return fileReply{}, &toolError{msg, toolState(result.Error)}
 		}
-		msg, known := numbers[result.Error]
-		if len(seen) != 4 || !refused || !seen["Partial"] || !known {
+		msg := refusal(q.Op, result.Error)
+		if len(seen) != 4 || !refused || !seen["Partial"] || msg == "" {
 			return fileReply{}, uncertainFile
 		}
 		if result.Partial && recoveryOp(q.Op) {

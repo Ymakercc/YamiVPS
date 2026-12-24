@@ -27,6 +27,7 @@ import (
 // Two independent handshakes, one loopback socket per handshake. This fixture
 // never forwards, runs a shell, looks up a name or contacts the system Agent.
 type managedFixture struct {
+	patient                                                 bool        // for helpers that take longer than a few seconds
 	swap                                                    atomic.Bool // later connections meet another host key
 	inputRead                                               chan int
 	beforeExec                                              func()
@@ -47,7 +48,7 @@ func mockKey(t *testing.T) ssh.Signer {
 func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(6 * time.Second))
-	if f.mode == "desk" || f.mode == "shell" {
+	if f.mode == "desk" || f.mode == "shell" || f.patient {
 		c.SetDeadline(time.Now().Add(90 * time.Second))
 	}
 	if f.mode == "proxy" || f.mode == "proxyReject" {
@@ -159,7 +160,7 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 					continue
 				}
 				out = "1\n"
-			case sudoPrefix + deployCommand, sudoPrefix + siteCommand, fileCommand, hostCommand, sudoPrefix + hostCommand, opCommand, inspectCommand, sudoPrefix + fileCommand, sudoPrefix + opCommand:
+			case sudoPrefix + deployCommand, sudoPrefix + siteCommand, sudoPrefix + composeCommand, composeCommand, fileCommand, hostCommand, sudoPrefix + hostCommand, opCommand, inspectCommand, sudoPrefix + fileCommand, sudoPrefix + opCommand:
 				privileged := strings.HasPrefix(q.Text, sudoPrefix)
 				if (privileged && f.mode != "admin") || (!privileged && f.mode != "desk") || f.fileRunner == nil {
 					req.Reply(false, nil)

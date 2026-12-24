@@ -211,12 +211,25 @@ func confirmFileAction(ctx context.Context, h ManagedProfile, v FileReview, loca
 		}
 		p.action = "核对并验证"
 	} else if siteWrite(v.Op) {
-		p.body += "\r\n" + v.New + "\r\n自动备份   " + v.Quarantine
-		if v.RecoveryID != "" {
-			p.body += "\r\n恢复来源   " + v.RecoveryID
+		p.body, p.label = h.summary()+"\r\n操作   "+label+v.Note, "会先用 nginx -t 检查整套配置，出错时自动恢复。重载之前，网站继续使用当前配置。"
+		if v.Op == "siteReload" {
+			p.label = "先检查整套配置，通过后重载。已有连接不会中断。"
 		}
-		p.label = "确认已暂停所有外部配置修改。只写入磁盘，不重载。请核对差异并完成 Windows Hello。"
-		p.action = "已暂停其他写入，验证"
+		p.action = "确认本次操作"
+		if v.Verify {
+			p.action = "核对并验证"
+		}
+		return p.show()
+	} else if composeWrite(v.Op) {
+		p.body, p.label = h.summary()+"\r\n操作   "+label+v.Note, "请核对项目和容器。操作期间相关服务会短暂中断，数据卷不会删除。"
+		if v.Op == "composeUpdate" {
+			p.label = "Compose 文件可以取得服务器的全部权限，请确认内容可信。有变化的容器会重建，数据卷不会删除，旧镜像不会自动恢复。"
+		}
+		p.action = "确认本次操作"
+		if v.Verify {
+			p.action = "核对并验证"
+		}
+		return p.show()
 	} else if pairOp(v.Op) || v.Size > transferLimit {
 		p.label = "请核对完整来源、目标和摘要。同名不覆盖，请停止其他写入。确认后需要 Windows Hello。"
 	} else if recoveryOp(v.Op) {
@@ -579,8 +592,8 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		return stale
 	}
 	q.Attempt = randomID()
-	if risk && !q.Stream {
-		return d.commitRecoveryLocked(s, job, id, token, serial, p, q, ctx, approve)
+	if risk && !q.Stream || siteWrite(q.Op) || composeWrite(q.Op) {
+		return d.commitRecoveryLocked(s, job, id, token, serial, p, q, ctx, approve, focused)
 	}
 	rec := fileReceipt{Attempt: q.Attempt, ID: q.ID, Binding: p.binding, Target: digest([]byte(q.Path)), Op: recordOp(q.Op), Hash: q.Hash, Parent: q.Parent, At: b.now().UnixMilli(), State: filePending}
 	if q.Op == "replace" || q.Op == "rollback" {

@@ -332,8 +332,8 @@ defineExpose({refresh,canLeave})
       <small v-else-if="r.State==='确认未提交'">原文件未移动，请检查隔离区是否有空槽。</small>
      </template>
      <template v-else-if="r.Op==='保存 Nginx 配置'||r.Op==='恢复 Nginx 配置'">
-      <small>本次备份编号　{{r.RecoveryID}}</small>
-      <small v-if="r.State==='结果未知'">请核对站点版本与备份编号，不要重复保存或重载。</small>
+      <small v-if="r.RecoveryID">本次备份编号　{{r.RecoveryID}}</small>
+      <small v-if="r.State==='结果未知'">请刷新站点并核对内容，不要重复提交。</small>
      </template>
      <small v-else-if="r.State==='结果未知'">请核对目标和临时文件，避免重复提交。</small><small v-else-if="r.State==='确认未提交'">目标未提交，临时文件可能保留。</small></article>
    </template>

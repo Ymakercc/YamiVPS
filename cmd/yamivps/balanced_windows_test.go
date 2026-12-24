@@ -33,7 +33,8 @@ func TestBalancedPolicy(t *testing.T) {
 	}
 	files := map[string]riskLevel{"mkdir": riskDaily, "upload": riskDaily, "resume": riskDaily, "download": riskDaily, "batch": riskDaily,
 		"replace": riskImpact, "rollback": riskImpact, "quarantine": riskImpact, "restore": riskImpact, "move": riskImpact, "copy": riskImpact, "rename": riskImpact,
-		"deployOne": riskHigh, "deployStack": riskHigh, "deployPull": riskHigh, "deployVolume": riskHigh, "siteEdit": riskHigh, "siteUndo": riskHigh, "": riskHigh, "future": riskHigh}
+		"deployOne": riskHigh, "deployStack": riskHigh, "deployPull": riskHigh, "deployVolume": riskHigh, "siteEdit": riskImpact, "siteUndo": riskImpact, "siteNew": riskImpact, "siteEnable": riskImpact, "siteDisable": riskImpact, "siteReload": riskDaily,
+		"composeStart": riskDaily, "composeStop": riskImpact, "composeRestart": riskImpact, "composeUpdate": riskHigh, "": riskHigh, "future": riskHigh}
 	for op := range fileKinds {
 		if _, ok := files[op]; !ok {
 			t.Errorf("unclassified file operation %q", op)
@@ -42,6 +43,10 @@ func TestBalancedPolicy(t *testing.T) {
 	for op, want := range files {
 		if fileRisk(op) != want {
 			t.Errorf("file operation %q", op)
+		}
+		// A container that can cut the connection is verified every time.
+		if composeOp(op) && wireRisk(fileWire{Op: op, sudo: true, careful: true}) != riskHigh {
+			t.Errorf("caution ignored for %q", op)
 		}
 	}
 	if riskHigh.require(true) != (approval{true, true}) || riskImpact.require(true) != (approval{true, false}) || riskImpact.require(false) != (approval{true, true}) || riskDaily.require(false) != (approval{}) {

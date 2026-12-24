@@ -1,0 +1,22 @@
+.tool{max-width:1180px;margin:8px auto;color:#e4e9f6;font-size:13px;overflow-wrap:anywhere}
+.tool h2,.tool h3{margin:4px 0;font-size:17px}.tool h3{font-size:15px}
+.tool p,.tool small{color:#aeb9cf;line-height:1.65}.tool small{display:block;margin:4px 0;font-size:12px}
+.actionbar,.tool h3,.tool label.check{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.actionbar{margin:8px 0}.actionbar i{flex:1}
+.sheet{display:grid;grid-template-columns:minmax(200px,27%) minmax(0,1fr);gap:14px}
+.sheet>*,.panel{border:1px solid #343b4a;border-radius:9px;background:#1b1f27;padding:16px;min-width:0}
+.list{padding:10px;max-height:calc(100vh - 330px);min-height:180px;overflow:auto}
+.list button{display:block;width:100%;text-align:left;margin-top:4px;background:transparent}
+.tool button{border-radius:6px;background:#292e3b;color:inherit;padding:7px 11px;font-size:13px}
+.tool button:disabled{opacity:.5}.tool button:hover:not(:disabled),.tool .selected{background:#333b5a}
+.tool button.primary{background:#96a0ff;color:#131a2b;font-weight:600}.tool button.primary:hover:not(:disabled){background:#b4baff}
+.tool svg{width:15px;height:15px;vertical-align:middle}
+.tool input,.tool select,.tool textarea{border-radius:6px;border:1px solid #3d465c;background:#12161e;color:inherit;padding:8px 10px;font:inherit;min-width:0}
+.tool textarea{width:100%;box-sizing:border-box;height:clamp(200px,calc(100vh - 520px),620px);font:12px/1.6 Consolas,monospace;resize:vertical;white-space:pre;overflow:auto}
+.tool code{display:block;margin:6px 0;color:#bdc9fa;font:12px/1.6 Consolas,monospace;user-select:text}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.form label{display:grid;gap:4px}
+.tool .good{color:#84dfbd}.tool .warn{color:#ffc691}
+.note{background:#242a36;padding:9px 12px;border-radius:6px;margin:8px 0}
+.tool table{width:100%;border-collapse:collapse;margin:8px 0}
+.tool th{color:#aebad0;font-weight:400}.tool th,.tool td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid #292f3b;vertical-align:top}
+@media(max-width:940px){.sheet{grid-template-columns:minmax(0,1fr)}.list{max-height:150px;min-height:0}}

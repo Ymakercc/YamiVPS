@@ -39,13 +39,19 @@ jobs:
           sudo useradd --create-home --user-group yvfixture
           sudo install -d -o yvfixture -g yvfixture -m 700 /home/yvfixture/src
           git archive HEAD cmd/yamivps/scripts tests | sudo -u yvfixture tar -x -C /home/yvfixture/src
-          for name in host_files m82_files m84_ops m85_inspect m875_files m876_sites m88_deploy; do
+          for name in host_files m82_files m84_ops m85_inspect m875_files m88_deploy; do
             echo "::group::$name"
             sudo -u yvfixture -H env -C /home/yvfixture/src python3 -E -s -B "tests/$name.py"
             echo '::endgroup::'
           done
           # The administrator rules need root, on this disposable machine only.
           sudo python3 -E -s -B tests/host_files.py
+          # A real Nginx and Docker with made-up sites and projects.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nginx-light
+          sudo systemctl stop nginx
+          sudo python3 -E -s -B tests/nginx_sites.py
+          sudo python3 -E -s -B tests/compose_projects.py
       - name: npm advisories
         if: ${{ !cancelled() }}
         run: npm audit --prefix frontend --package-lock-only

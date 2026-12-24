@@ -43,16 +43,26 @@ const path=require('node:path'),assert=require('node:assert/strict')
      },
      Site:async(id,t,r)=>{
       if(s.RemoteUntil||!s.Sessions.find(v=>v.ID===id)?.Admin||s.Token!==t)throw Error('blocked')
-      if(r.Op==='siteList')return {Names:['shop.conf','docs.conf','bad.conf']}
-      if(r.Name==='bad.conf')throw Error('配置语法超出范围')
-      const v={Remaining:123,Values:[8,60,45],Lines:[5,6,7],Path:'/etc/nginx/conf.d/'+r.Name,Version:'b'.repeat(64),Slot:'d'.repeat(32)}
-      if(r.Op==='siteRead')return v
-      const ticket='ticket'+ ++n
-      window.plan=ticket
-      return {...v,Hash:'a'.repeat(64),Size:194,NewLines:[5,6,7],NewValues:r.Op==='siteUndo'?[4,30,45]:[r.Body,r.Keepalive,r.Timeout],Backup:'/etc/nginx/conf.d/.yv-nginx/'+'f'.repeat(32)+'/before',Ticket:ticket,Until:Date.now()+90000}
+      const site=window.site??={Body:'server {\n    listen 80;\n    server_name shop.example;\n    client_max_body_size 8m;\n    keepalive_timeout 60s;\n}\n',Enabled:true}
+      const shop='/etc/nginx/sites-available/shop',api='/etc/nginx/conf.d/api.conf',at=Date.now()
+      const list={Sites:[{Path:shop,Link:'/etc/nginx/sites-enabled/shop',Enabled:site.Enabled,Loaded:site.Enabled,Fixed:false},{Path:api,Link:'',Enabled:true,Loaded:true,Fixed:false}],Broken:'',Running:true,Folder:'/etc/nginx/sites-available'}
+      if(r.Op==='siteList')return list
+      if(r.Op==='siteRead')return {Path:r.Path,Body:r.Path===shop?site.Body:'upstream app { server 127.0.0.1:3000; }\nserver {\n    listen 443 ssl;\n    location / { proxy_pass http://app; }\n}\nserver {\n    listen 80;\n}\n',Version:'v1',Locked:'',Copies:r.Path===shop?[{Slot:'c'.repeat(32),Size:80,At:at}]:[]}
+      window.lastSite=r;window.plan='site'+ ++n
+      return {Ticket:window.plan,Op:r.Op,Path:r.Path||'',Old:r.Op==='siteNew'?'':site.Body,New:r.Text||'server {\n    listen 80;\n}\n',Hash:'a'.repeat(64),Size:80,Until:at+90000,Verify:true}
+     },
+     Compose:async(id,t,r)=>{
+      if(s.RemoteUntil||s.Token!==t)throw Error('blocked')
+      const box=(Service,Image)=>({Name:'blog-'+Service+'-1',Service,State:'running',Health:Service==='db'?'healthy':'',Image,Ports:Service==='web'?'8080 → 80/tcp':'',Caution:'',Reason:''})
+      if(r.Op==='composeList')return {Projects:[{Name:'blog',Folder:'/srv/blog',Update:'',Reason:'',Caution:'',Actions:['composeStop','composeRestart'],Files:['/srv/blog/compose.yaml'],Env:['/srv/blog/.env'],Containers:[box('web','nginx:1.28'),box('db','postgres:16')]}]}
+      window.lastCompose=r;window.plan='compose'+ ++n
+      return {Ticket:window.plan,Op:r.Op,Path:'',Old:'',New:'',Hash:'a'.repeat(64),Size:0,Until:Date.now()+90000,Verify:true,Warnings:['TOKEN'],Left:['old'],
+       Steps:[{Service:'web',Image:'nginx:1.29',Before:'nginx:1.28',Change:'config',Build:false},{Service:'db',Image:'postgres:16',Before:'postgres:16',Change:'',Build:false}],Mounts:[['db','/var/lib/postgresql/data','blog_data','blog_other']]}
      },
      Cancel:async()=>{window.plan=null},
-     Apply:async(id,t,k)=>{if(!k||window.plan!==k)throw Error('expired');if(k.startsWith('deploy')&&window.lastDraft?.Op==='deployPull')window.prepared=true;window.plan=null}
+     Apply:async(id,t,k)=>{if(!k||window.plan!==k)throw Error('expired');if(k.startsWith('deploy')&&window.lastDraft?.Op==='deployPull')window.prepared=true
+      const r=window.lastSite;if(k.startsWith('site')){if(r.Op==='siteEdit')window.site.Body=r.Text;if(r.Op==='siteDisable')window.site.Enabled=false}
+      window.plan=null}
     },
     Management:{Status:async()=>structuredClone(s),
      Connect:async(id,root)=>{
@@ -129,11 +139,11 @@ const path=require('node:path'),assert=require('node:assert/strict')
   await live('A')
   assert.deepEqual(await calls(),['A','B','New'])
   assert.ok(await button('管理员模式').isDisabled())
-  assert.equal(await button('系统配置').count(),0)
+  assert.equal(await button('Nginx 站点').count(),0)
   assert.equal(await button('Docker 部署').count(),0)
   await page.evaluate(()=>window.localOnlyOff())
   await banner.waitFor({state:'hidden'})
-  assert.equal(await button('系统配置').count(),0)
+  assert.equal(await button('Nginx 站点').count(),0)
   assert.equal(await button('Docker 部署').count(),0)
   await button('管理员模式').click()
   await button('退出管理员模式').waitFor()
@@ -186,38 +196,75 @@ const path=require('node:path'),assert=require('node:assert/strict')
   await deploy.getByRole('checkbox').check()
   await button('确认并验证 Windows Hello').click()
   await deploy.getByText(/已初始化新卷/).waitFor()
-  await button('系统配置').click()
-  await button('bad.conf').click()
-  await page.getByText('配置语法超出范围').waitFor()
-  await button('shop.conf').click()
-  const body=page.getByLabel('请求体大小上限')
-  const preview=button('检查语法和差异')
-  await body.fill('1025')
-  assert.ok(await preview.isDisabled())
-  await body.fill('48')
-  await page.getByLabel('连接保持时间').fill('90')
-  const capture=async name=>{
-   assert.ok(await page.locator('.config').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
-   if(width===1400&&process.env.YAMI_UI_OUT)await page.screenshot({path:path.join(process.env.YAMI_UI_OUT,name+'.png')})
+  const capture=async (area,name)=>{
+   assert.ok(await page.locator(area).evaluate(e=>e.scrollWidth<=e.clientWidth+1),name+' overflows')
+   if(process.env.YAMI_UI_OUT)await page.screenshot({path:path.join(process.env.YAMI_UI_OUT,name+'-'+width+'.png')})
   }
-  await capture('config')
-  await preview.click()
   const submit=button('确认并验证 Windows Hello')
+  await button('Nginx 站点').click()
+  // Any syntax opens. A file with two sites has no form.
+  await button('api.conf').click()
+  const text=page.getByLabel('站点配置')
+  await text.waitFor()
+  assert.ok((await text.inputValue()).includes('proxy_pass'))
+  assert.equal(await page.getByLabel('上传大小上限').count(),0)
+  await button('shop').click()
+  const body=page.getByLabel('上传大小上限')
+  await page.waitForFunction(()=>document.querySelector('.config textarea')?.value.includes('shop.example'))
+  assert.equal(await body.inputValue(),'8')
+  await body.fill('4; }');await body.blur()
+  await page.getByText(/没有修改/).waitFor()
+  assert.equal(await body.inputValue(),'8')
+  await body.fill('48');await body.blur()
+  await page.getByLabel('连接保持时间').fill('');await page.getByLabel('连接保持时间').blur()
+  await page.getByLabel('上传超时').fill('90');await page.getByLabel('上传超时').blur()
+  const edited='server {\n    client_body_timeout 90s;\n    listen 80;\n    server_name shop.example;\n    client_max_body_size 48m;\n}\n'
+  assert.equal(await text.inputValue(),edited)
+  assert.ok(await button('api.conf').isDisabled())
+  await capture('.config','sites')
+  await button('查看差异').click()
   await submit.waitFor()
-  assert.ok(await submit.isDisabled())
-  await capture('config-diff')
+  await capture('.config','site-diff')
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
-  await preview.waitFor()
+  await button('查看差异').waitFor()
   assert.equal(await page.evaluate(()=>window.plan),null)
-  await preview.click()
-  await page.getByRole('checkbox',{name:/我已暂停/}).check()
+  assert.equal(await text.inputValue(),edited)
+  await button('查看差异').click()
   await submit.click()
-  await page.getByText(/已保存并核实文件/).waitFor()
-  await button('预览恢复').click()
-  await page.getByText(/恢复前核对/).waitFor()
-  await page.getByRole('checkbox',{name:/我已暂停/}).check()
+  await page.getByText(/重载后生效/).waitFor()
+  assert.equal(await page.evaluate(()=>window.lastSite.Text),edited)
+  await button('历史版本').click()
+  await button('恢复此版本').click()
   await submit.click()
-  await page.getByText(/已恢复并核实文件/).waitFor()
+  await page.getByText(/恢复历史版本已完成/).waitFor()
+  await button('停用').click()
+  await submit.click()
+  await button('启用').waitFor()
+  await button('重载 Nginx').click()
+  await submit.click()
+  await page.getByText(/已采用新配置/).waitFor()
+  await button('新建站点').click()
+  await page.getByLabel('域名').fill('api.example; }')
+  await page.getByLabel('本机服务端口').fill('3000')
+  assert.ok(await button('新建').isDisabled())
+  await page.getByLabel('域名').fill('api.example www.api.example')
+  await capture('.config','site-new')
+  await button('新建').click()
+  await submit.waitFor()
+  const made=await page.evaluate(()=>window.lastSite)
+  assert.equal(made.Path,'/etc/nginx/sites-available/api.example')
+  assert.ok(made.Text.includes('proxy_pass http://127.0.0.1:3000;'))
+  await button('返回').click()
+  await button('返回').click()
+  await button('Compose 项目').click()
+  await page.locator('.compose').getByText('postgres:16').waitFor()
+  await capture('.compose','projects')
+  await button('拉取镜像并更新').click()
+  await page.getByText('数据位置会变化').waitFor()
+  await capture('.compose','project-update')
+  assert.equal(await page.evaluate(()=>window.lastCompose.Pull),true)
+  await submit.click()
+  await page.getByText(/更新项目已完成/).waitFor()
   await button('概览').click()
   await live('A')
   assert.ok(!(await page.locator('.session:visible').innerText()).includes('剩余'))

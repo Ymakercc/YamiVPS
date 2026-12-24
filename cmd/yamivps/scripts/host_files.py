@@ -2,7 +2,8 @@
 
 One request per SSH exec: a JSON line on stdin, then raw bytes. The program is
 fixed. Names never become shell text or arguments. This file is the only place
-that decides which paths may be read or written.
+that decides which paths may be read or written. nginx_sites.py is appended to
+it, so both use the same rules and the same backups.
 """
 import base64
 import errno
@@ -721,11 +722,11 @@ def code_of(error):
     return "path"
 
 
-if __name__ == "__main__":
+def main(handle):
     req = {}
     try:
         req = json.loads(sys.stdin.buffer.readline(16384))
-        reply = run(req, sys.stdin.buffer)
+        reply = handle(req, sys.stdin.buffer)
     except Exception as exc:
         reply = {"Error": "unknown" if sent else code_of(exc), "Partial": kept}
         if not sent:
@@ -735,3 +736,7 @@ if __name__ == "__main__":
     if req.get("Commit") is True:
         reply["Attempt"] = req.get("Attempt")
     print(json.dumps(reply, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main(run)

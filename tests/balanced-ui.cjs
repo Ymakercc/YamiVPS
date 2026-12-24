@@ -53,8 +53,17 @@ const path=require('node:path'),assert=require('node:assert/strict')
    Apply:async(i,k)=>{need(k);log('apply');return {ID:'ab0123456789',Code:'verified',Message:'第二次已复查',After:''}},
    Cancel:async()=>{},Recent:async()=>[]
   },FileDesk:{
+   Site:async(i,k,r)=>{need(k);log('site',r.Op);const on=t.site!==false,at='/etc/nginx/conf.d/web.conf'+(on?'':'.disabled')
+    if(r.Op==='siteList')return {Sites:[{Path:at,Link:'',Enabled:on,Loaded:on,Fixed:false}],Broken:'',Running:true,Folder:'/etc/nginx/conf.d'}
+    if(r.Op==='siteRead')return {Path:r.Path,Body:'server {\n    listen 80;\n}\n',Version:'v',Locked:'',Copies:[]}
+    return file={...r,Ticket:'s',Old:'server {\n    listen 80;\n}\n',New:r.Text||'',Until:Date.now()+90000,Verify:false,Confirm:r.Op!=='siteReload'}},
+   Compose:async(i,k,r)=>{need(k);log('compose',r.Op)
+    if(r.Op==='composeCheck'){if(r.Text.includes('['))throw Error('第 1 行：语法不正确');return {Warnings:['TAG']}}
+    const up=t.up!==false
+    if(r.Op==='composeList')return {Projects:[{Name:'blog',Folder:'/srv/blog',Update:'',Reason:'',Caution:'',Actions:up?['composeStop','composeRestart']:['composeStart'],Files:['/srv/blog/compose.yaml'],Env:['/srv/blog/.env'],Containers:[{Name:'blog-web-1',Service:'web',State:up?'running':'exited',Health:'',Image:'nginx',Ports:'',Caution:'',Reason:''}]}]}
+    return file={...r,Ticket:'c',Until:Date.now()+90000,Verify:r.Op==='composeUpdate',Confirm:r.Op!=='composeStart',Steps:[{Service:'web',Image:'nginx',Before:'nginx',Change:'',Build:false}]}},
    Propose:async(i,k,r)=>{need(k);log('propose',r.Op);if(r.Op==='preview')return {...r,Old:'a\nb',Size:3,Version:'v',Hash:'h',Locked:r.Path.endsWith('sshd_config')?'SSH 配置在此仅供查看':''};if(r.Op==='folder')r={...r,Op:'batch',Files:3,Overwrites:1,Names:['site/a.css']};file={...r,Ticket:'f',Old:'a\nb',New:r.Text,Size:10,Offset:0,Until:Date.now()+90000,Hash:'h',Version:'v',Verify:false,Confirm:!['mkdir','upload','download'].includes(r.Op)};return file},
-   Apply:async(i,k)=>{need(k);log('commit',file.Op)},Cancel:async()=>{log('cancel')},Progress:async()=>-1,Recent:async()=>[]
+   Apply:async(i,k)=>{need(k);log('commit',file.Op);if(file.Op==='siteDisable')t.site=false;if(file.Op==='siteEnable')t.site=true;if(file.Op==='composeStop')t.up=false;if(file.Op==='composeStart')t.up=true},Cancel:async()=>{log('cancel')},Progress:async()=>-1,Recent:async()=>[]
   },ShellDesk:{
    Page:async(i,k,n,show)=>{need(k);if(n<=t.rev)throw Error('revision');t.rev=n;t.focus='';return t.view=show?'view'+n+k:''},
    Attach:async(i,k,v)=>{need(k);if(v!==t.view)throw Error('view');log('attach');if(!t.pane)return [];t.pane.at=0;return [{Key:'pty1',Name:'终端 1',Sent:t.pane.sent,Received:t.pane.received,Layout:t.pane.layout}]},
@@ -191,6 +200,49 @@ const path=require('node:path'),assert=require('node:assert/strict')
  assert.ok(!(await calls()).includes('commit replace'))
  await btn('核对并确认').click()
  await page.waitForFunction(()=>window.fixture.calls.includes('commit replace'))
+ // Compose works without administrator mode. A typing error stops before any review.
+ const has=(...c)=>page.waitForFunction(c=>c.every(v=>window.fixture.calls.includes(v)),c)
+ await clear()
+ await btn('Compose 项目').click()
+ await btn('全部停止').click()
+ await btn('全部启动').click()
+ await btn('全部停止').waitFor()
+ await has('commit composeStop','commit composeStart')
+ await btn('compose.yaml').click()
+ await page.getByLabel('文件内容').fill('services: [')
+ await btn('检查并查看差异').click()
+ await page.getByText('第 1 行：语法不正确').waitFor()
+ assert.ok(!(await calls()).includes('propose replace'))
+ await page.getByLabel('文件内容').fill('services: {}')
+ await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+ await btn('检查并查看差异').click()
+ await page.getByText(/没有值，会当作空白处理：TAG/).waitFor()
+ await btn('确认保存文件').click()
+ await page.getByText(/更新项目后生效/).waitFor()
+ await btn('关闭').click()
+ await btn('只应用配置').click()
+ await btn('确认并验证 Windows Hello').click()
+ await page.getByText(/更新项目已完成/).waitFor()
+ await fits()
+ // Sites need it. Only replacing text has a page of its own.
+ assert.equal(await btn('Nginx 站点').count(),0)
+ await btn('管理员模式').click()
+ await btn('Nginx 站点').click()
+ await btn('web.conf').click()
+ await btn('停用').click()
+ await btn('启用').click()
+ await btn('停用').waitFor()
+ await btn('重载 Nginx').click()
+ await has('commit siteDisable','commit siteEnable','commit siteReload')
+ await page.getByText(/已采用新配置/).waitFor()
+ await page.getByLabel('站点配置').fill('server {\n    listen 81;\n}\n')
+ await btn('查看差异').click()
+ await btn('确认保存站点').click()
+ await has('commit siteEdit')
+ await page.getByText(/保存站点已完成/).waitFor()
+ await fits()
+ await btn('退出管理员模式').click()
+ await btn('管理员模式').waitFor()
  // A dropped link is explained and the page stops asking for data.
  await page.evaluate(()=>{window.fixture.session.Recovering=true})
  await page.getByText(/正在自动重连/).waitFor()

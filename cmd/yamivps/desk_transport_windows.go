@@ -33,7 +33,9 @@ type fileWire struct {
 	Manifest, Count                                                   int          `json:",omitempty"`
 	Deployment                                                        *DeployDraft `json:",omitempty"`
 	ServerPort                                                        int          `json:",omitempty"`
-	Values                                                            []int        `json:",omitempty"`
+	Project                                                           string       `json:",omitempty"`
+	Pull                                                              bool         `json:",omitempty"`
+	careful                                                           bool         // a container here can cut the connection
 	Destination                                                       string       `json:",omitempty"`
 	Stream                                                            bool         `json:",omitempty"`
 	Binding                                                           string       `json:",omitempty"`
@@ -45,11 +47,10 @@ type fileWire struct {
 }
 type fileReply struct {
 	hostReply
+	siteReply
+	composeReply
+	Message                                    string // what Nginx or Compose said
 	Images, Volumes                            []string
-	Interrupted                                bool
-	Remaining                                  int
-	Sites                                      []string
-	Values, Lines, NewValues, NewLines         []int
 	Truncated                                  bool
 	Skipped                                    int
 	Slot                                       string
@@ -72,12 +73,11 @@ var numbers = map[string]string{
 	"deployCompose": "需要可用的系统 Docker Compose v2 才能检查此模板。",
 	"deployEngine":  "无法核验 Linux Docker Engine 28+、本机套接字或系统组件。",
 	"deployLimit":   "资源数量或响应超过安全上限，请在服务器上核对。",
-	"sitePending":   "上次配置回执不完整，请核对文件和恢复点。",
-	"siteUnsafe":    "请核对站点文件和目录的所有者、权限、扩展属性及挂载位置。当前环境不支持安全写入。",
-	"siteBusy":      "配置正被占用，请暂停其他写入后再试。",
-	"siteFull":      "站点或备份数量达到安全上限。请保留备份，暂停新增修改。",
-	"siteSame":      "配置没有变化。",
-	"siteSyntax":    "仅支持单个简单静态站点。配置语法、字段、数值或格式超出范围，未显示正文或提交修改。",
+	"siteMissing":   "没有找到 /usr/sbin/nginx。仅支持用系统软件包安装的 Nginx。",
+	"siteUnknown":   "站点列表里已没有这个文件，请刷新。",
+	"siteFixed":     "这个站点不是用标准方式启用的，请在终端中启用或停用。",
+	"siteStopped":   "Nginx 没有运行，请先在「服务状态」页启动。",
+	"siteFull":      "站点目录中的文件超过 512 个，请在终端中管理。",
 	"bin":           "隔离区异常或已满（含空槽，最多 128 项）。请检查隔离区，勿手动清空。",
 	"space":         "可用空间或文件节点不足，请检查磁盘和配额。",
 	"quota":         "存储配额不足，请检查当前账户的磁盘配额。",
@@ -111,9 +111,23 @@ var numbers = map[string]string{
 	"unsupported":   "需要支持安全文件操作的 Linux 和 Python 3.8 或更高版本",
 }
 
+// refusal explains why a helper did nothing.
+func refusal(op, code string) string {
+	if composeOp(op) {
+		if msg := composeReasons[code]; msg != "" {
+			return msg
+		}
+		return opReasons[code]
+	}
+	return numbers[code]
+}
+
 func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (fileReply, error) {
 	var r fileReply
 	if q.Stream && (q.Commit || q.Deliver || remoteBuild == "1" || remotePreviewActive()) || (recoveryOp(q.Op) || pairOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || len(raw) > 0 || q.Deliver || q.Op == "bin" && q.Commit) {
+		return r, remoteRestricted
+	}
+	if (siteOp(q.Op) || composeOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream) || siteOp(q.Op) && !q.sudo {
 		return r, remoteRestricted
 	}
 	program := q.command()
@@ -125,12 +139,6 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 			return r, remoteRestricted
 		}
 		program = deployCommand
-	}
-	if siteOp(q.Op) {
-		if !q.sudo || remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream || len(raw) > 0 || q.Commit && !siteWrite(q.Op) {
-			return r, remoteRestricted
-		}
-		program = siteCommand
 	}
 	if q.sudo {
 		if q.User != "root" || q.UID != "0" {
@@ -146,7 +154,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	if q.Op == "list" {
 		limit = 1 << 20
 	}
-	if q.Wide {
+	if q.Wide || siteOp(q.Op) || composeOp(q.Op) {
 		limit = 4 << 20
 	}
 	if q.Deliver {
@@ -198,8 +206,11 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	if q.Op == "bin" && r.Error == "" && r.Trash == nil {
 		return fileReply{}, errRead
 	}
+	if msg := toolFault(r.Error, r.Message); msg != "" {
+		return fileReply{}, errors.New(msg)
+	}
 	if r.Error != "" {
-		if msg, ok := numbers[r.Error]; ok {
+		if msg := refusal(q.Op, r.Error); msg != "" {
 			if r.Partial {
 				msg += "。临时文件可能保留，未自动重试"
 			}

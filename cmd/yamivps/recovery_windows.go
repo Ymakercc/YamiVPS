@@ -63,6 +63,22 @@ func fileLabel(op string) string {
 		return "保存 Nginx 配置"
 	case "siteUndo":
 		return "恢复 Nginx 配置"
+	case "siteNew":
+		return "新建 Nginx 站点"
+	case "siteEnable":
+		return "启用 Nginx 站点"
+	case "siteDisable":
+		return "停用 Nginx 站点"
+	case "siteReload":
+		return "重载 Nginx"
+	case "composeStart":
+		return "启动 Compose 项目"
+	case "composeStop":
+		return "停止 Compose 项目"
+	case "composeRestart":
+		return "重启 Compose 项目"
+	case "composeUpdate":
+		return "更新 Compose 项目"
 	case "copy":
 		return "复制文件"
 	case "move":
@@ -170,7 +186,7 @@ func recoveryEvents(rows []FileEvent, events []Event, id, binding string) []File
 
 // Called with b.mu held; releases it before network I/O. The first durable
 // receipt precedes dispatch, so losing the final reply never means success.
-func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, token string, serial uint64, p *pendingFile, q fileWire, ctx, approve context.Context) (outcome error) {
+func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, token string, serial uint64, p *pendingFile, q fileWire, ctx, approve context.Context, focused func() bool) (outcome error) {
 	defer func() {
 		if deployWrite(q.Op) && outcome == uncertainFile {
 			outcome = deployUnknown
@@ -178,11 +194,14 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, t
 		if siteWrite(q.Op) && outcome == uncertainFile {
 			outcome = siteUnknown
 		}
+		if composeWrite(q.Op) && outcome == uncertainFile {
+			outcome = composeUnknown
+		}
 	}()
 	b := d.b
 	live := func() bool {
 		return remoteBuild != "1" && !remotePreviewActive() && d.session(id, token) == s && s.fileSerial == serial &&
-			p.binding == managedBinding(s) && q.Binding == recoveryBinding(s) && p.live(b.now()) && approve.Err() == nil && p.focus.valid() && d.front()
+			p.binding == managedBinding(s) && q.Binding == recoveryBinding(s) && p.live(b.now()) && approve.Err() == nil && focused()
 	}
 	if !live() {
 		b.mu.Unlock()
@@ -193,9 +212,9 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, t
 		label = "整理 · " + q.Binding[:16] + " · " + fileLabel(q.Op) + " · " + q.Attempt
 	}
 	if siteWrite(q.Op) {
-		label = "配置 · " + q.Binding[:16] + " · " + fileLabel(q.Op) + " · " + q.Attempt + " · " + q.ID
+		label = "配置 · " + q.Binding[:16] + " · " + fileLabel(q.Op) + " · " + q.Attempt
 	}
-	if deployWrite(q.Op) {
+	if deployWrite(q.Op) || composeWrite(q.Op) {
 		label = "部署 · " + q.Binding[:16] + " · " + fileLabel(q.Op) + " · " + q.Attempt
 	}
 	client := s.client
@@ -204,7 +223,7 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, t
 	if err != nil {
 		return err
 	}
-	op, stop := transferContext(ctx, q.Op == "deployPull" || pairOp(q.Op) && q.Size > transferLimit)
+	op, stop := transferContext(ctx, q.Op == "deployPull" || q.slow() || pairOp(q.Op) && q.Size > transferLimit)
 	defer stop()
 	send, end := withDispatch(op, p.until, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.begins(s, job, live) })
 	defer end()
@@ -213,7 +232,7 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, t
 		err = stale
 	} else {
 		var result fileReply
-		result, err = d.run(send, client, q, nil)
+		result, err = d.run(send, client, q, p.body)
 		if err == nil && (result.Parent != q.Parent || result.Hash != q.Hash || result.Size != q.Size || !hexFile.MatchString(result.Version)) {
 			err = uncertainFile
 		}
@@ -225,8 +244,8 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, t
 	}
 	state := fileVerified
 	if err != nil {
-		if err == siteReverted && siteWrite(q.Op) {
-			state = "已自动回滚"
+		if fault, ok := err.(*toolError); ok {
+			state = fault.state
 		} else if _, known := err.(*noFileCommit); known || err == stale {
 			state = fileRefused
 		} else {

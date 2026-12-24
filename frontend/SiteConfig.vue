@@ -1,146 +1,145 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount,onMounted,ref} from 'vue'
-import {ShieldCheck,RefreshCw,History,ArrowRight,FileCheck2} from '@lucide/vue'
-const props=defineProps<{id:string,token:string,principal:string}>()
-type View={Names:string[],Slot:string,Values:number[],Lines:number[],NewLines:number[],NewValues:number[],Ticket:string,Version:string,Path:string,Backup:string,Size:number,Hash:string,Until:number,Interrupted:boolean,Remaining:number}
-const api=()=>(window as any).go.main.FileDesk
-const args=()=>[props.id,props.token]
-const meta=[
- {title:'请求体大小上限',key:'client_max_body_size',unit:'MiB',max:1024},
- {title:'连接保持时间',key:'keepalive_timeout',unit:'秒',max:300},
- {title:'请求体读取超时',key:'client_body_timeout',unit:'秒',max:300}
-]
-const names=ref<string[]>([]),selected=ref(''),view=ref<View>(),plan=ref<View>(),values=ref<number[]>([])
-const error=ref(''),notice=ref(''),busy=ref(''),confirmed=ref(false),undo=ref(false),now=ref(Date.now())
-const show=(i:number,x:number)=>x?x+' '+meta[i].unit:'继承上级'
-const dirty=computed(()=>view.value&&values.value.some((v,i)=>v!==view.value!.Values[i]))
-const valid=computed(()=>values.value.length===3&&values.value.every((v,i)=>Number.isInteger(v)&&v>=0&&v<=meta[i].max))
-const left=computed(()=>Math.max(0,Math.ceil(((plan.value?.Until||0)-now.value)/1000)))
-let disposed=false,timer=0
+import {computed,onMounted,ref} from 'vue'
+import {FileCheck2,History,Plus,Power,RefreshCw,RotateCcw,ShieldCheck} from '@lucide/vue'
+import {desk,size,useChange,type Copy,type Plan} from './change'
+import {domain,fields,readForm,template,writeField} from './siteForm'
+import TextDiff from './TextDiff.vue'
+const props=defineProps<{id:string,token:string,principal:string,relaxed?:boolean}>()
+type Row={Path:string,Link:string,Enabled:boolean,Loaded:boolean,Fixed:boolean}
+type View=Plan&{Sites:Row[]|null,Broken:string,Running:boolean,Folder:string,Body:string,Locked:string,Version:string,Copies:Copy[]|null}
+const {args,busy,error,notice,plan,left,run,show,abandon,apply,gone}=useChange<View>(props)
+const names:Record<string,string>={siteEdit:'保存站点',siteUndo:'恢复历史版本',siteNew:'新建站点',siteEnable:'启用站点',siteDisable:'停用站点',siteReload:'重载 Nginx'}
+const sites=ref<Row[]>([]),state=ref<View>(),selected=ref(''),view=ref<View>(),draft=ref(''),copies=ref(false),waiting=ref(false)
+const making=ref(false),kind=ref<'proxy'|'static'>('proxy'),host=ref(''),target=ref('')
+const row=computed(()=>sites.value.find(r=>r.Path===selected.value))
+const base=(p:string)=>p.slice(p.lastIndexOf('/')+1)
+const groups=computed(()=>[true,false].map(on=>({on,rows:sites.value.filter(r=>r.Enabled===on)})).filter(g=>g.rows.length))
+const text=computed(()=>draft.value.replace(/\r?\n/g,view.value?.Body.includes('\r\n')?'\r\n':'\n'))
+const dirty=computed(()=>!!view.value&&text.value!==view.value.Body)
+const form=computed(()=>view.value?.Locked?undefined:readForm(draft.value))
+const domains=computed(()=>host.value.trim().toLowerCase().split(/\s+/).filter(Boolean))
+const ready=computed(()=>domains.value.length>0&&domains.value.every(d=>domain.test(d))&&(kind.value==='proxy'?/^[1-9]\d{0,4}$/.test(target.value)&&+target.value<65536:/^\/[A-Za-z0-9._\/-]+$/.test(target.value)&&!target.value.includes('..')))
 function canLeave(){
- if(busy.value||plan.value||dirty.value){error.value='请先完成核对或放弃本次修改。';return false}
+ if(busy.value||plan.value||dirty.value||making.value){error.value='请先完成当前操作，或放弃修改。';return false}
  return true
 }
 defineExpose({canLeave})
-async function run(label:string,f:()=>Promise<void>){
- if(disposed||busy.value)return
- error.value='';notice.value='';busy.value=label
- try{await f()}catch(e){if(!disposed)error.value=String(e).replace(/^Error: ?/,'')}
- finally{busy.value=''}
+async function list(){
+ const v:View=await desk().Site(...args(),{Op:'siteList'})
+ if(!gone()){state.value=v;sites.value=v.Sites??[]}
 }
-function reset(){values.value=[...(view.value?.Values||[])];confirmed.value=false;error.value=''}
-async function read(name:string){
- selected.value=name;view.value=undefined;values.value=[]
- const item:View=await api().Site(...args(),{Op:'siteRead',Name:name})
- if(!disposed){view.value=item;reset()}
+async function read(path:string){
+ selected.value=path;view.value=undefined;copies.value=false
+ const v:View=await desk().Site(...args(),{Op:'siteRead',Path:path})
+ if(!gone()){view.value=v;draft.value=v.Body}
 }
-function load(){
- if(!canLeave())return
- void run('读取站点',async()=>{
-  view.value=undefined;selected.value='';names.value=[]
-  const list:View=await api().Site(...args(),{Op:'siteList'})
-  if(!disposed)names.value=list.Names||[]
+function refresh(){if(canLeave())void run('正在读取站点',async()=>{await list();if(row.value)await read(selected.value);else{selected.value='';view.value=undefined}})}
+function pick(path:string){if(canLeave())void run('正在读取 '+base(path),()=>read(path))}
+function edit(f:typeof fields[number],input:HTMLInputElement){
+ const value=input.value.trim()
+ error.value=''
+ if(!value||f.pattern.test(value)){draft.value=writeField(draft.value,f.key,value);return}
+ input.value=form.value?.values[f.key].value??''
+ error.value='「'+f.title+'」的内容不正确，没有修改。'
+}
+function create(){
+ if(!ready.value||!state.value)return
+ const path=state.value.Folder+'/'+domains.value[0].replace('*.','wildcard.')+(state.value.Folder.endsWith('conf.d')?'.conf':'')
+ propose({Op:'siteNew',Path:path,Text:template(kind.value,domains.value,target.value)})
+}
+function propose(req:{Op:string,Path?:string,Text?:string,Version?:string,Ref?:string}){
+ if(plan.value)return
+ void run('正在核对',async()=>{
+  const p:View=await desk().Site(...args(),req)
+  if(gone())return
+  show(p)
+  // Balanced mode keeps one page: the differences before a file is replaced.
+  if(props.relaxed&&!['siteEdit','siteUndo'].includes(req.Op))await commit(p)
  })
 }
-function pick(name:string){if(canLeave())void run('检查语法与文件权限',()=>read(name))}
-function preview(restore:boolean){
- const prev=view.value
- if(!prev||plan.value||!valid.value||(restore?(!prev.Slot||dirty.value):!dirty.value))return
- void run('核对版本与语法',async()=>{
-  const req=restore?{Op:'siteUndo',Ref:prev.Slot}:{Op:'siteEdit',Body:values.value[0],Keepalive:values.value[1],Timeout:values.value[2]}
-  const p:View=await api().Site(...args(),{...req,Name:selected.value,Version:prev.Version})
-  if(disposed)return
-  undo.value=restore;confirmed.value=false;now.value=Date.now();plan.value=p
- })
+async function commit(p:View){
+ await apply(p,names[p.Op])
+ if(gone())return
+ waiting.value=p.Op!=='siteReload'
+ making.value=false
+ const done=p.Op==='siteReload'?'Nginx 已采用新配置。':p.Op==='siteNew'&&!state.value?.Folder.endsWith('conf.d')?'站点已新建，启用后才会生效。':names[p.Op]+'已完成，配置检查通过。重载后生效。'
+ if(p.Op==='siteNew'&&!state.value?.Folder.endsWith('conf.d'))waiting.value=false
+ try{
+  const link=row.value?.Link
+  await list()
+  const next=p.Op==='siteReload'?selected.value:p.Path
+  const now=sites.value.find(r=>r.Path===next)??sites.value.find(r=>r.Path===next+'.disabled'||r.Path+'.disabled'===next)??sites.value.find(r=>!!link&&r.Link===link)
+  if(p.Op!=='siteReload'||!dirty.value){if(now)await read(now.Path);else{selected.value='';view.value=undefined}}
+ }catch{error.value='列表刷新失败，请手动刷新。不需要重复操作。'}
+ notice.value=done
 }
-function abandon(lost=false){
- if(!plan.value||busy.value)return
- plan.value=undefined;confirmed.value=false
- void run('撤销本次确认',async()=>{await api().Cancel(...args());if(lost)error.value='已离开前台，请重新检查差异。'})
-}
-function blur(){abandon(true)}
-function commit(){
- const p=plan.value
- if(!p||!left.value||!confirmed.value)return
- void run('请在本机核对目标并完成 Windows Hello',async()=>{
-  try{await api().Apply(...args(),p.Ticket)}
-  catch(e){view.value=undefined;throw Error(String(e).replace(/^Error: ?/,'')+' 请重新选择站点核对。本次预留备份编号 '+p.Backup.split('/').at(-2)+'。')}
-  finally{plan.value=undefined;confirmed.value=false}
-  if(disposed)return
-  notice.value=(undo.value?'已恢复并核实文件。':'已保存并核实文件。')+'尚未重载 Nginx。'
-  try{await read(selected.value)}catch{error.value='刷新失败，请重新读取。不要重复提交。'}
- })
-}
-onMounted(()=>{window.addEventListener('blur',blur);timer=window.setInterval(()=>now.value=Date.now(),500);load()})
-onBeforeUnmount(()=>{disposed=true;clearInterval(timer);window.removeEventListener('blur',blur);if(busy.value||plan.value)void api().Cancel(...args()).catch(()=>{})})
+onMounted(refresh)
 </script>
 <template>
-<section class="config">
- <div class="headline"><h2>Nginx 站点配置</h2><button :disabled="!!busy||!!plan||!!dirty" @click="load"><RefreshCw/>刷新站点</button></div>
- <p>只调整已有静态站点的三个字段。保存前自动备份，保存后不会重载或重启服务。</p>
- <p v-if="busy||notice" class="notice" role="status">{{busy||notice}}</p>
- <p v-if="error" role="alert" class="warn">{{error}}</p>
- <div class="sheet" v-if="!plan">
-  <aside><small>/etc/nginx/conf.d/</small>
-   <button v-for="item in names" :key="item" @click="pick(item)" :disabled="!!busy||!!dirty" :class="{selected:item===selected}">{{item}}</button>
-   <p v-if="!busy&&!names.length">暂无可选站点</p>
+<section class="tool config">
+ <div class="actionbar"><h2>Nginx 站点</h2><i/>
+  <button :disabled="!!busy||!!plan||dirty||making||!state" @click="making=true"><Plus/>新建站点</button>
+  <button :disabled="!!busy||!!plan||dirty" @click="refresh"><RefreshCw/>刷新站点</button>
+  <button :class="{primary:waiting}" :disabled="!!busy||!!plan||!state?.Running||!!state?.Broken" @click="propose({Op:'siteReload'})"><RotateCcw/>重载 Nginx</button>
+ </div>
+ <p v-if="busy||notice" class="note good" role="status">{{busy||notice}}</p>
+ <p v-if="error" role="alert" class="note warn">{{error}}</p>
+ <p v-if="state?.Broken" class="note warn">当前配置没有通过 Nginx 检查，修正前不能重载：{{state.Broken}}</p>
+ <p v-else-if="state&&!state.Running" class="note warn">Nginx 没有运行，请在「服务状态」页启动。</p>
+
+ <section v-if="plan" class="panel">
+  <h3><ShieldCheck/>{{names[plan.Op]}}</h3>
+  <small>{{principal}}　·　sudo → root</small><code v-if="plan.Path">{{plan.Path}}</code>
+  <TextDiff v-if="['siteEdit','siteUndo','siteNew'].includes(plan.Op)" :old="plan.Old" :next="plan.New"/>
+  <p v-if="plan.Op==='siteReload'">先检查整套配置，通过后重载。已有连接不会中断。</p>
+  <p v-else>先备份并写入，再检查整套配置，出错时自动恢复。检查只需片刻，如果 Nginx 恰好在这时重启，可能读到未通过检查的内容。重载前网站继续使用当前配置。</p>
+  <div class="actionbar"><i/><button :disabled="!!busy" @click="abandon()">返回</button>
+   <button class="primary" :disabled="!!busy||!left" @click="run('正在提交',()=>commit(plan!))">{{!left?'已过期，请返回重试':plan.Verify?'确认并验证 Windows Hello':'确认'+names[plan.Op]}}</button></div>
+ </section>
+
+ <form v-else-if="making" class="panel" @submit.prevent="create">
+  <h3>新建站点</h3>
+  <div class="actionbar"><button type="button" :class="{selected:kind==='proxy'}" :aria-pressed="kind==='proxy'" @click="kind='proxy';target=''">反向代理</button><button type="button" :class="{selected:kind==='static'}" :aria-pressed="kind==='static'" @click="kind='static';target=''">静态网站</button></div>
+  <div class="form">
+   <label>域名<input v-model="host" aria-label="域名" placeholder="example.com www.example.com" :disabled="!!busy" autocomplete="off" spellcheck="false"/></label>
+   <label v-if="kind==='proxy'">本机服务端口<input v-model="target" aria-label="本机服务端口" placeholder="3000" :disabled="!!busy" inputmode="numeric" autocomplete="off"/></label>
+   <label v-else>网站目录<input v-model="target" aria-label="网站目录" placeholder="/var/www/example" :disabled="!!busy" autocomplete="off" spellcheck="false"/></label>
+  </div>
+  <p>{{kind==='proxy'?'把域名的访问转发到服务器本机的服务，支持 WebSocket。':'直接提供目录中的网页，默认首页为 index.html。'}}使用 80 端口，不申请证书。新建后可以编辑全部内容。</p>
+  <div class="actionbar"><i/><button type="button" :disabled="!!busy" @click="making=false;error=''">返回</button><button type="submit" class="primary" :disabled="!!busy||!ready">新建</button></div>
+ </form>
+
+ <div class="sheet" v-else>
+  <aside class="list">
+   <template v-for="g in groups" :key="String(g.on)"><small>{{g.on?'已启用':'未启用'}}</small>
+    <button v-for="r in g.rows" :key="r.Path" :title="r.Path" :aria-label="base(r.Path)" :disabled="!!busy||dirty" :class="{selected:r.Path===selected}" @click="pick(r.Path)">{{base(r.Path)}}<small v-if="r.Enabled&&!r.Loaded&&!state?.Broken" class="warn">Nginx 没有读取此文件</small></button></template>
+   <p v-if="!busy&&!sites.length">{{state?'没有站点，可以新建一个。':'列表未加载'}}</p>
   </aside>
   <section v-if="view">
-   <h3>{{selected}}</h3>
-   <div class="field" v-for="(m,i) in meta" :key="m.key">
-    <div><b>{{m.title}}</b><small>{{m.key}} · {{view.Lines[i]?'第 '+view.Lines[i]+' 行':'继承上级'}}</small></div>
-    <label><input :aria-label="m.title" type="number" min="0" step="1" :max="m.max" v-model.number="values[i]" :disabled="!!busy"/>{{m.unit}}</label>
-   </div>
-   <p>大小范围 1–1024 MiB，时间范围 1–300 秒。填 0 会移除该项，使用上级设置。</p>
-   <p v-if="!valid" class="warn">请填写范围内的整数，不能留空。</p>
-   <p v-if="view.Interrupted" class="warn">上次保存回执不完整。请用原身份核实配置及恢复点，勿重复提交或重载。</p>
-   <p v-if="view.Remaining<=1" class="warn">备份空间已达保留上限，暂停新修改。请保留备份。</p>
-   <div class="buttons">
-    <button v-if="view.Slot" :disabled="!!busy||!!dirty||!view.Remaining" @click="preview(true)"><History/>预览恢复</button>
-    <button v-if="dirty" :disabled="!!busy" @click="reset">放弃修改</button>
-    <button class="primary" :disabled="!!busy||!valid||!dirty||view.Remaining<=1||view.Interrupted" @click="preview(false)"><FileCheck2/>检查语法和差异</button>
-   </div>
-   <small v-if="view.Slot">匹配的备份编号　{{view.Slot}}</small>
+   <div class="actionbar"><h3>{{base(selected)}}</h3><i/>
+    <button v-if="row&&!row.Fixed" :disabled="!!busy||dirty" @click="propose({Op:row.Enabled?'siteDisable':'siteEnable',Path:selected})"><Power/>{{row.Enabled?'停用':'启用'}}</button>
+    <button :disabled="!!busy||dirty" :aria-pressed="copies" @click="copies=!copies"><History/>历史版本</button></div>
+   <code>{{selected}}</code>
+   <p v-if="view.Locked" class="warn">{{view.Locked}}</p>
+   <template v-if="copies">
+    <p>保存和恢复前自动备份，最多保留 20 份，与文件管理共用。</p><p v-if="!view.Copies?.length">暂无历史版本。</p>
+    <div v-for="c in view.Copies??[]" :key="c.Slot" class="actionbar"><small>{{new Date(c.At).toLocaleString()}}　{{size(c.Size)}}</small><i/>
+     <button :disabled="!!busy||!!view.Locked" @click="propose({Op:'siteUndo',Path:selected,Version:view.Version,Ref:c.Slot})"><RotateCcw/>恢复此版本</button></div>
+   </template>
+   <template v-else>
+    <div class="form" v-if="form">
+     <label v-for="f in fields" :key="f.key">{{f.title}}<input :aria-label="f.title" :value="form.values[f.key].value" :disabled="!!busy" autocomplete="off" spellcheck="false" @change="edit(f,$event.target as HTMLInputElement)"/><small>{{f.hint}}</small></label>
+    </div>
+    <textarea v-model="draft" aria-label="站点配置" spellcheck="false" :readonly="!!view.Locked" :disabled="!!busy" maxlength="1048576"/>
+    <p v-if="row&&!row.Enabled">此站点未启用，保存时的检查不包含它，启用时会再次检查。</p>
+    <div class="actionbar"><i/><button v-if="dirty" :disabled="!!busy" @click="draft=view.Body;error=''">放弃修改</button>
+     <button class="primary" :disabled="!!busy||!dirty||!text||!!view.Locked" @click="propose({Op:'siteEdit',Path:selected,Version:view.Version,Text:text})"><FileCheck2/>查看差异</button></div>
+   </template>
   </section>
-  <section v-else><h3>选择一个站点</h3><p>支持单个 server 块和受限静态站点语法。含外部引用、代理、证书、注释或其他指令的文件不会打开。</p><p>这里不显示配置正文。字段检查只覆盖本站点，不能证明整套服务可用。</p></section>
+  <section v-else><h3>选择一个站点</h3><p>列出 conf.d、sites-available 和 sites-enabled 中的站点，任何写法都能打开。简单站点会同时显示表单。</p><p>保存时用 nginx -t 检查整套配置，出错自动恢复，并显示出错的行。</p></section>
  </div>
- <section v-else class="review">
-  <h3><ShieldCheck/>{{undo?'恢复前核对':'保存前核对'}} · 受限语法通过</h3>
-  <p>{{principal}}　·　sudo → root　·　{{plan.Size}} 字节</p>
-  <code>{{plan.Path}}</code>
-  <template v-for="(m,i) in meta" :key="m.key">
-   <div class="diff" v-if="plan.Values[i]!==plan.NewValues[i]">
-    <strong>{{m.key}}</strong>
-    <span>{{plan.Lines[i]?'第 '+plan.Lines[i]+' 行 · ':''}}{{show(i,plan.Values[i])}}</span><ArrowRight/>
-    <span>{{plan.NewLines[i]?'第 '+plan.NewLines[i]+' 行 · ':''}}{{show(i,plan.NewValues[i])}}</span>
-   </div>
-  </template>
-  <small>原版本　{{plan.Version}}</small><small>新内容 SHA-256　{{plan.Hash}}</small>
-  <small>本次备份编号　{{plan.Backup.split('/').at(-2)}}</small>
-  <small>保存当前版本到　{{plan.Backup}}</small><small v-if="undo">恢复来源　{{view?.Slot}}</small>
-  <p>仅检查受支持的站点语法。请在单独重载服务前检查全局配置。</p>
-  <label><input type="checkbox" v-model="confirmed" :disabled="!!busy"/>我已暂停外部部署和其他配置写入，确认独占维护该站点。</label>
-  <div class="buttons"><button :disabled="!!busy" @click="abandon()">返回</button>
-   <button class="primary" :disabled="!!busy||!confirmed||!left" @click="commit">{{left?'确认并验证 Windows Hello':'已过期，请重新预览'}}</button></div>
- </section>
 </section>
 </template>
 <style scoped>
-.config{max-width:1000px;margin:8px auto;color:#e4e9f6;font-size:13px;overflow-wrap:anywhere}
-.headline,.buttons,.field,button,h3,label{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-.headline,.field{justify-content:space-between}
-h2,h3{margin:4px 0;font-size:17px}h3{font-size:15px}
-p,small{color:#aeb9cf;line-height:1.65}small{display:block;margin:5px 0}code{display:block;user-select:text}
-.sheet{display:grid;grid-template-columns:minmax(162px,26%) 1fr;gap:14px}
-aside,.sheet>section,.review{border:1px solid #343b4a;border-radius:9px;background:#1b1f27;padding:18px;min-width:0}
-aside{padding:12px;max-height:420px;overflow:auto}aside button{width:100%;text-align:left;margin-top:4px;background:transparent}
-button,input[type=number]{border-radius:6px;background:#292e3b;color:inherit;padding:8px 12px}
-input[type=number]{width:84px;border:1px solid #3d465c;background:#12161e}
-button:disabled{opacity:.5}button:hover:not(:disabled),.selected{background:#333b5a}button.primary{background:#96a0ff;color:#131a2b}
-button.primary:hover:not(:disabled){background:#b4baff}
-svg{width:16px;height:16px}.buttons{justify-content:flex-end;margin:16px 0 4px}
-.field,.diff{padding:14px 0;border-bottom:1px solid #333a49}
-.diff{display:grid;grid-template-columns:2fr 1.4fr 22px 1.4fr;gap:6px}
-.diff span:first-of-type{color:#ffc19d}.diff span:last-child,.notice{color:#84dfbd}.warn{color:#ffc691}
-@media(max-width:940px){.sheet{grid-template-columns:1fr}aside{max-height:140px}.diff strong{grid-column:1/-1}.diff{grid-template-columns:1fr 20px 1fr}}
+@import './tool-desk.css';
 </style>

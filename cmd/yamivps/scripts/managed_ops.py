@@ -1,4 +1,7 @@
-"""Single fixed SSH request. Input is JSON, never shell text. Linux only."""
+"""Single fixed SSH request. Input is JSON, never shell text. Linux only.
+
+compose_projects.py is appended to this file and uses the same container rules.
+"""
 import hashlib
 import json
 import os
@@ -549,11 +552,15 @@ def execute(q):
     return dict(Result=outcome(row, after, action), Rows=[after])
 
 
-if __name__ == "__main__":
+def main(handle):
     try:
-        reply = execute(json.loads(sys.stdin.buffer.readline(4096)))
+        reply = handle(json.loads(sys.stdin.buffer.readline(4096)))
     except Exception as exc:
         reason = (str(exc) if isinstance(exc, Reject) else "missing" if isinstance(exc, FileNotFoundError)
                   else "denied" if isinstance(exc, PermissionError) else "unsupported")
         reply = dict(Error=reason, Result="unverified" if checked else "unknown" if started else "")
     print(json.dumps(reply, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main(execute)

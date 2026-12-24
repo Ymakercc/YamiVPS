@@ -123,7 +123,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);window.removeEventListen
     <header><strong>{{name&&r.Name?'yv-'+name+'-'+r.Name:'服务 '+(i+1)}}</strong><button v-if="rows.length>1" @click="rows.splice(i,1)"><X/>移除此项</button></header>
     <div class="pair"><label>服务名<input v-model.trim="r.Name" maxlength="24"/></label><label>服务器镜像<select v-model="r.Image"><option value="">选择镜像</option><option v-for="ref in images" :value="ref" :title="ref" :key="ref">{{short(ref)}}</option></select></label></div>
     <div class="ports"><label>服务器 TCP 端口<input v-model.trim="r.Host" maxlength="5" inputmode="numeric" placeholder="1024 – 65535"/></label><label>容器端口<input v-model.trim="r.Target" maxlength="5" inputmode="numeric" placeholder="例如 8080"/></label><label>数据卷 · /data<select v-model="r.Volume"><option value="">不挂载</option><option v-for="vol in volumes" :key="vol">{{vol}}</option></select></label></div>
-    <small>仅绑定 127.0.0.1。两个端口均留空则不发布，现有 Docker 页可能限制启停。</small>
+    <small>仅绑定 127.0.0.1。两个端口均留空则不发布，不影响启停。</small>
     <small v-if="r.Volume">独占挂载，不复制镜像内容。旧卷可能不可写，请勿使用初始化结果待核对的卷。</small>
    </article>
    <button v-if="stack" :disabled="rows.length>=4" @click="rows.push({...fresh(),Name:''})"><Plus/>添加服务</button>
