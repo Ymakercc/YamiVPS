@@ -60,6 +60,8 @@ go mod verify
 
 直接运行 Go 测试需要 `cmd/yamivps/web/dist` 内嵌资源。桌面构建脚本从 `frontend/dist` 单独暂存资源。输出为 `build/YamiVPS-M9.0.exe`。若还需临时远程只读版，执行 `./scripts/host.ps1 -Desktop -Current -M87 -RemotePreview`。脚本会执行锁定启动检查。检查 Wails 或宿主策略哈希失败时，请先核对锁定依赖及换行符，保留安全校验。
 
+在自己的电脑上试用时，双击 [test-preview.cmd](scripts/test-preview.cmd)。它把本分支下载到 `%LOCALAPPDATA%\YamiVPS-Test`，运行检查并构建测试版程序，结果保存在同目录的 `results`。它不打开已有工作区，也不结束正在运行的 YamiVPS。需要 Git、PowerShell 7、Go 和 Node.js。仓库为私有时，由 Git 提示登录 GitHub，脚本不保存凭据。
+
 已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对。加 `-UI` 会运行三套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
 
 预览版使用 `%LOCALAPPDATA%\YamiVPS\Preview-M90\Workspace` 和同系列单实例锁。不要覆盖 Stable、并行打开共用档案的旧预览版，或为了测试关闭他人的工作窗口。[RC1 安装包流程](docs/development/build.md)是另一个构建目标。
