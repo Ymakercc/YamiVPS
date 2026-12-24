@@ -15,6 +15,17 @@
 | 多机规划 | [需求](M6-Requirements.md) · [技术方案](M6-Technical-Design.md) · [安全验收](M6-Security-Acceptance.md) |
 | 监控与恢复 | [M6.1](M6.1.md) · [M6.2](M6.2.md) · [M6.3](M6.3.md) · [M6.4](M6.4.md) · [M6.5](M6.5.md) · [M6.5.1](M6.5.1.md) |
 
+## 旧版本的源码
+
+以下提交都在 main 的历史中，可以直接查看或检出。
+
+| 版本 | 提交 |
+| --- | --- |
+| M8.8.1 开发预览 | [`ff69dd9`](https://github.com/Ymakercc/YamiVPS/tree/ff69dd917f5c9dd10be22c9e9a95bbfa43e05c8a) |
+| 1.0 RC1 安全修订 | [`33bdfbd`](https://github.com/Ymakercc/YamiVPS/tree/33bdfbd9a198cbce2e9bdf7844ff19285d8a2b4b) |
+| 1.0 RC1 | [`9125923`](https://github.com/Ymakercc/YamiVPS/tree/9125923ca5b4c0fa520e647b768d8745dadda4ee) |
+| M6.5.1 | [`a827110`](https://github.com/Ymakercc/YamiVPS/tree/a8271107e93d72b6feb1f71b2d1065c95d792af3) |
+
 ## 早期原型
 
 下列资料保留在公开基线 `a827110`，按固定提交引用，可单独查看或下载。

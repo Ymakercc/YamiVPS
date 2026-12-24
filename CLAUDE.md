@@ -4,7 +4,7 @@
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 代码来源 | 从 [M8.8.1](https://github.com/Ymakercc/YamiVPS/commit/ff69dd917f5c9dd10be22c9e9a95bbfa43e05c8a) 接着开发，包含此前全部公开版本。最新代码在 main，旧版本用 `archive/` 开头的标签保存 |
+| 代码来源 | 从 [M8.8.1](https://github.com/Ymakercc/YamiVPS/commit/ff69dd917f5c9dd10be22c9e9a95bbfa43e05c8a) 接着开发，包含此前全部公开版本。最新代码在 main，旧版本的提交见[历史版本](docs/archive/README.md#旧版本的源码) |
 | 最新开发版 | M9.0，Windows 文件版本 0.9.0.0，未正式签名。预览通道仍为 87，工作区改为 Preview-M90 |
 | 本轮修复 | [均衡与严格两种安全模式](docs/guides/m90.md)、界面锁定、自动重连和终端保留，以及放宽后的[文件管理与容器启停](docs/guides/m90-files.md)。授权规则集中在 [approval_windows.go](cmd/yamivps/approval_windows.go)。详见[更新记录](CHANGELOG.md) |
 | 上次验证 | M9.0 首个测试版（`7513c8f`）已在真实 Windows 上构建并通过自动测试。之后的改动只在 Wine 中测试过，见[当前状态](README.md#当前状态)。M8.8.1 的[自动化与真实隔离 Docker 验收](docs/development/M8.8.1-validation.md)通过。尚未走完真人 Windows Hello 到隔离目标机的桌面全流程 |
