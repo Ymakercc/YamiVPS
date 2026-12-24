@@ -4,7 +4,7 @@ rem Everything stays in %LOCALAPPDATA%\YamiVPS-Test. Git handles the GitHub sign
 setlocal
 chcp 65001 >nul
 set "YV_REPO=https://github.com/Ymakercc/YamiVPS.git"
-set "YV_BRANCH=claude/project-thread-8fme1y"
+set "YV_BRANCH=claude/project-thread-4n4bnk"
 set "YV_SOURCE=%LOCALAPPDATA%\YamiVPS-Test\source"
 where git >nul 2>nul || (echo 缺少 Git。请运行 winget install Git.Git，然后重新打开本脚本。 & pause & exit /b 1)
 where pwsh >nul 2>nul || (echo 缺少 PowerShell 7。请运行 winget install Microsoft.PowerShell，然后重新打开本脚本。 & pause & exit /b 1)

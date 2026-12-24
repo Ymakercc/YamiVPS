@@ -9,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	fileops "github.com/Ymakercc/YamiVPS/internal/sftp"
-	"github.com/Ymakercc/YamiVPS/internal/storage"
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 )
@@ -28,6 +26,7 @@ type FileDesk struct {
 	front   func() bool
 	b       *Backend
 	pick    func(bool) (string, error)
+	many    func(folder bool) ([]string, error)
 	confirm func(context.Context, ManagedProfile, FileReview, string) bool
 	run     func(context.Context, *ssh.Client, fileWire, []byte) (fileReply, error)
 }
@@ -44,7 +43,7 @@ type FileReview struct {
 	Ticket, Op, Path, Old, New, Version, Hash string
 	Size, Offset                              int
 	Until                                     int64
-	CanRollback                               bool
+	hostReview
 }
 type fileReceipt struct {
 	Attempt                                                       string `json:",omitempty"`
@@ -66,6 +65,8 @@ type pendingFile struct {
 	body    []byte
 	until   time.Time
 	binding string
+	before  string      // digest of the content that a replacement backs up
+	batch   []localFile // sources of a multi-file upload, in manifest order
 }
 
 var hexFile = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -192,6 +193,13 @@ func confirmFileAction(ctx context.Context, h ManagedProfile, v FileReview, loca
 		body += "\r\n原版本   " + v.Version
 	}
 	p := credentialPrompt{ctx: ctx, heading: label, details: true, body: body, label: "核对完整目标和内容摘要。继续后需本人验证，仅批准一次。不会执行文件或重载服务。", action: "核对并验证"}
+	if v.wide {
+		p.body, p.label = body+v.promptBody(), v.promptLabel()
+		if !v.Verify {
+			p.action = "确认本次操作"
+		}
+		return p.show()
+	}
 	if deployWrite(v.Op) {
 		p.body = h.summary() + "\r\n" + v.New + "\r\n计划 SHA-256   " + v.Hash
 		p.label = "请向下滚动核对全部内容，确认来源可信并暂停其他部署。容器可联网并修改所挂载的数据。"
@@ -220,9 +228,6 @@ func confirmFileAction(ctx context.Context, h ManagedProfile, v FileReview, loca
 	}
 	if !v.Verify {
 		p.label = "请核对完整目标和内容摘要，并先停止其他写入。仅确认本次操作，同名目标不会覆盖。"
-		if v.Op == "replace" || v.Op == "rollback" {
-			p.label = "请核对目标和内容摘要。原版本会先备份，仅确认本次操作。"
-		}
 		p.action = "确认本次操作"
 	}
 	return p.show()
@@ -284,14 +289,20 @@ func (d *FileDesk) choose(directory bool) (string, error) {
 	if directory {
 		return rt.OpenDirectoryDialog(d.b.ui, rt.OpenDialogOptions{Title: "选择本机私有目录 · 新建 .download 副本，不覆盖"})
 	}
-	return rt.OpenFileDialog(d.b.ui, rt.OpenDialogOptions{Title: "选择上传文件 · 最多 1 GiB，禁止覆盖"})
+	return rt.OpenFileDialog(d.b.ui, rt.OpenDialogOptions{Title: "选择要续传的文件 · 最多 1 GiB"})
 }
 
 func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
-	pair := pairOp(r.Op)
-	if remoteBuild == "1" && (recoveryOp(r.Op) || pair) || remotePreviewActive() && r.Op != "preview" {
+	remote := remoteBuild == "1" || remotePreviewActive()
+	if remote && r.Op != "preview" {
 		return FileReview{}, remoteRestricted
 	}
+	if !remote && hostOp(r.Op) {
+		return d.proposeHost(id, token, r)
+	}
+	// What remains: the private YamiVPS folder's own tools (quarantine, copy,
+	// move, rename), and the narrow preview of a remote read-only build.
+	pair := pairOp(r.Op)
 	var out FileReview
 	b := d.b
 	b.mu.Lock()
@@ -329,12 +340,7 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	s.ops.leave()
 	s.shell.hide()
 	s.forgetFile()
-	edit := r.Op == "replace" || r.Op == "rollback"
-	writing := edit || r.Op == "mkdir" || r.Op == "upload" || r.Op == "resume"
-	if r.Path == "/" || len(r.Text) > textLimit || r.Op != "replace" && r.Text != "" ||
-		edit && !hexFile.MatchString(r.Version) || !edit && r.Version != "" ||
-		writing && !strings.Contains(r.Path+"/", "/YamiVPS/") || edit && !strings.Contains(r.Path, "/YamiVPS/") ||
-		r.Op != "preview" && !recoveryOp(r.Op) && !pair && fileKinds[r.Op] == "" {
+	if r.Path == "/" || r.Text != "" || r.Version != "" || r.Op != "preview" && !recoveryOp(r.Op) && !pair {
 		b.mu.Unlock()
 		return out, fileops.ErrUnsafePath
 	}
@@ -379,77 +385,13 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 		q.Binding = principal
 		q.Ref = r.Slot
 	}
-	switch r.Op {
-	case "upload", "resume":
-		name, e := d.choose(false)
-		if e != nil || name == "" || ctx.Err() != nil {
-			return out, fileops.ErrCancelled
-		}
-		q.Path = path.Join(r.Path, filepath.Base(name))
-		if !safeManagedPath(q.Path) || !fileops.Portable(filepath.Base(name)) {
-			return out, fileops.ErrUnsafePath
-		}
-		p.local = name
-		f, n, e := uploadHandle(name)
-		if e != nil {
-			return out, e
-		}
-		if n > transferLimit {
-			q.Stream = true
-			q.Size = n
-			q.Hash, e = scanUpload(ctx, f, n)
-		} else {
-			p.body, e = loadLocal(name)
-			q.Hash = digest(p.body)
-			q.Size = len(p.body)
-		}
-		f.Close()
-		if e != nil {
-			return out, e
-		}
-		if q.Stream && remoteBuild == "1" {
-			return out, remoteRestricted
-		}
-	case "replace":
-		if !plainText([]byte(r.Text)) {
-			return out, errors.New(numbers["binary"])
-		}
-		if strings.HasSuffix(strings.ToLower(r.Path), ".json") && !json.Valid([]byte(r.Text)) {
-			return out, errors.New(numbers["format"])
-		}
-		p.body = []byte(r.Text)
-	case "download":
-		if !fileops.Portable(path.Base(r.Path)) || !fileops.Portable(path.Base(r.Path)+".download") {
-			return out, fileops.ErrUnsafePath
-		}
-	}
 	b.mu.Lock()
 	if d.session(id, token) != s || s.fileSerial != serial || ctx.Err() != nil {
 		b.mu.Unlock()
 		return out, stale
 	}
-	last := d.previous(s, q.Path)
 	b.mu.Unlock()
-	if r.Op == "resume" {
-		if (last.Op != "upload" && last.Op != "resume") || last.State == "已核实" || last.Hash != q.Hash || !idPattern.MatchString(last.ID) {
-			return out, errors.New("找不到同一身份、目标和源内容的中断上传，请核对临时文件")
-		}
-		q.Parent = last.Parent
-		q.ID = last.ID
-	}
-	if r.Op == "rollback" {
-		if last.State != "已核实" || last.Version != r.Version || last.Before == "" || !idPattern.MatchString(last.ID) {
-			return out, fileops.ErrConflict
-		}
-		q.Ref = last.ID
-		q.Before = last.Before
-	}
-	// Never disclose the local upload digest before the one-time approval.
-	probe := q
-	if q.Op == "upload" || q.Op == "resume" {
-		probe.Hash = ""
-	}
-	v, e := d.run(ctx, client, probe, nil)
+	v, e := d.run(ctx, client, q, nil)
 	if e != nil {
 		return out, e
 	}
@@ -487,80 +429,20 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 		out.RecoveryID = recoveryID(q.Ref)
 		out.Quarantine = path.Join(path.Dir(q.Path), ".yv-quarantine", q.Ref, path.Base(q.Path))
 	}
-	if r.Op == "preview" || r.Op == "download" || r.Op == "replace" || r.Op == "rollback" {
-		if v.Size < 0 || v.Size > fileops.MaxTransfer || (r.Op != "download" && v.Size > textLimit) || !hexFile.MatchString(v.Hash) ||
-			r.Op == "download" && len(v.Body) != 0 || r.Op != "download" && (len(v.Body) != v.Size || digest(v.Body) != v.Hash) ||
-			!hexFile.MatchString(v.Version) || r.Version != "" && r.Version != v.Version {
+	if r.Op == "preview" {
+		if v.Size < 0 || v.Size > textLimit || !hexFile.MatchString(v.Hash) || len(v.Body) != v.Size || digest(v.Body) != v.Hash || !hexFile.MatchString(v.Version) {
 			return FileReview{}, fileops.ErrConflict
 		}
-		q.Version = v.Version
-		if r.Op != "download" {
-			if !plainText(v.Body) {
-				return FileReview{}, errors.New(numbers["binary"])
-			}
-			out.Old = string(v.Body)
+		if !plainText(v.Body) {
+			return FileReview{}, errors.New(numbers["binary"])
 		}
-		if r.Op == "preview" {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if d.session(id, token) != s || s.fileSerial != serial || ctx.Err() != nil {
-				return FileReview{}, stale
-			}
-			out.CanRollback = last.State == "已核实" && last.Version == v.Version && last.Before != ""
-			out.Hash = v.Hash
-			out.Size = v.Size
-			return out, nil
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if d.session(id, token) != s || s.fileSerial != serial || ctx.Err() != nil {
+			return FileReview{}, stale
 		}
-		if r.Op == "download" {
-			if ctx.Err() != nil {
-				return FileReview{}, denied
-			}
-			q.Stream = v.Size > transferLimit
-			if q.Stream && remoteBuild == "1" {
-				return out, remoteRestricted
-			}
-			dir, e := d.choose(true)
-			if e != nil || dir == "" || ctx.Err() != nil {
-				return FileReview{}, fileops.ErrCancelled
-			}
-			if !storage.PrivateDirectory(dir) {
-				return FileReview{}, storage.ErrPermissions
-			}
-			p.local = filepath.Join(dir, path.Base(q.Path)+".download")
-			q.Hash, q.Size = v.Hash, v.Size
-		} else {
-			if r.Op == "rollback" {
-				if !plainText(v.Backup) || digest(v.Backup) != last.Before {
-					return FileReview{}, fileops.ErrConflict
-				}
-				p.body = slices.Clone(v.Backup)
-			}
-			if digest(p.body) == v.Hash {
-				return FileReview{}, errors.New("内容没有变化")
-			}
-			out.New = string(p.body)
-		}
-	}
-	if r.Op == "resume" {
-		if v.Offset < 0 || v.Offset > q.Size || !checkPrefix(ctx, p.local, v.Offset, v.Prefix) || !hexFile.MatchString(v.Part) {
-			return FileReview{}, fileops.ErrConflict
-		}
-		q.Offset = v.Offset
-		q.Part = v.Part
-		out.Offset = v.Offset
-	}
-	if q.Stream && s.guarded(q) {
-		if d.watch == nil || d.front == nil || !d.front() {
-			return out, focusExpired
-		}
-		p.focus = d.watch(s.ctx)
-		if !p.focus.valid() {
-			return out, focusExpired
-		}
-	}
-	if !pair && !q.Stream && !recoveryOp(q.Op) && r.Op != "download" {
-		q.Hash = digest(p.body)
-		q.Size = len(p.body)
+		out.Old, out.Hash, out.Size = string(v.Body), v.Hash, v.Size
+		return out, nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -665,7 +547,15 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	}
 	q := p.wire
 	var source *os.File
-	if q.Stream && q.Op != "download" {
+	var sources []*os.File
+	if q.Op == "batch" {
+		var e error
+		sources, e = openBatch(approve, p.batch)
+		defer closeAll(sources)
+		if e != nil {
+			return e
+		}
+	} else if q.Stream && q.Op != "download" {
 		f, n, e := uploadHandle(p.local)
 		if e != nil {
 			return e
@@ -692,24 +582,28 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	if risk && !q.Stream {
 		return d.commitRecoveryLocked(s, job, id, token, serial, p, q, ctx, approve)
 	}
-	rec := fileReceipt{Attempt: q.Attempt, ID: q.ID, Binding: p.binding, Target: digest([]byte(q.Path)), Op: q.Op, Hash: q.Hash, Parent: q.Parent, At: b.now().UnixMilli(), State: filePending}
+	rec := fileReceipt{Attempt: q.Attempt, ID: q.ID, Binding: p.binding, Target: digest([]byte(q.Path)), Op: recordOp(q.Op), Hash: q.Hash, Parent: q.Parent, At: b.now().UnixMilli(), State: filePending}
 	if q.Op == "replace" || q.Op == "rollback" {
-		rec.Before = digest([]byte(p.review.Old))
+		rec.Before = p.before
+	}
+	if !validReceipts([]fileReceipt{rec}) {
+		b.mu.Unlock()
+		return stale // a malformed record would lock the workspace out
 	}
 	records := b.data.FileRecords
 	b.data.FileRecords = append([]fileReceipt{rec}, records[:min(127, len(records))]...)
-	label := "文件 · " + fileKinds[q.Op] + " · " + rec.number()
+	label := "文件 · " + fileLabel(q.Op) + " · " + rec.number()
 	if err := b.audit(id, label, "已确认，结果待核对"); err != nil {
 		b.mu.Unlock()
 		return err
 	}
 	var progress atomic.Int64
-	if q.Stream {
+	if q.Stream || q.Op == "batch" {
 		progress.Store(int64(q.Offset))
 		s.fileProgress = &progress
 	}
 	b.mu.Unlock()
-	op, stop := transferContext(ctx, q.Stream)
+	op, stop := transferContext(ctx, q.Stream || q.slow())
 	defer stop()
 	send, stopSend := withDispatch(op, p.until, func() bool {
 		b.mu.Lock()
@@ -723,6 +617,8 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	var err error
 	if !dispatchValid(send) {
 		err = stale
+	} else if q.Op == "batch" {
+		result, err = sendBatch(send, client, q, p.body, p.batch, sources, func(n int) { progress.Store(int64(n)) })
 	} else if q.Stream {
 		result, err = streamFile(send, client, q, p.local, source, func(n int) { progress.Store(int64(n)) })
 	} else if q.Op == "download" {
@@ -733,7 +629,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 			err = fileops.ErrConflict
 		}
 		if err == nil {
-			err = publishLocal(send, filepath.Dir(p.local), path.Base(q.Path), result.Body, q.Hash)
+			err = publishLocal(send, filepath.Dir(p.local), strings.TrimSuffix(filepath.Base(p.local), ".download"), result.Body, q.Hash)
 		}
 	} else {
 		q.Commit = true
@@ -757,7 +653,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		// after its atomic rename. A failed download has not published a target.
 		_, refused := err.(*noFileCommit)
 		rec.NotCommitted = refused || err == stale || q.Op == "download"
-		if !rec.NotCommitted {
+		if _, stopped := err.(*batchStopped); !rec.NotCommitted && !stopped {
 			err = uncertainFile
 		}
 	}

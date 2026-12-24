@@ -49,6 +49,8 @@ func recoveryID(slot string) string {
 func recoveryOp(op string) bool { return op == "quarantine" || op == "restore" || op == "bin" }
 func fileLabel(op string) string {
 	switch op {
+	case "batch":
+		return "上传多个文件"
 	case "deployOne":
 		return "创建并启动容器"
 	case "deployStack":

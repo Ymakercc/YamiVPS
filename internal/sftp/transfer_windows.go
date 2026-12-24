@@ -19,7 +19,7 @@ import (
 
 const MaxTransfer = 1 << 30
 
-var ErrUnsafePath = errors.New("仅支持个人 YamiVPS 目录内的普通文件。请检查名称、链接、权限和大小")
+var ErrUnsafePath = errors.New("仅支持普通文件。请检查名称、链接、权限和大小")
 var ErrConflict = errors.New("版本或目标已变化，已停止。请刷新后重新核对")
 var ErrCancelled = errors.New("已取消操作")
 var ErrFile = errors.New("文件操作不可用，请检查目录权限、文件类型或 SFTP 支持")
@@ -51,13 +51,20 @@ func Private(p string) bool {
 	return false
 }
 
+var keyFile = regexp.MustCompile(`(?i)^(?:id_(?:rsa|dsa|ecdsa|ed25519|xmss)(?:_sk)?(?:[._-].*)?|ssh_host_.*_key|keystore|secring\.gpg|.*\.(?:key|ppk|p12|pfx|kdbx?|jks|keystore))$`)
+
+// KeyFile matches names used for private keys, not public ones.
+func KeyFile(name string) bool {
+	return keyFile.MatchString(name) && !strings.HasSuffix(strings.ToLower(name), ".pub")
+}
+
 var device = regexp.MustCompile("(?i)^(con|prn|aux|nul|conin[$]|conout[$]|(com|lpt)[0-9¹²³]) *([.]|$)")
 
 func Portable(s string) bool {
 	if device.MatchString(s) {
 		return false
 	}
-	return LegalName(s) && filepath.IsLocal(s) && len(s) <= 180 && !strings.ContainsAny(s, ":*?\"<>|") && strings.Trim(s, " .") == s
+	return LegalName(s) && filepath.IsLocal(s) && len(s) <= 180 && !strings.ContainsAny(s, ":*?\"<>|") && strings.TrimLeft(s, " ") == s && strings.TrimRight(s, " .") == s
 }
 func LocalSafe(file string) bool {
 	if !filepath.IsAbs(file) || len(filepath.VolumeName(file)) != 2 || filepath.Clean(file) != file || !Portable(filepath.Base(file)) {

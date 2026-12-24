@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-source = Path(__file__).resolve().parents[1] / "cmd/yamivps/scripts/managed_files.py"
+scripts = Path(__file__).resolve().parents[1] / "cmd/yamivps/scripts"
 account = pwd.getpwuid(os.geteuid())
 assert os.geteuid() != 0
 with tempfile.TemporaryDirectory(prefix="yv-wire-", dir=account.pw_dir) as home:
@@ -28,7 +28,7 @@ pwd.getpwuid = lambda uid: pwd.struct_passwd((*real[:5], %r, real.pw_shell))
             req["Destination"] = home + req["Destination"][len("/home/viewer"):]
         data = json.dumps(req).encode() + b"\n" + body
         proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-c",
-                               prefix + source.read_text(encoding="utf-8")],
+                               prefix + (scripts / ("host_files.py" if req.get("Wide") else "managed_files.py")).read_text(encoding="utf-8")],
                               input=data, stdout=subprocess.PIPE, check=True, timeout=10)
         if req.get("Stream") and req.get("Deliver"):
             print(base64.b64encode(proc.stdout).decode(), flush=True)

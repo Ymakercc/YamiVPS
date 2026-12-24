@@ -31,7 +31,7 @@ func TestBalancedPolicy(t *testing.T) {
 			t.Errorf("operation %q", action)
 		}
 	}
-	files := map[string]riskLevel{"mkdir": riskDaily, "upload": riskDaily, "resume": riskDaily, "download": riskDaily,
+	files := map[string]riskLevel{"mkdir": riskDaily, "upload": riskDaily, "resume": riskDaily, "download": riskDaily, "batch": riskDaily,
 		"replace": riskImpact, "rollback": riskImpact, "quarantine": riskImpact, "restore": riskImpact, "move": riskImpact, "copy": riskImpact, "rename": riskImpact,
 		"deployOne": riskHigh, "deployStack": riskHigh, "deployPull": riskHigh, "deployVolume": riskHigh, "siteEdit": riskHigh, "siteUndo": riskHigh, "": riskHigh, "future": riskHigh}
 	for op := range fileKinds {

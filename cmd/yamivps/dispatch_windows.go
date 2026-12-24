@@ -66,7 +66,13 @@ func runApproved(ctx context.Context, c *ssh.Client, program string, input io.Re
 		return stale
 	}
 	// This is the one-way commit point. Do not replay an interrupted write.
-	if _, err = io.Copy(stdin, input); err != nil {
+	if _, err = io.Copy(stdin, input); err == io.EOF {
+		// The helper ended before it read everything, for example because the
+		// disk is full. Its reply says why. The connection itself is fine.
+		err = nil
+		return session.Wait()
+	}
+	if err != nil {
 		return err
 	}
 	if err = stdin.Close(); err != nil {

@@ -159,7 +159,7 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 					continue
 				}
 				out = "1\n"
-			case sudoPrefix + deployCommand, sudoPrefix + siteCommand, fileCommand, opCommand, inspectCommand, sudoPrefix + fileCommand, sudoPrefix + opCommand:
+			case sudoPrefix + deployCommand, sudoPrefix + siteCommand, fileCommand, hostCommand, sudoPrefix + hostCommand, opCommand, inspectCommand, sudoPrefix + fileCommand, sudoPrefix + opCommand:
 				privileged := strings.HasPrefix(q.Text, sudoPrefix)
 				if (privileged && f.mode != "admin") || (!privileged && f.mode != "desk") || f.fileRunner == nil {
 					req.Reply(false, nil)

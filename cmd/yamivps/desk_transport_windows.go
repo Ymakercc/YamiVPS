@@ -29,6 +29,8 @@ const textLimit = 64 << 10
 var fileCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(fileProgram, "'", "'\"'\"'") + "'"
 
 type fileWire struct {
+	Wide                                                              bool         `json:",omitempty"` // use scripts/host_files.py
+	Manifest, Count                                                   int          `json:",omitempty"`
 	Deployment                                                        *DeployDraft `json:",omitempty"`
 	ServerPort                                                        int          `json:",omitempty"`
 	Values                                                            []int        `json:",omitempty"`
@@ -42,6 +44,7 @@ type fileWire struct {
 	Commit, Deliver                                                   bool
 }
 type fileReply struct {
+	hostReply
 	Images, Volumes                            []string
 	Interrupted                                bool
 	Remaining                                  int
@@ -80,13 +83,29 @@ var numbers = map[string]string{
 	"quota":         "存储配额不足，请检查当前账户的磁盘配额。",
 	"readonly":      "文件系统只读，本次操作已停止。",
 	"sync":          "存储读写或同步失败，请检查磁盘状态。",
-	"unsafe":        "拒绝访问。请使用本人家目录的普通文件，写入仅限 YamiVPS 私有目录（0700），禁止链接与敏感内容",
+	"unsafe":        "此操作仅限本人 YamiVPS 私有目录（0700）内的普通文件，不支持链接与敏感内容。",
+	"denied":        "当前账户没有权限。需要时可开启管理员模式后重试。",
+	"missing":       "文件或目录不存在，请刷新目录。",
+	"link":          "路径中包含链接。请先查看它的实际位置，再打开。",
+	"special":       "系统接口、设备和隔离区内的文件不支持此操作。",
+	"key":           "可能是私钥或密码文件，不预览、不传输。请在终端中处理。",
+	"system":        "SSH、sudo、账户、网络和启动配置在此仅供查看，改错可能无法登录。请在终端中修改。",
+	"zone":          "管理员模式可修改 /etc、/var/www、/srv、/opt、/home、/root、/usr/local 等目录，此位置仅供查看。",
+	"owner":         "此文件属于其他账户，替换会改变所有者。请开启管理员模式后修改。",
+	"hardlink":      "此文件有多个硬链接，替换会断开它们，仅供查看。",
+	"busy":          "目录正被另一项操作占用，请稍后重试。",
+	"backup":        "无法安全写入备份目录，原文件未修改。请检查备份目录的所有者和权限。",
+	"path":          "路径或名称不受支持。",
+	"large":         "超过限制。文本预览和编辑最多 1 MiB，单个文件最多 1 GiB。",
+	"newline":       "文件混用了不同的换行符，直接保存会改动整份内容，请在终端中处理。",
+	"json":          "修改后不是有效的 JSON，原文件未替换。",
+	"same":          "内容没有变化。",
+	"batch":         "一次最多上传 2000 个文件，总计 1 GiB。",
 	"metadata":      "无法保留原文件的所有者、权限或扩展属性，已停止",
 	"exists":        "同名目标已存在，未覆盖",
 	"changed":       "文件版本、目录或续传内容已变化，请刷新后重新核对",
-	"size":          "超过限制。文本预览和编辑最多 64 KiB，隔离最多 16 MiB，传输及文件整理最多 1 GiB",
+	"size":          "超过限制。文本预览最多 64 KiB，隔离最多 16 MiB，传输及文件整理最多 1 GiB",
 	"binary":        "仅支持不含控制字符的 UTF-8 文本",
-	"format":        "仅编辑 TXT、MD、CSV 或通过语法校验的 JSON，原文件未替换",
 	"storage":       "写入或校验未通过，未提交目标。请检查空间与权限",
 	"partial":       "未提交目标，临时文件已保留。请核对后手动续传",
 	"unsupported":   "需要支持安全文件操作的 Linux 和 Python 3.8 或更高版本",
@@ -97,7 +116,10 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	if q.Stream && (q.Commit || q.Deliver || remoteBuild == "1" || remotePreviewActive()) || (recoveryOp(q.Op) || pairOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || len(raw) > 0 || q.Deliver || q.Op == "bin" && q.Commit) {
 		return r, remoteRestricted
 	}
-	program := fileCommand
+	program := q.command()
+	if q.Wide && (remoteBuild == "1" || remotePreviewActive()) {
+		return r, remoteRestricted
+	}
 	if deployOp(q.Op) || q.Deployment != nil {
 		if q.Deployment == nil || !q.sudo || remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream || len(raw) > 0 || q.Commit && !deployWrite(q.Op) || q.Op != q.Deployment.Op || !q.Deployment.valid(q.ServerPort) {
 			return r, remoteRestricted
@@ -123,6 +145,9 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	limit := 256 << 10
 	if q.Op == "list" {
 		limit = 1 << 20
+	}
+	if q.Wide {
+		limit = 4 << 20
 	}
 	if q.Deliver {
 		limit = 23 << 20
@@ -190,7 +215,7 @@ func loadLocal(name string) ([]byte, error) {
 		return nil, fileops.ErrUnsafePath
 	}
 	root, err := windows.UTF16PtrFromString(name[:2] + "\\")
-	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED || !fileops.LocalSafe(name) || fileops.Private(filepath.ToSlash(name)) {
+	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED || !fileops.LocalSafe(name) || fileops.KeyFile(filepath.Base(name)) {
 		return nil, fileops.ErrUnsafePath
 	}
 	f, e := os.Open(name)
@@ -214,7 +239,7 @@ func publishLocal(ctx context.Context, dir, base string, body []byte, expected s
 	if ctx.Value(dispatchKey{}) != nil && !dispatchValid(ctx) {
 		return stale
 	}
-	if !fileops.Portable(base) || fileops.Private("/"+base) || len(body) > transferLimit || bytes.Contains(body, []byte("PRIVATE KEY-----")) || digest(body) != expected || ctx.Err() != nil {
+	if !fileops.Portable(base) || fileops.KeyFile(base) || len(body) > transferLimit || bytes.Contains(body, []byte("PRIVATE KEY-----")) || digest(body) != expected || ctx.Err() != nil {
 		return fileops.ErrUnsafePath
 	}
 	// Keep one exclusive handle through verification, publication and failure cleanup.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -49,12 +50,24 @@ func opRisk(action string) riskLevel {
 }
 func fileRisk(op string) riskLevel {
 	switch op {
-	case "mkdir", "upload", "resume", "download":
+	case "mkdir", "upload", "resume", "download", "batch":
 		return riskDaily
 	case "replace", "rollback", "quarantine", "restore", "move", "copy", "rename":
 		return riskImpact
 	}
 	return riskHigh
+}
+
+// wireRisk also looks at where a file goes and what it replaces.
+func wireRisk(q fileWire) riskLevel {
+	level := fileRisk(q.Op)
+	if level != riskDaily || q.Op == "download" {
+		return level
+	}
+	if q.overwrites() || q.sudo && !strings.HasPrefix(q.Path+"/", "/root/") {
+		return riskImpact
+	}
+	return level
 }
 
 func opNeedsHello(sudo bool, action string) bool {
@@ -73,7 +86,7 @@ func guardedFile(q fileWire) bool {
 	return deployWrite(q.Op) || siteWrite(q.Op) || recoveryOp(q.Op) || pairOp(q.Op) || q.Stream
 }
 func fileNeedsHello(q fileWire) bool {
-	if !q.sudo || guardedFile(q) {
+	if !q.sudo || guardedFile(q) || wireRisk(q) != riskDaily {
 		return true
 	}
 	switch q.Op {
@@ -100,7 +113,7 @@ func (b *Backend) approveOp(s *managedSession, row opRow, action string) approva
 }
 func (b *Backend) approveFile(s *managedSession, q fileWire) approval {
 	if s.relaxed && b.balanced() {
-		return fileRisk(q.Op).require(b.recentHello())
+		return wireRisk(q).require(b.recentHello())
 	}
 	return approval{confirm: true, hello: fileNeedsHello(q)}
 }

@@ -44,7 +44,7 @@ func TestDeskBoundary(t *testing.T) {
 			t.Fatal("stale approval")
 		}
 	}
-	for _, p := range []string{"/etc/a", "/home/viewer/YamiVPS/../f", testFolder + "/.ssh", testFolder + "/id_ecdsa", testFolder + "/\u202e"} {
+	for _, p := range []string{"/", "etc/a", "/home/viewer/YamiVPS/../f", testFolder + "/.yv-quarantine/x", testFolder + "/\u202e"} {
 		if _, e := d.Propose(id, token, FileDraft{Op: "mkdir", Path: p}); e == nil {
 			t.Fatal("accepted path")
 		}
@@ -100,7 +100,7 @@ func TestDeskDownload(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("local fixture")
 	write := func(base string) error { return publishLocal(context.Background(), dir, base, data, digest(data)) }
-	for _, name := range []string{"../x", "a:b", "COM1.txt", "NUL", "LPT1", "a\\b", "token.txt", "file. "} {
+	for _, name := range []string{"../x", "a:b", "COM1.txt", "NUL", "LPT1", "a\\b", "id_rsa", "site.key", "file. "} {
 		if write(name) == nil {
 			t.Fatal(name)
 		}
@@ -308,10 +308,16 @@ func testDeskWire(t *testing.T, drop bool) {
 	}
 	apply(plan("replace", old.Version, "第二版\n"))
 	latest := plan("preview", "", "")
-	if !latest.CanRollback || latest.Old != "第二版\n" {
+	kept := plan("copies", "", "")
+	if latest.Locked != "" || latest.Old != "第二版\n" || kept.Version != latest.Version || len(kept.Copies) != 1 || kept.Copies[0].Size != 5 {
 		t.Fatal("backup")
 	}
-	apply(plan("rollback", latest.Version, ""))
+	back, e := d.Propose(id, token, FileDraft{Op: "rollback", Path: testFolder + "/说明.txt", Version: latest.Version, Slot: kept.Copies[0].Slot})
+	check(t, e)
+	if back.Old != "第二版\n" || back.New != "first" || back.Binary {
+		t.Fatal("restore preview")
+	}
+	apply(back)
 	apply(plan("download", "", ""))
 	body, e := os.ReadFile(name + ".download")
 	check(t, e)
@@ -414,6 +420,7 @@ func testDeskWire(t *testing.T, drop bool) {
 		t.Fatal("content in receipts")
 	}
 	if !drop {
+		t.Run("HostFiles", func(t *testing.T) { testHostWire(t, &d, id, token) })
 		t.Run("M875LocalSSH", func(t *testing.T) {
 			// The previous tests intentionally hold the fixture clock still.
 			m.b.mu.Lock()

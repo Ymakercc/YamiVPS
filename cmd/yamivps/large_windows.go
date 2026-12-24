@@ -48,7 +48,7 @@ func transferContext(ctx context.Context, large bool) (context.Context, context.
 }
 
 func uploadHandle(name string) (*os.File, int, error) {
-	if !filepath.IsAbs(name) || len(filepath.VolumeName(name)) != 2 || strings.Contains(name[2:], ":") || !fileops.LocalSafe(name) || fileops.Private(filepath.ToSlash(name)) {
+	if !filepath.IsAbs(name) || len(filepath.VolumeName(name)) != 2 || strings.Contains(name[2:], ":") || !fileops.LocalSafe(name) || fileops.KeyFile(filepath.Base(name)) {
 		return nil, 0, fileops.ErrUnsafePath
 	}
 	root, e := windows.UTF16PtrFromString(name[:2] + "\\")
@@ -77,13 +77,17 @@ func uploadHandle(name string) (*os.File, int, error) {
 }
 
 // Hash and scan across arbitrary read boundaries, including the resume boundary.
-type contentCheck struct{ tail []byte }
+type contentCheck struct {
+	tail []byte
+	key  bool
+}
 
 func (v *contentCheck) Write(data []byte) (int, error) {
 	const marker = "PRIVATE KEY-----"
 	head := data[:min(len(data), len(marker)-1)]
 	combined := append(v.tail, head...)
 	if bytes.Contains(combined, []byte(marker)) || bytes.Contains(data, []byte(marker)) {
+		v.key = true
 		return 0, fileops.ErrUnsafePath
 	}
 	if len(data) >= len(marker)-1 {
@@ -97,7 +101,12 @@ func scanUpload(ctx context.Context, f *os.File, total int) (string, error) {
 	if _, err := f.Seek(0, 0); err != nil {
 		return "", fileops.ErrFile
 	}
-	return fileops.Copy(ctx, &contentCheck{}, f, int64(total), nil)
+	check := &contentCheck{}
+	sum, err := fileops.Copy(ctx, check, f, int64(total), nil)
+	if check.key {
+		return "", errors.New(numbers["key"])
+	}
+	return sum, err
 }
 
 func checkPrefix(ctx context.Context, name string, n int, sum string) bool {
@@ -173,7 +182,7 @@ func streamFile(ctx context.Context, c *ssh.Client, q fileWire, local string, so
 	if !ok || remoteBuild == "1" || remotePreviewActive() || !q.Stream || q.Size <= transferLimit || q.Size > fileops.MaxTransfer || q.Offset < 0 || q.Offset > q.Size || !hexFile.MatchString(q.Hash) {
 		return reply, stale
 	}
-	program := fileCommand
+	program := q.command()
 	if q.sudo {
 		if q.User != "root" || q.UID != "0" {
 			return reply, stale

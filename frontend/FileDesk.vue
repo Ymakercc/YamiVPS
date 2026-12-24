@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
-import {Copy,FolderInput,PenLine,Archive,ArchiveRestore,ArrowUp,ChevronRight,File,Folder,FolderPlus,FolderOpen,House,RefreshCw,Search,Upload,Download,RotateCcw,Square,LockKeyhole,History,FileText} from '@lucide/vue'
-type Row={Restriction?:string,Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
+import {Copy as CopyIcon,FolderInput,FolderUp,Link2,PenLine,Archive,ArchiveRestore,ArrowUp,ChevronRight,File,Folder,FolderPlus,FolderOpen,House,RefreshCw,Search,Upload,Download,RotateCcw,Square,LockKeyhole,History,FileText} from '@lucide/vue'
+type Row={Restriction?:string,Sensitive?:boolean,Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 type Listing={Path:string,Rows:Row[]|null,Truncated:boolean}
 type Stored={RecoveryID:string,Name:string,Slot:string,Size:number,At:number}
-type Review={Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,Verify:boolean,Confirm?:boolean,CanRollback:boolean}
+type Copy={Slot:string,Size:number,At:number}
+type Review={Locked?:string,Copies?:Copy[]|null,Real?:string,Folder?:boolean,Files?:number,Overwrites?:number,Names?:string[]|null,Binary?:boolean,Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,Verify:boolean,Confirm?:boolean}
 type Receipt={Detail?:string,RecoveryID?:string,ID:string,Op:string,At:number,State:string}
-type Ops=Arrange|'quarantine'|'restore'|'mkdir'|'preview'|'upload'|'resume'|'replace'|'rollback'|'download'
-const titles={copy:"复制文件",move:"移动文件",rename:"重命名文件",quarantine:'移入隔离区',restore:'恢复至原位置',mkdir:'新建目录',preview:'文本预览',upload:'上传新文件',resume:'继续上传',replace:'备份并替换',rollback:'从备份恢复',download:'下载副本'}
+type Ops=Arrange|'copies'|'resolve'|'folder'|'batch'|'quarantine'|'restore'|'mkdir'|'preview'|'upload'|'resume'|'replace'|'rollback'|'download'
+const titles={copy:"复制文件",move:"移动文件",rename:"重命名文件",quarantine:'移入隔离区',restore:'恢复至原位置',mkdir:'新建目录',preview:'文本预览',upload:'上传文件',folder:'上传文件夹',batch:'上传多个文件',copies:'历史版本',resolve:'查看实际位置',resume:'继续上传',replace:'备份并替换',rollback:'恢复历史版本',download:'下载副本'}
 const props=defineProps<{relaxed?:boolean,principal:string,host:string,token:string,admin?:boolean,remote?:boolean}>()
 const api=()=>(window as any).go.main.FileDesk
 const args=()=>[props.host,props.token]
 const active=ref<Row>(),listing=ref<Listing>(),home=ref(''),query=ref(''),view=ref<Review>(),plan=ref<Review>()
 const stored=ref<Stored[]>([]),skipped=ref(0),incomplete=ref(false)
-const mode=ref<'bin'|'browse'|'mkdir'|'history'|'edit'>('browse')
+const mode=ref<'bin'|'browse'|'copies'|'mkdir'|'history'|'edit'>('browse')
 const draft=ref(''),name=ref(''),error=ref(''),notice=ref(''),doing=ref(''),now=ref(Date.now()),records=ref<Receipt[]>([])
 const folderInput=ref<HTMLInputElement>(),editor=ref<HTMLTextAreaElement>(),heading=ref<HTMLElement>()
 let serial=0,disposed=false
@@ -24,25 +25,29 @@ const rows=computed(()=>(listing.value?.Rows??[]).filter(r=>r.Name.toLowerCase()
 const directories=computed(()=>rows.value.filter(r=>r.Directory&&!r.Link))
 const known=ref<string[]>([])
 const tree=computed(()=>[...new Set([home.value,...crumbs.value.map((_,i)=>'/'+crumbs.value.slice(0,i+1).join('/')),...known.value])].filter(Boolean).sort())
-const safeName=computed(()=>!!name.value&&name.value===name.value.trim()&&!name.value.startsWith('.')&&!/[\/\\\u0000-\u001f]/.test(name.value))
-const writable=computed(()=>!!home.value&&home.value!=='/'&&(path.value+'/').startsWith(home.value+'/YamiVPS/'))
+const safeName=computed(()=>!!name.value&&name.value===name.value.trim()&&!['.','..'].includes(name.value)&&(mode.value==='mkdir'||!name.value.startsWith('.'))&&!/[\/\\\u0000-\u001f]/.test(name.value))
+// The private folder has its own tools: quarantine, copy, move and rename.
+const zoned=computed(()=>!!home.value&&home.value!=='/'&&(path.value+'/').startsWith(home.value+'/YamiVPS/'))
 const inHome=computed(()=>!!home.value&&(path.value===home.value||path.value.startsWith(home.value+'/')))
-const writeBlock=computed(()=>props.remote?'临时远程查看仅限只读':!path.value?'请先进入目录':!writable.value?'上传和续传限家目录下的 YamiVPS 私有目录':'')
-const mkdirBlock=computed(()=>props.remote?'临时远程查看仅限只读':path.value===home.value&&!!path.value?'':writeBlock.value)
-const restriction=computed(()=>active.value?.Restriction||(props.admin&&props.remote?'临时远程管理员仅显示文件属性。':!inHome.value?'家目录外仅浏览目录和属性。':''))
-const previewBlock=computed(()=>restriction.value||((active.value?.Bytes??0)>65536?'文本预览上限为 64 KiB':''))
+const writeBlock=computed(()=>props.remote?'临时远程查看仅限只读':!path.value?'请先进入目录':'')
+const scope=computed(()=>props.remote?'远程只读':zoned.value?'私有目录':props.admin?'管理员权限':'当前账户权限')
+const textLimit=computed(()=>props.remote?65536:1048576)
+const tooLong=computed(()=>(active.value?.Bytes??0)>textLimit.value?'文本预览上限为 '+(props.remote?'64 KiB':'1 MiB'):'')
+const restriction=computed(()=>active.value?.Restriction||(!props.remote?'':props.admin?'临时远程管理员仅显示文件属性。':!inHome.value?'家目录外仅浏览目录和属性。':''))
+const previewBlock=computed(()=>restriction.value||tooLong.value)
 const downloadBlock=computed(()=>restriction.value||(props.remote?'临时远程查看不允许下载':(active.value?.Bytes??0)>1073741824?'下载上限为 1 GiB':''))
 const risk=computed(()=>plan.value?.Op==='quarantine'||plan.value?.Op==='restore')
-const moveBlock=computed(()=>restriction.value||(!writable.value?'仅可移入私有目录内的文件':(active.value?.Bytes??0)>16777216?'文件超过 16 MiB':''))
+const hiddenBlock=computed(()=>active.value?.Sensitive?'隐藏或敏感文件不支持整理':'')
+const moveBlock=computed(()=>restriction.value||hiddenBlock.value||(!zoned.value?'仅可移入私有目录内的文件':(active.value?.Bytes??0)>16777216?'文件超过 16 MiB':''))
 type Arrange='copy'|'move'|'rename'
 const arrange=ref<Arrange>(),destination=ref(''),choices=ref<Row[]>([]),progress=ref(-1)
 const privateRoot=computed(()=>home.value+'/YamiVPS')
-const pairBlock=computed(()=>restriction.value||(props.remote||!writable.value?'仅限本机私有目录':(active.value?.Bytes??0)>1073741824?'单个文件上限为 1 GiB':''))
+const pairBlock=computed(()=>restriction.value||hiddenBlock.value||(props.remote||!zoned.value?'仅限本机私有目录':(active.value?.Bytes??0)>1073741824?'单个文件上限为 1 GiB':''))
 const target=computed(()=>destination.value+'/'+name.value)
 const conflict=computed(()=>target.value===pathFor(active.value?.Name||'')?'请选择不同的名称或目录':choices.value.some(r=>r.Name===name.value)?'目标已存在，请更换名称或目录':'')
 // Balanced mode keeps one page: the differences before a text file is replaced.
 const direct=computed(()=>!!props.relaxed&&!!plan.value&&!['replace','rollback'].includes(plan.value.Op))
-const protectedPlan=computed(()=>risk.value||!!plan.value?.Destination||(plan.value?.Size??0)>16777216)
+const protectedPlan=computed(()=>risk.value||!!plan.value?.Destination||(plan.value?.Size??0)>16777216&&['upload','resume','download'].includes(plan.value?.Op??''))
 function startArrange(op:Arrange){
  if(!active.value||pairBlock.value||!canLeave())return
  arrange.value=op;destination.value=path.value;choices.value=listing.value?.Rows??[]
@@ -67,13 +72,13 @@ function previewPair(){
 let polling=false
 async function poll(){
  const p=plan.value
- if(polling||!doing.value||!p||p.Size<=16777216||!['upload','resume','download'].includes(p.Op))return
+ if(polling||!doing.value||!p||p.Size<=16777216||!['upload','resume','download','batch'].includes(p.Op))return
  polling=true
  try{const n=await api().Progress(...args());if(!disposed&&plan.value===p&&n>=0)progress.value=Math.min(n,p.Size)}
  catch{/* Progress is advisory. Only Apply can certify a result. */}
  finally{polling=false}
 }
-const canEdit=computed(()=>!props.remote&&writable.value&&/^.+\.(txt|md|csv|json)$/i.test(active.value?.Name||''))
+const canEdit=computed(()=>!props.remote&&!!view.value&&!view.value.Locked)
 const pathFor=(s:string)=>path.value.replace(/\/$/,'')+'/'+s
 const size=(n:number)=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB'
 const seconds=computed(()=>Math.max(0,Math.ceil(((plan.value?.Until??0)-now.value)/1000)))
@@ -124,7 +129,7 @@ function select(row:Row){
 }
 function startFolder(){
  if(!canLeave())return
- clearDetails();mode.value='mkdir';if(path.value===home.value)name.value='YamiVPS';error.value='';void nextTick(()=>folderInput.value?.focus())
+ clearDetails();mode.value='mkdir';error.value='';void nextTick(()=>folderInput.value?.focus())
 }
 function edit(){mode.value='edit';draft.value=view.value?.Old??'';void nextTick(()=>editor.value?.focus())}
 async function stop(){
@@ -140,22 +145,44 @@ function history(){
  void run('读取记录',async c=>{const v=await api().Recent(...args());if(c())records.value=v??[]})
 }
 function showBin(){
- if(!canLeave()||!writable.value||props.remote)return
+ if(!canLeave()||!zoned.value||props.remote)return
  clearDetails()
  void run('正在核对隔离区',async c=>{
   const reply:Review=await api().Propose(...args(),{Op:'bin',Path:path.value})
   if(c()){stored.value=reply.Trash??[];skipped.value=reply.Skipped??0;incomplete.value=!!reply.Truncated;mode.value='bin'}
  })
 }
-function propose(op:Ops,item?:Stored){
+function showCopies(){
+ if(!active.value||restriction.value||props.remote||!canLeave())return
+ void run('正在读取历史版本',async c=>{
+  const v:Review=await api().Propose(...args(),{Op:'copies',Path:pathFor(active.value!.Name)})
+  if(c()){view.value=v;mode.value='copies'}
+ })
+}
+function follow(){
+ if(!active.value?.Link||props.remote||!canLeave())return
+ void run('正在查看实际位置',async c=>{
+  const v:Review=await api().Propose(...args(),{Op:'resolve',Path:pathFor(active.value!.Name)})
+  if(c())view.value=v
+ })
+}
+// The person saw the real path and chose to open it.
+function openReal(){
+ const real=view.value?.Real
+ if(!real)return
+ if(view.value?.Folder){void go(real);return}
+ const cut=real.lastIndexOf('/'),leaf=real.slice(cut+1)
+ void Promise.resolve(go(real.slice(0,cut)||'/')).then(()=>{const row=rows.value.find(r=>r.Name===leaf);if(row&&!error.value)select(row)})
+}
+function propose(op:Ops,item?:Stored,copy?:Copy){
  if(op==='quarantine'&&(!active.value||moveBlock.value)||op==='restore'&&(!item||!stored.value.includes(item)))return
  if(arrange.value&&op!==arrange.value||plan.value||doing.value||props.remote&&op!=='preview'||op==='preview'&&previewBlock.value||op==='download'&&downloadBlock.value)return
  const isEdit=op==='replace'||op==='rollback'
- const dest=item?pathFor(item.Name):op==='mkdir'?pathFor(name.value):op==='upload'||op==='resume'?path.value:pathFor(active.value?.Name||'')
+ const dest=item?pathFor(item.Name):op==='mkdir'?pathFor(name.value):op==='upload'||op==='folder'||op==='resume'?path.value:pathFor(active.value?.Name||'')
  void run('正在核对目标',async c=>{
-  const v:Review=await api().Propose(...args(),{Op:op,Slot:item?.Slot??'',Path:dest,Destination:arrange.value?target.value:'',Text:op==='replace'?fileText.value:'',Version:isEdit?view.value?.Version??'':''})
+  const v:Review=await api().Propose(...args(),{Op:op,Slot:copy?.Slot??item?.Slot??'',Path:dest,Destination:arrange.value?target.value:'',Text:op==='replace'?fileText.value:'',Version:isEdit?view.value?.Version??'':''})
   if(!c())return
-  if(op==='preview'){view.value=v;return}
+  if(op==='preview'){view.value=v;mode.value='browse';return}
   progress.value=-1;now.value=Date.now();plan.value=v
   if(direct.value){doing.value=v.Confirm?'请在系统窗口中确认'+titles[op]:'正在'+titles[op];await commit(c,v);return}
   await nextTick();heading.value?.focus()
@@ -170,6 +197,7 @@ async function commit(c:()=>boolean,p:Review){
   const moved=risk.value
   try{await api().Apply(...args(),p.Ticket)}
   catch(e){
+   if(p.Op==='batch'&&c())await list(c,path.value).catch(()=>{})
    if(moved&&String(e).includes('结果待核对')){
     const detail=String(e).replace(/^Error:\s*/,'')
     const text=detail.startsWith('操作结果待核对')?'未收到可核实的回执。请刷新原目录并检查隔离区，勿重复提交。':detail
@@ -180,7 +208,7 @@ async function commit(c:()=>boolean,p:Review){
   finally{if(c())plan.value=undefined}
   if(!c())return
   clearDetails()
-  notice.value=p.Destination?titles[p.Op as Arrange]+'已核实 · '+p.Destination:p.Op==='quarantine'?'已移入本目录的隔离区，可从隔离区恢复。':p.Op==='restore'?'已恢复到原位置，内容和权限已核实。':p.Op==='download'?'已校验并保存 .download 副本。':'已回读核实。未执行文件或重载服务。'
+  notice.value=p.Destination?titles[p.Op as Arrange]+'已核实 · '+p.Destination:p.Op==='quarantine'?'已移入本目录的隔离区，可从隔离区恢复。':p.Op==='restore'?'已恢复到原位置，内容和权限已核实。':p.Op==='download'?'已校验并保存 .download 副本。':p.Op==='batch'?'已上传并核实 '+p.Files+' 个文件'+(p.Overwrites?'，覆盖的 '+p.Overwrites+' 个已备份':'')+'。':['replace','rollback'].includes(p.Op)||p.Overwrites?'已回读核实，原版本已备份。未重启或重载服务。':'已回读核实。未执行文件或重载服务。'
   try{await list(c,path.value)}
   catch{if(c())error.value=notice.value+' 目录刷新失败，请手动刷新，无需重新提交。'}
 }
@@ -208,11 +236,12 @@ defineExpose({refresh,canLeave})
   <label><Search/><input aria-label="筛选文件" v-model="query" placeholder="筛选当前目录" :disabled="!!plan"/></label>
  </div>
  <div class="tools82" v-if="!arrange">
-  <button :title="mkdirBlock" :disabled="!!mkdirBlock||!!doing||!!plan||dirty" @click="startFolder"><FolderPlus/>新建目录</button>
+  <button :title="writeBlock" :disabled="!!writeBlock||!!doing||!!plan||dirty" @click="startFolder"><FolderPlus/>新建目录</button>
   <button :title="writeBlock" :disabled="!!writeBlock||!!doing||!!plan||dirty" @click="propose('upload')"><Upload/>上传</button>
+  <button :title="writeBlock" :disabled="!!writeBlock||!!doing||!!plan||dirty" @click="propose('folder')"><FolderUp/>上传文件夹</button>
   <button :title="writeBlock" :disabled="!!writeBlock||!!doing||!!plan||dirty" @click="propose('resume')"><RotateCcw/>续传</button>
-  <span class="fill"/><small class="scope" :title="writeBlock">{{remote?'远程只读':!inHome?'仅浏览':writable?'私有目录':'受限写入'}}</small>
-  <button v-if="writable&&!remote" :disabled="!!doing||!!plan||dirty" @click="showBin" :class="{chosen:mode==='bin'}" title="查看当前目录的隔离文件"><Archive/>隔离区</button>
+  <span class="fill"/><small class="scope" :title="writeBlock">{{scope}}</small>
+  <button v-if="zoned&&!remote" :disabled="!!doing||!!plan||dirty" @click="showBin" :class="{chosen:mode==='bin'}" title="查看当前目录的隔离文件"><Archive/>隔离区</button>
   <button :disabled="!!doing||!!plan||dirty" @click="history"><History/>操作记录</button>
  </div>
  <div class="message" v-if="doing||notice||error" role="status" :class="{warn:error}">
@@ -231,8 +260,11 @@ defineExpose({refresh,canLeave})
    <p>{{plan.Op==='copy'?'保留原文件，副本权限为 0600。':'移动后原位置不再保留此文件。'}}请先停止其他写入。</p></template>
   <div class="proof" v-if="risk"><small>恢复编号</small><code>{{plan.RecoveryID}}</code><small>隔离位置</small><code>{{plan.Quarantine}}</code><small>原版本</small><code>{{plan.Version}}</code></div>
   <p v-if="!risk">{{size(plan.Size)}} <span v-if="plan.Op==='resume'"> · 已校验 {{size(plan.Offset)}}，只传剩余部分</span>
-  · {{['replace','rollback'].includes(plan.Op)?'保留当前版本的备份。仅限独占使用的文件，请确认其他程序未在写入。':'同名目标不覆盖'}}</p>
-  <template v-if="['replace','rollback'].includes(plan.Op)">
+  · {{['replace','rollback'].includes(plan.Op)||plan.Overwrites?'原版本会先备份，所有者和权限不变。请确认其他程序未在写入。':'同名目标不覆盖'}}</p>
+  <p v-if="plan.Files">共 {{plan.Files}} 个文件，其中 {{plan.Overwrites}} 个会覆盖同名文件。</p>
+  <template v-if="plan.Names?.length"><small>将覆盖</small><code v-for="n in plan.Names" :key="n">{{n}}</code><small v-if="(plan.Overwrites??0)>plan.Names.length">另有 {{(plan.Overwrites??0)-plan.Names.length}} 个</small></template>
+  <p v-if="plan.Binary">不是文本文件，无法显示差异，只能核对大小和摘要。</p>
+  <template v-if="['replace','rollback'].includes(plan.Op)&&!plan.Binary">
    <small>从第 {{diff.line}} 行起的差异范围</small>
    <div class="compare"><section><b>当前内容</b><pre>{{diff.previous||'（空）'}}</pre></section><section><b>确认后</b><pre>{{diff.next||'（空）'}}</pre></section></div>
   </template>
@@ -260,8 +292,8 @@ defineExpose({refresh,canLeave})
  </form>
  <section v-else-if="mode==='edit'" class="review">
   <h3>编辑　{{active?.Name}}</h3>
-  <textarea ref="editor" aria-label="文本内容" spellcheck="false" v-model="draft" :disabled="!!doing" maxlength="65536"/>
-  <div class="tools82"><small>{{bytes}} / 65536 字节</small><span class="fill"/><small class="scope" :title="writeBlock">{{remote?'远程只读':!inHome?'仅浏览':writable?'私有目录':'受限写入'}}</small><button :disabled="!!doing" @click="mode='browse';draft='';error=''">放弃修改</button><button class="accent" :disabled="!!doing||!dirty||bytes>65536" @click="propose('replace')">查看差异</button></div>
+  <textarea ref="editor" aria-label="文本内容" spellcheck="false" v-model="draft" :disabled="!!doing" maxlength="1048576"/>
+  <div class="tools82"><small>{{size(bytes)}} / 1 MiB</small><span class="fill"/><small class="scope" :title="writeBlock">{{scope}}</small><button :disabled="!!doing" @click="mode='browse';draft='';error=''">放弃修改</button><button class="accent" :disabled="!!doing||!dirty||bytes>1048576" @click="propose('replace')">查看差异</button></div>
  </section>
  <section class="review bin" v-else-if="mode==='bin'" aria-label="当前目录的隔离区">
   <div class="tools82"><h3>隔离区 · {{stored.length}} 项</h3><span class="fill"/><button @click="showBin" :disabled="!!doing"><RefreshCw/>重新核对</button><button @click="clearDetails" :disabled="!!doing">返回目录</button></div>
@@ -306,30 +338,42 @@ defineExpose({refresh,canLeave})
      <small v-else-if="r.State==='结果未知'">请核对目标和临时文件，避免重复提交。</small><small v-else-if="r.State==='确认未提交'">目标未提交，临时文件可能保留。</small></article>
    </template>
    <form v-else-if="mode==='mkdir'" @submit.prevent="safeName&&propose('mkdir')">
-    <h3>新建目录</h3><p>首次使用请在家目录新建 YamiVPS，权限为 0700。</p>
-    <input v-model="name" aria-label="目录名称" ref="folderInput" placeholder="目录名称" maxlength="180" :disabled="!!doing||path===home"/>
+    <h3>新建目录</h3><p>沿用上级目录的权限和所有者。隔离区、复制和移动仅在家目录的 YamiVPS 目录中提供。</p>
+    <input v-model="name" aria-label="目录名称" ref="folderInput" placeholder="目录名称" maxlength="180" :disabled="!!doing"/>
     <button class="accent" type="submit" :disabled="!!doing||!safeName">{{relaxed?'新建':'预览位置'}}</button>
    </form>
    <template v-else-if="active">
     <h3>{{active.Name}}</h3><code>{{active.Mode}}</code>
     <p>{{size(active.Bytes)}}　{{active.Modified?new Date(active.Modified).toLocaleString():''}}</p>
-    <p v-if="active.Link||!active.Mode.startsWith('-')">链接和特殊对象不支持预览或下载。</p>
+    <template v-if="active.Link">
+     <p>这是链接，可能指向其他目录。先查看实际位置，再决定是否打开。</p>
+     <template v-if="view?.Real"><code>{{view.Real}}</code><button class="accent" :disabled="!!doing" @click="openReal"><FolderOpen/>打开此位置</button></template>
+     <button v-else-if="!remote" :disabled="!!doing" @click="follow"><Link2/>查看实际位置</button>
+    </template>
+    <p v-else-if="!active.Mode.startsWith('-')">特殊对象不支持预览或下载。</p>
     <template v-else>
-     <div class="tools82"><button :title="previewBlock" :disabled="!!doing||!!previewBlock" @click="propose('preview')"><FileText/>预览</button><button :title="downloadBlock" :disabled="!!doing||!!downloadBlock" @click="propose('download')"><Download/>下载</button></div>
-     <div class="tools82" v-if="writable&&!remote">
-      <button :disabled="!!doing||!!pairBlock" :title="pairBlock" @click="startArrange('copy')"><Copy/>复制</button>
+     <div class="tools82"><button :title="previewBlock" :disabled="!!doing||!!previewBlock" @click="propose('preview')"><FileText/>{{active.Sensitive?'显示内容':'预览'}}</button><button :title="downloadBlock" :disabled="!!doing||!!downloadBlock" @click="propose('download')"><Download/>下载</button><button v-if="!remote" :title="restriction" :disabled="!!doing||!!restriction" @click="showCopies"><History/>历史版本</button></div>
+     <p v-if="active.Sensitive&&!view">可能含有密码或密钥，点击「显示内容」后才会读取。内容不写入日志。</p>
+     <div class="tools82" v-if="zoned&&!remote">
+      <button :disabled="!!doing||!!pairBlock" :title="pairBlock" @click="startArrange('copy')"><CopyIcon/>复制</button>
       <button :disabled="!!doing||!!pairBlock" :title="pairBlock" @click="startArrange('move')"><FolderInput/>移动</button>
       <button :disabled="!!doing||!!pairBlock" :title="pairBlock" @click="startArrange('rename')"><PenLine/>重命名</button>
      </div>
-     <button v-if="writable&&!remote" class="quarantine" :disabled="!!doing||!!moveBlock" :title="moveBlock||'文件保留在当前目录的私有隔离区'" @click="propose('quarantine')"><Archive/>移入隔离区</button>
-     <p v-if="restriction">{{restriction}}</p><p v-else-if="active.Bytes>65536">超过 64 KiB，无法文本预览。下载上限为 1 GiB，移入隔离区上限为 16 MiB。</p>
-     <template v-if="view"><div class="tools82"><button v-if="canEdit" :disabled="!!doing" class="accent" @click="edit">编辑文本</button><button v-if="view.CanRollback&&!remote" :disabled="!!doing" @click="propose('rollback')">恢复上一版</button></div>
+     <button v-if="zoned&&!remote" class="quarantine" :disabled="!!doing||!!moveBlock" :title="moveBlock||'文件保留在当前目录的私有隔离区'" @click="propose('quarantine')"><Archive/>移入隔离区</button>
+     <p v-if="restriction">{{restriction}}</p><p v-else-if="tooLong">{{tooLong}}。下载上限为 1 GiB。</p>
+     <template v-if="mode==='copies'">
+      <p>每次保存、恢复或覆盖前自动备份，最多保留 20 份，最早的会先清理。管理员模式和普通账户的备份分开保存。</p>
+      <p v-if="!view?.Copies?.length">此文件暂无历史版本。</p>
+      <article v-for="item in view?.Copies??[]" :key="item.Slot"><small>{{new Date(item.At).toLocaleString()}}　{{size(item.Size)}}</small>
+       <button :disabled="!!doing" :aria-label="'恢复 '+new Date(item.At).toLocaleString()" @click="propose('rollback',undefined,item)"><RotateCcw/>恢复此版本</button></article>
+     </template>
+     <template v-else-if="view"><div class="tools82"><button v-if="canEdit" :disabled="!!doing" class="accent" @click="edit">编辑文本</button></div>
+     <p v-if="view.Locked">{{view.Locked}}</p>
      <pre>{{view.Old||'（空文件）'}}</pre></template>
     </template>
    </template>
    <template v-else-if="remote"><h3>远程只读</h3><p>{{admin?'可从 / 逐层浏览系统目录。文件仅展示属性。':'可按当前账户权限浏览目录。隐藏文件及敏感路径仅显示属性。'}}</p><p>传输、写入和终端均已关闭。</p></template>
-   <template v-else-if="!inHome"><h3>目录浏览</h3><p>家目录外可查看名称和属性。写入限家目录下的 YamiVPS 私有目录。</p></template>
-   <template v-else><h3>文件详情</h3><p>选择文件查看属性，按需预览或下载。文本上限 64 KiB，单次传输上限 1 GiB。</p><p>仅在本人家目录的 YamiVPS 私有目录内写入。需要主机已有 Python 3.8 以上版本。</p></template>
+   <template v-else><h3>文件详情</h3><p>{{admin?'管理员模式可修改 /etc、/var/www、/srv、/opt、/home 等目录。':'可读取和修改当前账户有权限的文件。系统文件需先开启管理员模式。'}}</p><p>保存前显示差异并自动备份。SSH、sudo、账户、网络和启动配置仅供查看。</p><p>文本上限 1 MiB，单次传输上限 1 GiB。需要主机已有 Python 3.8 以上版本。</p></template>
   </div>
  </div>
  <small class="status">{{rows.length}} 项　{{listing?.Truncated?'部分名称或超出上限的条目未显示':''}}　{{path}}</small>

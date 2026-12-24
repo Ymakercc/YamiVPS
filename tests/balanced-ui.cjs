@@ -41,7 +41,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
    FleetSnapshot:async()=>({Locked:t.locked,Current:'',Rows:[]})
   },Management:{
    Status:async()=>{if(t.locked)throw Error('locked');return {Hosts:[host],Sessions:connected?[{...s,Terminals:t.pane?1:0}]:[],Active:connected?'1':'',Token:connected?token():'',Pending:false}},
-   Read:async(i,k,view,dir)=>{need(k);if(view==='overview'){t.samples=(t.samples||0)+1;t.sampling=true;await new Promise(r=>setTimeout(r,t.delay||0));t.sampling=false}need(k);return view==='files'?{Files:{Path:dir||'/home/viewer',Rows:dir?[{Name:'说明.txt',Bytes:10,Mode:'-rw-------'}]:[{Name:'YamiVPS',Directory:true,Mode:'drwx------'}]}}:{Sample:{At:Date.now(),CPU:9,Memory:30,Disk:20,Down:1,Up:1,System:'Linux',Uptime:7200}}},
+   Read:async(i,k,view,dir)=>{need(k);if(view==='overview'){t.samples=(t.samples||0)+1;t.sampling=true;await new Promise(r=>setTimeout(r,t.delay||0));t.sampling=false}need(k);return view==='files'?{Files:{Path:dir||'/home/viewer',Rows:dir?[{Name:'说明.txt',Bytes:10,Mode:'-rw-------'},{Name:'.env',Bytes:10,Mode:'-rw-------',Sensitive:true},{Name:'compose.yml',Bytes:10,Mode:'-rw-r--r--'},{Name:'sshd_config',Bytes:10,Mode:'-rw-r--r--'}]:[{Name:'YamiVPS',Directory:true,Mode:'drwx------'}]}}:{Sample:{At:Date.now(),CPU:9,Memory:30,Disk:20,Down:1,Up:1,System:'Linux',Uptime:7200}}},
    SetAdmin:async(i,k,on)=>{need(k);log('admin',on);s.Admin=on;t.serial++;t.rev=0;t.view=''},
    Connect:async()=>{log('connect');connected=true;t.serial++},Switch:async()=>{},CloseTab:async()=>{connected=false}
   },OpsDesk:{
@@ -53,7 +53,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
    Apply:async(i,k)=>{need(k);log('apply');return {ID:'ab0123456789',Code:'verified',Message:'第二次已复查',After:''}},
    Cancel:async()=>{},Recent:async()=>[]
   },FileDesk:{
-   Propose:async(i,k,r)=>{need(k);log('propose',r.Op);file={...r,Ticket:'f',Old:'a\nb',New:r.Text,Size:10,Offset:0,Until:Date.now()+90000,Hash:'h',Version:'v',Verify:false,Confirm:!['mkdir','upload','download'].includes(r.Op)};return file},
+   Propose:async(i,k,r)=>{need(k);log('propose',r.Op);if(r.Op==='preview')return {...r,Old:'a\nb',Size:3,Version:'v',Hash:'h',Locked:r.Path.endsWith('sshd_config')?'SSH 配置在此仅供查看':''};if(r.Op==='folder')r={...r,Op:'batch',Files:3,Overwrites:1,Names:['site/a.css']};file={...r,Ticket:'f',Old:'a\nb',New:r.Text,Size:10,Offset:0,Until:Date.now()+90000,Hash:'h',Version:'v',Verify:false,Confirm:!['mkdir','upload','download'].includes(r.Op)};return file},
    Apply:async(i,k)=>{need(k);log('commit',file.Op)},Cancel:async()=>{log('cancel')},Progress:async()=>-1,Recent:async()=>[]
   },ShellDesk:{
    Page:async(i,k,n,show)=>{need(k);if(n<=t.rev)throw Error('revision');t.rev=n;t.focus='';return t.view=show?'view'+n+k:''},
@@ -158,6 +158,22 @@ const path=require('node:path'),assert=require('node:assert/strict')
  await btn('说明.txt').waitFor()
  await btn('上传').click()
  await page.getByText(/已回读核实/).waitFor()
+ await btn('上传文件夹').click()
+ await page.getByText(/已上传并核实 3 个文件，覆盖的 1 个已备份/).waitFor()
+ // Nothing of a sensitive file is read before the click.
+ await btn('.env').click()
+ await page.getByText(/点击「显示内容」后才会读取/).waitFor()
+ assert.equal((await calls()).filter(c=>c==='propose preview').length,0)
+ await btn('显示内容').click()
+ await btn('编辑文本').waitFor()
+ await fits();await snap('sensitive')
+ await btn('sshd_config').click()
+ await btn('预览').click()
+ await page.getByText('SSH 配置在此仅供查看').waitFor()
+ assert.equal(await btn('编辑文本').count(),0)
+ await btn('compose.yml').click()
+ await btn('预览').click()
+ await btn('编辑文本').waitFor()
  await btn('新建目录').click()
  await page.getByLabel('目录名称').fill('资料')
  await btn('新建').click()

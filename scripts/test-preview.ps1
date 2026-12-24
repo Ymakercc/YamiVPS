@@ -4,7 +4,7 @@
 # server, stops a running YamiVPS or changes Windows settings.
 [CmdletBinding()]
 param(
-    [string]$Branch = 'claude/project-thread-8fme1y',
+    [string]$Branch = 'claude/project-thread-4n4bnk',
     [switch]$NoUpdate, [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'

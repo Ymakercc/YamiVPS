@@ -40,9 +40,22 @@ func TestApprovalPolicy(t *testing.T) {
 		if fileKinds[op] == "" {
 			t.Errorf("removed file operation %q", op)
 		}
-		if !fileNeedsHello(fileWire{Op: op}) || fileNeedsHello(fileWire{Op: op, sudo: true}) != sudoHello ||
+		if !fileNeedsHello(fileWire{Op: op}) || fileNeedsHello(fileWire{Op: op, sudo: true, Path: "/root/x"}) != sudoHello ||
 			!fileNeedsHello(fileWire{Op: op, sudo: true, Stream: true}) {
 			t.Errorf("file policy %q", op)
+		}
+	}
+	// System folders, overwrites and many files at once are never low impact.
+	for _, q := range []fileWire{{Op: "mkdir", Path: "/etc/x"}, {Op: "upload", Path: "/var/www/x"}, {Op: "upload", Path: "/root/x", Version: digest(nil)},
+		{Op: "batch", Path: "/root/site", Count: 1}, {Op: "resume", Path: "/rootx"}} {
+		q.sudo = true
+		if !fileNeedsHello(q) || wireRisk(q) != riskImpact {
+			t.Errorf("system write %+v", q)
+		}
+	}
+	for _, q := range []fileWire{{Op: "mkdir", Path: "/home/viewer/x"}, {Op: "batch", Path: "/home/viewer"}, {Op: "download", Path: "/etc/hosts", Version: digest(nil), sudo: true}} {
+		if wireRisk(q) != riskDaily {
+			t.Errorf("daily write %+v", q)
 		}
 	}
 	for _, op := range []string{"quarantine", "restore", "bin", "move", "copy", "rename", "deployOne", "deployStack", "deployPull", "deployVolume", "siteEdit", "siteUndo", "", "future"} {

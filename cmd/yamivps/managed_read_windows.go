@@ -164,7 +164,7 @@ func (b *Backend) acceptView(readCtx context.Context, s *managedSession, token, 
 		return empty, errRead
 	}
 	if view == "files" && v.Files != nil {
-		describeEntries(v.Files, s.admin != nil && remotePreviewActive())
+		describeEntries(v.Files, remoteBuild == "1" || remotePreviewActive(), s.admin != nil)
 	}
 	if view == "overview" {
 		if s.counters.Boot != "" && s.counters.Boot != prev.Boot {
@@ -184,26 +184,32 @@ func directoryPath(p string) bool {
 	return !strings.Contains(p+"/", "/.yv-quarantine/") && len(p) <= 1024 && strings.Count(p, "/") <= 64 && fileops.SafePath(p) && !strings.ContainsAny(p, "\u2028\u2029")
 }
 
-func describeEntries(l *Listing, remoteAdmin bool) {
+// Restriction says why the content of a file is not available. The helper on
+// the server checks every request again and decides what may be written.
+func describeEntries(l *Listing, remote, admin bool) {
 	for i := range l.Rows {
 		r := &l.Rows[i]
-		r.Restriction = ""
+		r.Restriction, r.Sensitive = "", false
 		full := strings.TrimSuffix(l.Path, "/") + "/" + r.Name
 		switch {
 		case r.Name == ".yv-quarantine":
 			r.Restriction = "请通过本机工具栏的「隔离区」核对并恢复。"
 		case r.Link:
-			r.Restriction = "为防止跨目录访问，不跟随符号链接。"
+			r.Restriction = "这是链接。请先查看它的实际位置，再打开。"
 		case !directoryPath(full):
 			r.Restriction = "路径过长或包含不支持的字符。"
 		case r.Directory:
 			continue
 		case !strings.HasPrefix(r.Mode, "-"):
 			r.Restriction = "特殊对象只显示属性。"
-		case !safeManagedPath(full):
+		case remote && !safeManagedPath(full):
 			r.Restriction = "隐藏文件和敏感路径仅显示属性，不允许读取内容或下载。"
-		case remoteAdmin:
+		case remote && admin:
 			r.Restriction = "临时远程管理员仅显示属性，不读取文件内容。"
+		case fileops.KeyFile(r.Name):
+			r.Restriction = "可能是私钥，不预览、不下载。"
+		default:
+			r.Sensitive = !safeManagedPath(full)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 )
 
 type Entry struct {
+	Sensitive   bool // hidden, or its name suggests a password
 	Restriction string
 	Name        string
 	Directory   bool
