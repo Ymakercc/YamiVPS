@@ -41,7 +41,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
    FleetSnapshot:async()=>({Locked:t.locked,Current:'',Rows:[]})
   },Management:{
    Status:async()=>{if(t.locked)throw Error('locked');return {Hosts:[host],Sessions:connected?[{...s,Terminals:t.pane?1:0}]:[],Active:connected?'1':'',Token:connected?token():'',Pending:false}},
-   Read:async(i,k,view,dir)=>{need(k);return view==='files'?{Files:{Path:dir||'/home/viewer',Rows:dir?[{Name:'说明.txt',Bytes:10,Mode:'-rw-------'}]:[{Name:'YamiVPS',Directory:true,Mode:'drwx------'}]}}:{Sample:{At:Date.now(),CPU:9,Memory:30,Disk:20,Down:1,Up:1,System:'Linux',Uptime:7200}}},
+   Read:async(i,k,view,dir)=>{need(k);if(view==='overview'){t.samples=(t.samples||0)+1;t.sampling=true;await new Promise(r=>setTimeout(r,t.delay||0));t.sampling=false}need(k);return view==='files'?{Files:{Path:dir||'/home/viewer',Rows:dir?[{Name:'说明.txt',Bytes:10,Mode:'-rw-------'}]:[{Name:'YamiVPS',Directory:true,Mode:'drwx------'}]}}:{Sample:{At:Date.now(),CPU:9,Memory:30,Disk:20,Down:1,Up:1,System:'Linux',Uptime:7200}}},
    SetAdmin:async(i,k,on)=>{need(k);log('admin',on);s.Admin=on;t.serial++;t.rev=0;t.view=''},
    Connect:async()=>{log('connect');connected=true;t.serial++},Switch:async()=>{},CloseTab:async()=>{connected=false}
   },OpsDesk:{
@@ -74,6 +74,34 @@ const path=require('node:path'),assert=require('node:assert/strict')
  await page.goto('https://m90.test')
  await btn('解锁工作区').click()
  await page.getByText('锁定时保持连接').waitFor()
+ // A click during an overview sample opens the page when the sample ends.
+ const chosen=name=>page.waitForFunction(n=>document.querySelector('nav button.chosen')?.textContent.trim()===n&&!document.querySelector('nav button.waiting'),name)
+ const sampling=()=>page.waitForFunction(()=>window.fixture.sampling)
+ const clicks=Number(process.env.YAMI_UI_CLICKS||4)
+ await page.evaluate(ms=>{window.fixture.delay=ms},clicks>4?1000:250)
+ for(let i=0;i<clicks;i++){
+  if(i)await btn('概览').click()
+  await sampling()
+  await btn('磁盘').click()
+  await btn('进程').click()
+  assert.equal(await page.locator('nav button.waiting').innerText(),'进程')
+  await chosen('进程')
+ }
+ // Choosing the overview again takes the click back.
+ await btn('概览').click();await sampling()
+ await btn('进程').click();await btn('概览').click()
+ await page.waitForFunction(()=>!window.fixture.sampling)
+ await chosen('概览')
+ // A lock forgets it.
+ await page.evaluate(()=>{window.fixture.delay=900});await sampling()
+ await btn('进程').click()
+ await page.getByTitle('锁定工作区').click()
+ await page.waitForTimeout(1000)
+ await page.evaluate(()=>{window.fixture.delay=0})
+ await btn('解锁工作区').click()
+ await page.getByText('锁定时保持连接').waitFor()
+ await chosen('概览')
+ await clear()
  // One prompt restarts a service while administrator mode is off.
  await btn('服务状态').click()
  await btn('重启').click()

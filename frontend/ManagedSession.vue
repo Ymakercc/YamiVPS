@@ -42,6 +42,22 @@ function metric(n:number|undefined,net=false){
 }
 
 let revision=0,timer=0,last=0,disposed=false
+// A click during an automatic overview sample is kept, not lost. The last one wins.
+type Visit={kind:string,path:string,failed:boolean,token:string}
+const wanted=ref<Visit>()
+const sampling=computed(()=>reading.value&&pane.value==='overview')
+function visit(kind:string,path='',failed=false){
+ if(sampling.value&&!props.navigating){
+  wanted.value=kind==='overview'?undefined:{kind,path,failed,token:token.value}
+  return
+ }
+ if(pane.value!==kind||path||failed)void read(kind,path,failed)
+}
+function follow(){
+ const v=wanted.value
+ wanted.value=undefined
+ if(v&&v.token===token.value&&!props.navigating)void read(v.kind,v.path,v.failed)
+}
 const filesVisited=ref(false)
 const filters:Record<string,{query:string,filter:string,sort:string,selected:string}>={}
 function canLeave(){
@@ -50,6 +66,7 @@ function canLeave(){
  return !ops.value || ops.value.canLeave()
 }
 async function ready(){
+ wanted.value=undefined
  if(reading.value&&pane.value==='overview'){
   await new Promise<void>(resolve=>{
    const stop=watch(reading,()=>{stop();clearTimeout(limit);resolve()})
@@ -85,7 +102,7 @@ async function read(kind:string,path='',failed=false){
  if(result.Sample){chart.value=[...chart.value.slice(-59),result.Sample];emit('sample',result.Sample)}
  text.value=result.Text??''
  }catch(e){if(g===revision){error.value=String(e);if(kind==='overview'&&!props.relaxed)chart.value=[]}}
- finally{if(g===revision)reading.value=false}
+ finally{if(g===revision){reading.value=false;follow()}}
 }
 
 function poll(){
@@ -93,12 +110,12 @@ function poll(){
  if(props.visible&&!props.navigating&&!outcome.working&&pane.value==='overview'&&!reading.value&&(!error.value?Date.now()-last>=3000:props.relaxed&&Date.now()-last>=10000))void read('overview')
 }
 watch(()=>props.visible,visible=>{
- if(!visible){revision++;reading.value=false;error.value=''}
+ if(!visible){revision++;reading.value=false;error.value='';wanted.value=undefined}
  else poll()
 })
 watch(()=>props.admin,on=>{
  if(!on&&['deploy','config'].includes(pane.value))pane.value='overview'
- error.value='';last=0
+ error.value='';last=0;wanted.value=undefined
 })
 onMounted(()=>{poll();timer=window.setInterval(poll,1000)})
 onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
@@ -113,7 +130,7 @@ onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
    </span><button :disabled="busy" @click="emit('disconnect')"><Unplug/>断开</button></div>
    <p v-if="online.User==='root'" class="risk"><ShieldAlert/> root 高权限会话　此账户可以修改整台服务器。交互终端能执行任意命令，图形文件写入须另行验证。</p>
    </div>
-   <nav><button v-for="[id,title] in tabs" :key="id" :class="{chosen:pane===id}" :title="remote&&(id==='shell'||admin&&id==='logs')?'远程只读期间此操作不可用':admin&&id==='shell'?(relaxed?'终端始终使用登录账户，不带 sudo':'请先退出管理员模式，终端仅使用登录账户'):''" :disabled="reading||((admin&&!relaxed||remote)&&id==='shell')||(admin&&remote&&id==='logs')" @click="pane!==id&&read(id)">{{title}}<small v-if="id==='shell'&&shellCount"> {{shellCount}}</small></button><span class="grow"/><button v-if="pane!=='deploy'&&pane!=='config'&&pane!=='files'&&pane!=='shell'&&!desk(pane)" :disabled="reading" @click="read(pane)"><RefreshCw/>刷新</button></nav>
+   <nav><button v-for="[id,title] in tabs" :key="id" :class="{chosen:pane===id,waiting:wanted?.kind===id}" :aria-busy="wanted?.kind===id" :title="wanted?.kind===id?'本次采样结束后打开':remote&&(id==='shell'||admin&&id==='logs')?'远程只读期间此操作不可用':admin&&id==='shell'?(relaxed?'终端始终使用登录账户，不带 sudo':'请先退出管理员模式，终端仅使用登录账户'):''" :disabled="reading&&!sampling||((admin&&!relaxed||remote)&&id==='shell')||(admin&&remote&&id==='logs')" @click="visit(id)">{{title}}<small v-if="id==='shell'&&shellCount"> {{shellCount}}</small></button><span class="grow"/><button v-if="pane!=='deploy'&&pane!=='config'&&pane!=='files'&&pane!=='shell'&&!desk(pane)" :disabled="reading" @click="read(pane)"><RefreshCw/>刷新</button></nav>
    <p v-if="recovering" class="risk" role="status">连接中断，正在自动重连。重连前会重新核对主机指纹，管理员授权和未完成的操作不会恢复。</p>
    <p v-else-if="settling" class="risk" role="status">锁定前提交的操作仍在收尾，完成后可在操作记录中查看结果。</p>
    <p v-if="error" class="risk" role="alert">{{error}}</p>
@@ -121,7 +138,7 @@ onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
     <div class="metrics"><article v-for="(k,i) in fields" :key="k"><small>{{labels[i]}}</small><strong>{{metric(sample?.[k],i===3)}}</strong><Trend v-if="chart.length>1" :values="chart" :fields="[k]" mini/><small v-else>正在建立趋势</small></article></div>
     <article><h3>近期趋势　  <span class="cpu">处理器</span>　<span class="ram">内存</span></h3><Trend v-if="chart.length>1" :values="chart" :fields="['CPU','Memory']"/><p v-else>收到两次采样后显示趋势</p>
     <p>{{sample?.System||'等待采样'}}　{{sample?'已运行 '+Math.floor(sample.Uptime/3600)+' 小时':''}}</p></article>
-    <button class="failure-card" @click="read('services','',true)" :disabled="reading"><ShieldAlert/>异常服务　{{failures===undefined?'点击检查':'上次检查 '+failures+' 项'+(partial?'（部分）':'')}} <ArrowRight/></button>
+    <button class="failure-card" @click="visit('services','',true)" :disabled="reading&&!sampling"><ShieldAlert/>异常服务　{{failures===undefined?'点击检查':'上次检查 '+failures+' 项'+(partial?'（部分）':'')}} <ArrowRight/></button>
     <p>{{admin&&remote?'临时只读。可浏览系统目录和服务状态，无法查看文件内容或更改服务器。':admin?'可浏览系统目录。切换主机保留授权，断开或锁定时撤销。':'文件管理操作需要单独授权。'}}{{shellCount?'后台终端已暂停输入。':'未开启终端。'}}{{relaxed&&online.Method==='agent'?'断线后自动重连，终端需重新开启。':'断线后需手动重新连接。'}}</p>
    </template>
    <DeployDesk v-if="visible&&pane==='deploy'&&admin&&!remote&&!localOnly&&online.User!=='root'" ref="deploy" :id="online.ID" :token="token" :key="token" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
@@ -141,4 +158,5 @@ onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
 .bar .elevated{border-color:#b88e55;background:#31291e;color:#ffd899}
 .sudo{color:#ffd899;font-weight:600}
 .bar button{white-space:nowrap}
+nav .waiting{color:#c8ceff;box-shadow:inset 0 -2px #96a0ff}
 </style>
