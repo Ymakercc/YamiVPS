@@ -199,7 +199,8 @@ func (m *Management) recover(s *managedSession) {
 }
 
 // Each attempt repeats the complete identity check: the live host key against
-// the saved pin, the selected key only, and the same remote UID as before.
+// the saved pin, the selected key only, and the same remote UID as before. The
+// login compares the host key before it authenticates, so there is one contact.
 func (m *Management) reconnect(s *managedSession) error {
 	b := m.b
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -226,14 +227,6 @@ func (m *Management) reconnect(s *managedSession) error {
 			_ = b.audit(s.id, "管理主机指纹冲突", "自动重连已阻断")
 		}
 	}
-	pin, e := candidate(ctx, saved{Profile: s.host.target()})
-	if e != nil {
-		return e
-	}
-	if pin != s.host.Pin {
-		conflict()
-		return route.ErrHost
-	}
 	b.mu.Lock()
 	ok := valid()
 	b.mu.Unlock()
@@ -247,7 +240,7 @@ func (m *Management) reconnect(s *managedSession) error {
 	var hasSudo bool
 	hooks.detectSudo = func() { hasSudo = true }
 	hooks.setUID = func(id string) { uid = id }
-	client, e := managedLogin(ctx, s.host.ManagedProfile, pin, hooks, conflict)
+	client, e := managedLogin(ctx, s.host.ManagedProfile, s.host.Pin, hooks, conflict)
 	if e != nil {
 		return e
 	}

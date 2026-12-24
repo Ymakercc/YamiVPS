@@ -458,7 +458,7 @@ func TestReconnect(t *testing.T) {
 			t.Fatal("grant survived")
 		}
 		b.mu.Unlock()
-		if x.f.connections.Load() != 4 || x.f.signers.Load() != 2 || x.f.asked.Load() != asked || x.f.hello.Load() != hello {
+		if x.f.connections.Load() != 3 || x.f.signers.Load() != 2 || x.f.asked.Load() != asked || x.f.hello.Load() != hello {
 			t.Fatal("identity check", x.f.connections.Load(), x.f.signers.Load())
 		}
 		if hidden {

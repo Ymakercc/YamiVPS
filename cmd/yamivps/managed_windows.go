@@ -389,9 +389,15 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 			_ = b.audit(id, "管理主机指纹冲突", "阻断")
 		}
 	}
-	pin, e := candidate(ctx, saved{Profile: h.target()})
-	if e != nil {
-		return e
+	// A separate look at the fingerprint is only needed when someone has to
+	// compare it. Otherwise the login checks the live key against the saved one
+	// itself, before any user name, password or signature leaves this computer.
+	pin := h.Pin
+	if !relaxed || !quick && !known {
+		var e error
+		if pin, e = candidate(ctx, saved{Profile: h.target()}); e != nil {
+			return e
+		}
 	}
 	b.mu.Lock()
 	if !b.alive() || b.managed != s {
@@ -441,7 +447,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	if allowRoot {
 		role = "root"
 	}
-	e = b.audit(id, "管理登录 · "+role, outcome)
+	e := b.audit(id, "管理登录 · "+role, outcome)
 	b.mu.Unlock()
 	if e != nil {
 		return e
