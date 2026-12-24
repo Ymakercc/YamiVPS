@@ -1,59 +1,80 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
-> **M9.0 开发预览 · Windows 11 x64 · 尚未正式签名**
+**在 Windows 桌面管理 Linux VPS。** 查看资源、编辑文件、管理服务和 Docker 容器，需要时再打开终端。服务器上不用安装专门的客户端。
+
+[English](README_EN.md) · [安全模式](docs/guides/m90.md) · [文件与容器](docs/guides/m90-files.md) · [更新记录](CHANGELOG.md) · [安全](SECURITY.md) · [隐私](PRIVACY.md)
+
+> **M9.0 开发预览 · Windows 11 x64 · 简体中文界面 · 未签名**
 >
-> [开发交接与构建](CLAUDE.md) · [安全模式](docs/guides/m90.md) · [M8.8.1 隔离验收记录](docs/development/M8.8.1-validation.md) · [Docker 部署](docs/guides/m88.md)
->
-> 本分支包含多标签管理、可视化 sudo、文件恢复、Nginx 站点编辑和 Docker 部署。M8.8.1 修复了新卷默认用户无法写入的问题。首次准备辅助镜像须单独确认。真人桌面验收仍待完成。下方的 RC1 介绍和截图保留供对照。
+> 这是供测试的源码，没有正式发布，也没有安装包。请先用可以随时重建的测试服务器，不要直接管理业务服务器。已验证和未验证的内容见[当前状态](#当前状态)。
 
-**在 Windows 桌面管理 Linux VPS。** 从全部主机中找到异常服务器，回看告警时的性能曲线，再打开日志、SSH 终端或 SFTP 目录。
+![主机概览，显示处理器、内存、根分区和近期趋势](docs/images/overview.png)
 
-[English](README_EN.md) · [首次连接](docs/guides/first-connection.md) · [构建指南](docs/development/build.md) · [安全](SECURITY.md) · [隐私](PRIVACY.md) · [更新记录](CHANGELOG.md)
-
-> **1.0 RC1 安全修订 · Windows 11 x64 · 简体中文**
->
-> 首次打开工作区为空时，请先核对[数据位置与迁移方式](PRIVACY.md)。旧预览版的数据仍在原目录。维护安装时，请保留当初使用的原始安装包。详见[本次修订](CHANGELOG.md)。
->
-> 此分支提供候选版源码，供隔离验证。尚无正式签名安装包。安装向导会拒绝未签名文件，请保留系统安全保护。第一版原创源码采用 [MPL-2.0](LICENSE)。
-
-![单机概览中的监控曲线、只读会话和快捷操作](docs/images/overview.png)
-
-| [全部主机](docs/images/fleet.png) | [历史分析](docs/images/performance.png) |
+| 文件管理 | Docker 容器 |
 | --- | --- |
-| [![按异常优先显示主机状态](docs/images/fleet.png)](docs/images/fleet.png) | [![查看 CPU 走势和观测缺口](docs/images/performance.png)](docs/images/performance.png) |
-| 区分在线、待重连和数据过期 | 查看告警前后的负载与采样缺口 |
+| [![浏览目录、预览文件并编辑文本](docs/images/files.png)](docs/images/files.png) | [![查看容器状态、端口和资源占用](docs/images/docker.png)](docs/images/docker.png) |
 
-截图取自 M6.5 界面测试，使用模拟主机和读数。RC1 的版本标识和部分交互已有变化。
+截图来自 M9.0 界面测试，主机和读数都是虚构的。
 
-## 从告警到排查
+## 可以做什么
 
-| 任务 | 操作 |
+| 任务 | 功能 |
 | --- | --- |
-| 找到需要处理的主机 | 在「全部主机」按异常优先排序。最多保存 200 个档案，同时保留 5 个会话。 |
-| 判断内存压力 | 打开内存诊断，对照可用内存、换页速度和内存压力。Swap 占用高本身不足以判断故障。 |
-| 回看异常 | 从事件中心定位监控曲线。锁定工作区会中断监控，观测空白不等于服务器停机。 |
-| 管理服务与文件 | 通过快捷工具查看进程、服务、容器和日志，或进入 SFTP 浏览、编辑和传输文件。 |
-| 核对续费信息 | 在本机按币种管理费用和到期提醒。应用不会代扣或续费。 |
+| 连接服务器 | 用 Windows SSH Agent 中的密钥，或每次输入密码。首次连接核对主机指纹。最多保存 200 台主机，同时连接 4 台。支持本机 SOCKS5 代理。 |
+| 查看运行情况 | 处理器、内存、根分区、网络和近期趋势，以及进程、日志、磁盘和网络诊断。 |
+| 使用终端 | 多标签和分屏。切换页面后内容保留。 |
+| 管理文件 | 浏览、预览、编辑、上传和下载，支持多选和整个文件夹。管理员模式可以修改 `/etc`、`/var/www` 等目录。覆盖前自动备份，每个文件保留最近 20 份，可以恢复。 |
+| 管理服务和进程 | 启动、停止、重启、重载和设置开机启动，结束进程。 |
+| 管理 Docker | 启停已有容器，包括由 Compose 创建的容器。通过表单部署 1 到 4 个服务的新项目。 |
+| 修改 Nginx | 调整简单静态站点的请求体大小和两项超时。 |
 
 按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索主机、命令和设置。
 
-## 开始验证
+## 安全设计
 
-1. 在干净的 Windows 11 x64 测试环境中按[构建指南](docs/development/build.md)准备 Git、PowerShell、Go、Node.js 和 WebView2。
-2. 在本分支仓库根目录执行下方命令。成功后到终端打印的输出目录核对 `manifest.json` 和 `YamiVPS.exe`。
-3. 仅在受控环境中使用测试账户。按[首次连接指南](docs/guides/first-connection.md)解锁并核对主机指纹，先验证只读监控。
+- **连接**　主机指纹与保存的不一致时停止连接并隔离该主机。登录密码不保存，私钥留在 Windows SSH Agent。
+- **数据**　主机档案加密保存在本机。程序没有自己的云端服务，不上传你的档案。
+- **操作**　默认的均衡模式不打断日常操作。重启、停止和覆盖确认一次，高风险操作每次都要 Windows Hello。需要更严格时，可以在设置中切换到严格模式。
+- **管理员模式**　使用服务器上已有的免密 sudo，不修改 sudo 配置。断线后不自动恢复授权。
 
-```powershell
-./scripts/pipeline.ps1 -Action current
-```
+均衡模式锁定界面后仍保持连接，部分数据留在内存中。详见[安全模式](docs/guides/m90.md)。
 
-若测试因 Windows 临时目录使用短路径而失败，请按[路径检查说明](docs/development/build.md)核对本次构建环境。
+## 目前的限制
 
-**权限边界**　日常监控与交互终端使用不同的普通账户和密钥。客户端只读限制不能收回远端账户本身的权限。锁定后会断开会话，已提交给服务器的任务可能继续执行。
+- 编辑文件和管理员模式要求服务器已有 Python 3.8 或更高版本。Docker 部署要求 Docker Engine 28 或更高版本。
+- 管理员模式要求服务器已允许免密 sudo，不支持输入 sudo 密码。
+- 历史分析、告警和费用提醒只用于「持续监控」主机。通过「添加服务器」加入的主机只显示近期趋势。
+- 在 `YamiVPS` 目录以外，不能重命名、移动或删除文件。SSH、账户、网络等关键配置只能查看。
+- 占用当前 SSH 端口，或端口无法核实的容器只能查看。
+- Nginx 页面打不开带反向代理或证书的站点。保存后不会自动重载服务。
+- Docker 部署只接受表单，不能导入已有的 Compose 文件，也不支持私有镜像仓库。
+- 本机配置备份不包含通过「添加服务器」加入的主机。
 
-## 深入阅读
+## 当前状态
 
-[文档与目录索引](docs/README.md) · [安全边界](docs/security/README.md) · [贡献与反馈](CONTRIBUTING.md) · [历史设计和验收记录](docs/archive/README.md)
+| 内容 | 状态 |
+| --- | --- |
+| M9.0 首个测试版（提交 `7513c8f`） | 已在一台 Windows 11 x64 电脑上构建。自动测试 222 项通过，0 项失败，10 项因缺少测试环境而跳过 |
+| 之后的提速、Docker 启停和文件管理 | 只在云端用虚构数据测试。在模拟 Windows 的环境中，Go 测试 206 项通过，9 项跳过，11 项失败。这 11 项在修改前的同一环境中同样失败。尚未在真实 Windows 上复测 |
+| Windows Hello、真实服务器和长时间运行 | M9.0 尚未验证 |
+| ARM64 服务器 | 尚未验证 |
+| 签名和安装包 | 尚未提供 |
+
+## 试用
+
+需要 Windows 11 x64、Git、PowerShell 7.3 或更高版本、Go、Node.js 和 WebView2。
+
+下载并双击 [test-preview.cmd](scripts/test-preview.cmd)。它会下载代码、运行自动测试并构建程序，结果和 `YamiVPS-M9.0.exe` 保存在 `%LOCALAPPDATA%\YamiVPS-Test\results`。测试过程不连接服务器，也不打开已有工作区。
+
+程序未签名，Windows 可能提示来源未知。请只运行自己构建的程序，不要为此关闭系统保护。
+
+M9.0 使用独立的工作区。首次打开时为空，可以选择「从旧版导入」。旧版数据不会改动，见[数据与隐私](PRIVACY.md)。
+
+手动构建的步骤和代码结构见[开发说明](CLAUDE.md)。
+
+## 更多资料
+
+[文档目录](docs/README.md) · [Docker 部署](docs/guides/m88.md) · [Nginx 配置](docs/guides/m876.md) · [安全边界](docs/security/README.md) · [参与和反馈](CONTRIBUTING.md) · [历史记录](docs/archive/README.md)
 
 ## 开源与分发
 

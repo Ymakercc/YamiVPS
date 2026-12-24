@@ -1,6 +1,8 @@
 # YamiVPS 文档
 
-**M9.0** · [安全模式](guides/m90.md) · [交接与预览构建](../CLAUDE.md) · [M8.8.1 测试记录](development/M8.8.1-validation.md)
+**M9.0** · [安全模式](guides/m90.md) · [文件与容器](guides/m90-files.md) · [交接与预览构建](../CLAUDE.md) · [M8.8.1 测试记录](development/M8.8.1-validation.md)
+
+以下指南写于 M8.7 至 M8.8。与上面两页不一致时，以上面两页为准。
 
 [主机与标签](guides/m871.md) · [管理员模式](guides/m872.md) · [浏览权限](guides/m873.md) · [可恢复删除](guides/m874.md) · [文件管理](guides/m875.md) · [站点配置](guides/m876.md) · [Docker 部署](guides/m88.md)
 

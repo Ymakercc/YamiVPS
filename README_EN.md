@@ -1,54 +1,69 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
-> **M9.0 development preview · Windows 11 x64 · Unsigned**
->
-> Start with the [handoff and build instructions](CLAUDE.md), [M8.8.1 validation record](docs/development/M8.8.1-validation.md) and [Docker guide](docs/guides/m88.md) in Chinese. This branch adds session tabs, scoped sudo, file recovery, Nginx site editing and Docker deployment. M8.8.1 initializes new volumes for non-root workloads. Interactive acceptance is pending. The RC1 overview below describes the earlier release candidate.
-
-**Manage Linux VPS hosts from a Windows desktop.** Find a host that needs attention, inspect the performance graph around an alert, then check logs, browse files over SFTP or open an SSH terminal.
+**Manage Linux VPS hosts from a Windows desktop.** Check resources, edit files, control services and Docker containers, and open a terminal when you need one. No agent has to be installed on the server.
 
 [简体中文](README.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Changes](CHANGELOG.md) · [Documentation in Chinese](docs/README.md)
 
-> **1.0 RC1 security update · Windows 11 x64 · Simplified Chinese interface**
+> **M9.0 development preview · Windows 11 x64 · Simplified Chinese interface · Unsigned**
 >
-> This revision uses a separate local workspace. If it opens empty, leave your previous files in place and review [storage and migration](PRIVACY.md). Keep the original installer for maintenance. See the [change log](CHANGELOG.md).
->
-> Source preview for isolated testing. No signed installer is available. Setup rejects unsigned builds. Keep Windows security protections enabled. Original project source is available under [MPL-2.0](LICENSE).
+> This is source code for testing. There is no official release and no installer. Start with a test server that you can rebuild, not a production host. See [current status](#current-status) for what has been verified.
 
-![Host overview with resource trends and a read-only session](docs/images/overview.png)
+![Host overview with CPU, memory, root partition and recent trends](docs/images/overview.png)
 
-| [Fleet](docs/images/fleet.png) | [Performance history](docs/images/performance.png) |
+| Files | Docker containers |
 | --- | --- |
-| [![Sort hosts by status](docs/images/fleet.png)](docs/images/fleet.png) | [![Inspect gaps in CPU measurements](docs/images/performance.png)](docs/images/performance.png) |
+| [![Browse directories, preview files and edit text](docs/images/files.png)](docs/images/files.png) | [![Container state, ports and resource use](docs/images/docker.png)](docs/images/docker.png) |
 
-These M6.5 screenshots use simulated hosts and readings. Some controls and labels have changed in RC1.
+Screenshots come from the M9.0 interface tests. Hosts and readings are fictional.
 
 ## What you can do
 
-- Save up to 200 hosts and keep up to five sessions open. Distinguish stale readings from connection failures.
-- Inspect memory pressure, swap activity, CPU trends and gaps in monitoring. Open the graph at the time of an alert.
-- Check services, containers and logs. Browse, edit and transfer files over SFTP.
-- Track renewal dates and costs locally by currency. YamiVPS does not make payments.
+- **Connect** with a key in the Windows SSH Agent or a password typed each time. Verify the host fingerprint on first contact. Save up to 200 hosts and connect to four at once. A local SOCKS5 proxy is supported.
+- **Check a host**: CPU, memory, root partition, network and recent trends, plus processes, logs, disks and network diagnostics.
+- **Use terminals** in tabs and split panes. Their content stays when you change pages.
+- **Manage files**: browse, preview, edit, upload and download, including several files or a whole folder. Administrator mode can change directories such as `/etc` and `/var/www`. Files are backed up before they are overwritten, and the latest 20 versions of each can be restored.
+- **Control services and processes**: start, stop, restart, reload, enable or disable a service, or end a process.
+- **Manage Docker**: start and stop existing containers, including those created by Compose. Deploy a new project of one to four services from a form.
+- **Adjust Nginx**: request body size and two timeouts for simple static sites.
 
-## Build the candidate
+## Security
 
-Use a clean Windows 11 x64 checkout of `release/1.0-rc1` with Git, PowerShell 7.3+, Go 1.27.5, Node.js 22.22.1, npm 10, WebView2 and the 64-bit .NET Framework 4.x C# compiler. Run from the repository root.
+- A host whose fingerprint differs from the saved one is not connected and is quarantined. Login passwords are not saved. Private keys stay in the Windows SSH Agent.
+- Host profiles are encrypted on your computer. YamiVPS has no cloud service of its own and does not upload them.
+- The default balanced mode does not interrupt routine work. Restarting, stopping and overwriting ask once. High-risk actions need Windows Hello every time. A strict mode is available in settings.
+- In balanced mode, connections stay open behind the lock screen and some data remains in memory. See the [security modes](docs/guides/m90.md) in Chinese.
 
-```powershell
-./scripts/pipeline.ps1 -Action current
-```
+## Current limits
 
-Check the printed output directory for `manifest.json` and `YamiVPS.exe`. The manifest should identify an internal `current` build with version `1.0.0.0`. The legacy package command builds an older version. See the [build guide](docs/development/build.md) for offline builds, UI tests and Windows short-path troubleshooting.
+- Editing files and administrator mode need Python 3.8 or later on the server. Docker deployment needs Docker Engine 28 or later.
+- Administrator mode needs passwordless sudo that already exists on the server.
+- Performance history, alerts and renewal reminders only work for hosts under continuous monitoring (持续监控). Hosts added with the main button (添加服务器) show recent trends only.
+- Files outside the `YamiVPS` directory cannot be renamed, moved or deleted. SSH, account and network configuration is view-only.
+- Containers that publish the current SSH port, or whose ports cannot be verified, are view-only.
+- Nginx sites with a reverse proxy or certificates cannot be opened. Saving does not reload the service.
+- Docker deployment uses a form. Existing Compose files and private registries are not supported.
+- Local configuration backups do not include hosts added with the main button.
 
-## First connection
+## Current status
 
-Use Windows Hello, the Windows OpenSSH client and SSH Agent. Start with a non-root monitoring account on a test host. Verify its ED25519 host fingerprint through an independent channel before connecting. An interactive terminal requires a separate non-root account and key.
+| Area | Status |
+| --- | --- |
+| First M9.0 test build (commit `7513c8f`) | Built on one Windows 11 x64 computer. 222 automated tests passed, 0 failed, 10 were skipped because their test environment was missing |
+| Later speed, Docker and file changes | Tested only in the cloud with synthetic data. In an emulated Windows environment, 206 Go tests passed, 9 were skipped and 11 failed. The same 11 failed there before the changes. Not yet retested on real Windows |
+| Windows Hello, real servers and long runs | Not yet verified for M9.0 |
+| ARM64 servers | Not yet verified |
+| Signing and installer | Not available |
 
-Read-only controls apply inside the client. Restrict permissions on the server as well. Locking the workspace ends local sessions and monitoring. Work already accepted by the server may continue. Gaps in observations do not establish downtime.
+## Try it
 
-[Connection guide](docs/guides/first-connection.md) · [Data and backups](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
+You need Windows 11 x64, Git, PowerShell 7.3 or later, Go, Node.js and WebView2.
+
+Download and double-click [test-preview.cmd](scripts/test-preview.cmd). It downloads the code, runs the automated tests and builds the app. Results and `YamiVPS-M9.0.exe` are saved in `%LOCALAPPDATA%\YamiVPS-Test\results`. The tests do not contact a server or open an existing workspace.
+
+The app is unsigned, so Windows may warn about an unknown publisher. Run only a build you made yourself, and keep Windows protections enabled. M9.0 uses its own workspace, which starts empty. You can import from an earlier version, whose data is left unchanged.
 
 ## License and distribution
 
 Original YamiVPS source and documentation are licensed under the [Mozilla Public License 2.0](LICENSE). See [NOTICE](NOTICE) for scope. Commercial use is permitted. When distributing executables, tell recipients how to obtain the corresponding MPL-covered source, including distributed modifications. Retain applicable notices and follow the terms of third-party components.
 
-[Third-party notices](THIRD_PARTY_NOTICES.md) · [Branding](BRANDING.md) · [Report a vulnerability privately](https://github.com/Ymakercc/YamiVPS/security/advisories/new)
+[Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Branding](BRANDING.md) · [Report a vulnerability privately](https://github.com/Ymakercc/YamiVPS/security/advisories/new)
