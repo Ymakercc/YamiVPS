@@ -107,12 +107,26 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 		}
 		for req := range requests {
 			var q struct{ Text string }
-			if req.Type == "subsystem" && (f.mode == "files" || f.mode == "hidden" || f.mode == "many") && ssh.Unmarshal(req.Payload, &q) == nil && q.Text == "sftp" {
+			if req.Type == "subsystem" && (f.mode == "files" || f.mode == "hidden" || f.mode == "many" || f.mode == "links") && ssh.Unmarshal(req.Payload, &q) == nil && q.Text == "sftp" {
 				req.Reply(true, nil)
 				mem := sftp.InMemHandler()
 				if f.mode == "hidden" {
 					for _, p := range []string{"/.ssh", "/.ssh/keys", "/.cache", "/etc"} {
 						if mem.FileCmd.Filecmd(sftp.NewRequest("Mkdir", p)) != nil {
+							return
+						}
+					}
+				}
+				if f.mode == "links" {
+					for _, p := range []string{"/real", "/real/sub", "/other", "/other/deep"} {
+						if mem.FileCmd.Filecmd(sftp.NewRequest("Mkdir", p)) != nil {
+							return
+						}
+					}
+					for link, target := range map[string]string{"/link": "/real", "/real/hop": "/other"} {
+						r := sftp.NewRequest("Symlink", target)
+						r.Target = link
+						if mem.FileCmd.Filecmd(r) != nil {
 							return
 						}
 					}

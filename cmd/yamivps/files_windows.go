@@ -126,6 +126,12 @@ func browse(ctx context.Context, client *sftp.Client, p string, preview bool) (v
 	if !info.IsDir() {
 		return v, fileops.ErrFile
 	}
+	return entries(ctx, client, p)
+}
+
+// entries lists a directory whose path the caller has already checked.
+func entries(ctx context.Context, client *sftp.Client, p string) (v Listing, err error) {
+	v.Path = p
 	children, e := client.ReadDirContext(ctx, p)
 	if e != nil {
 		return v, fileops.ErrFile

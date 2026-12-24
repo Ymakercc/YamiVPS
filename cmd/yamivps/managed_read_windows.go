@@ -250,14 +250,45 @@ func managedDirectory(ctx context.Context, client *ssh.Client, dir string) (*Lis
 	if e != nil || !directoryPath(dir) {
 		return nil, fileops.ErrUnsafePath
 	}
+	if e = plainPath(c, dir); e != nil {
+		return nil, e
+	}
+	list, e := entries(ctx, c, dir)
+	return &list, e
+}
+
+// plainPath accepts a directory only if it is its own canonical path and every
+// level above it is a real directory, not a link. The questions do not depend on
+// each other, so they are sent together and cost one round trip, not one each.
+func plainPath(c *sftp.Client, dir string) error {
+	checks := []func() bool{func() bool {
+		canon, e := c.RealPath(dir)
+		return e == nil && canon == dir
+	}}
 	var prefix string
 	for _, item := range strings.Split(strings.TrimPrefix(dir, "/"), "/") {
 		prefix += "/" + item
-		st, err := c.Lstat(prefix)
-		if err != nil || !st.IsDir() {
-			return nil, fileops.ErrUnsafePath
-		}
+		level := prefix
+		checks = append(checks, func() bool {
+			st, e := c.Lstat(level)
+			return e == nil && st.IsDir()
+		})
 	}
-	list, e := browse(ctx, c, dir, false)
-	return &list, e
+	answers := make(chan bool, len(checks))
+	slots := make(chan struct{}, 16) // stay well below what a server queues
+	for _, ask := range checks {
+		go func() {
+			slots <- struct{}{}
+			answers <- ask()
+			<-slots
+		}()
+	}
+	ok := true
+	for range checks {
+		ok = <-answers && ok
+	}
+	if !ok {
+		return fileops.ErrUnsafePath
+	}
+	return nil
 }
