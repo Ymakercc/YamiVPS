@@ -35,7 +35,8 @@ class Operations(unittest.TestCase):
         self.live = self.config = json.dumps({"80/tcp":[{"HostPort":"8080"}]})
         self.random_ports = "false"
         self.sent = []
-        for p in (patch.dict(os.environ, SSH_CONNECTION="127.0.0.1 1234 127.0.0.1 2222"),
+        self.net, self.priv, self.pidmode, self.caps, self.name, self.image = "bridge", "false", "", "0", "app", "nginx:stable"
+        for p in (patch.object(sys, "argv", ["ops", "127.0.0.1 1234 127.0.0.1 2222"]),
                   patch.object(subprocess, "Popen", side_effect=AssertionError("external command")),
                   patch.object(signal, "pidfd_send_signal", side_effect=lambda *a: self.sent.append(a), create=True),
                   patch.object(os, "pidfd_open", return_value=201, create=True),
@@ -60,8 +61,8 @@ class Operations(unittest.TestCase):
         if "stats" in args:
             return self.cid+"|2.7%|3 MiB / 128 MiB"
         if "inspect" in args:
-            return "|".join([self.cid,"/app",self.state,self.start,"-",self.health,"nginx:stable",
-                             "false","bridge","","","0",self.mount,"0",self.live,self.config,self.random_ports])
+            return "|".join([self.cid,"/"+self.name,self.state,self.start,"-",self.health,self.image,
+                             self.priv,self.net,self.pidmode,"",self.caps,self.mount,"0",self.live,self.config,self.random_ports])
         if "restart" in args:
             self.start = "second"
         return ""
@@ -215,28 +216,76 @@ class Operations(unittest.TestCase):
         with self.assertRaises(Reject):
             ops["execute"](q)
 
+    def row(self):
+        return ops["execute"](self.request("docker"))["Rows"][0]
+
     def test_ssh_port_guard(self):
-        initial = self.live
-        for port in ["22", "2222", "0", "65536", "", "bad"]:
-            self.live = self.config = json.dumps({"80/tcp":[{"HostPort": port}]})
-            with self.assertRaises(Reject):
-                ops["execute"](self.plan("docker"))
-        self.live = self.config = initial
-        for unknown in ["null", "{}", "[]", "", "{", '{"2222/tcp":null}']:
-            self.live = unknown
-            self.assertFalse(ops["execute"](self.request("docker"))["Rows"][0]["Actions"])
-        self.live = initial
-        self.random_ports = "true"
-        self.assertFalse(ops["execute"](self.request("docker"))["Rows"][0]["Actions"])
-        self.random_ports = "false"
-        with patch.dict(os.environ, SSH_CONNECTION="host 1 host 22"):
-            self.assertFalse(ops["execute"](self.request("docker"))["Rows"][0]["Actions"])
-        self.state, self.live = "exited", "{}"
-        self.assertEqual(ops["execute"](self.request("docker"))["Rows"][0]["Actions"], ["start"])
-        self.config = initial.replace("8080","2222")
+        def publish(port, inside="80/tcp"):
+            return json.dumps({inside: [{"HostPort": port}]})
+        for port in ("2222", "2200-2300", "65536", "bad", "9-1"):
+            for live, config in ((publish(port), publish(port)), (publish("8080"), publish(port)), (publish(port), publish("8080"))):
+                self.live, self.config = live, config
+                row = self.row()
+                self.assertEqual((row["Actions"], row["Reason"], row["VerifiedPort"]), ([], "port", 0), port)
+                with self.assertRaises(Reject):
+                    ops["execute"](self.plan("docker"))
+        for broken in ("[]", "", "{", '{"80/tcp":[{}]}'):
+            self.live = broken
+            self.assertEqual(self.row()["Reason"], "port")
+        self.state, self.live, self.config = "exited", "{}", publish("2222")
         with self.assertRaises(Reject):
-            ops["execute"](self.plan("docker","start"))
-        self.assertEqual(self.count("start")+self.count("restart"),0)
+            ops["execute"](self.plan("docker", "start"))
+        self.assertEqual(self.count("start")+self.count("restart"), 0)
+
+    def test_real_listener_behind_nat(self):
+        # The profile says 2222, the server itself listens on 22.
+        for argv in (["ops", "10.0.0.9 1 10.0.0.1 22"], ["ops", ""], ["ops"]):
+            with patch.object(sys, "argv", argv):
+                for port, reason in (("22", "port"), ("2222", "port"), ("8080", "")):
+                    self.live = self.config = json.dumps({"80/tcp": [{"HostPort": port}]})
+                    self.assertEqual(self.row()["Reason"], reason)
+        # Port 22 is free for a container when SSH listens elsewhere.
+        self.live = self.config = json.dumps({"22/tcp": [{"HostPort": "22"}]})
+        self.assertEqual(self.row()["Reason"], "")
+
+    def test_everyday_containers(self):
+        everyday = (dict(net="shop_default"), dict(mount="bind volume"), dict(live="{}", config="{}"),
+                    dict(live="null", config="null"), dict(live='{"80/tcp":null}', config="{}"),
+                    dict(random_ports="true", config="{}"), dict(config='{"80/tcp":[{"HostPort":""}]}'),
+                    dict(name="login-security", image="docker/auth:1"))
+        for change in everyday:
+            before = {k: getattr(self, k) for k in change}
+            for k, v in change.items():
+                setattr(self, k, v)
+            row = self.row()
+            self.assertEqual((row["Actions"], row["Reason"], row["Caution"]), (["stop", "restart"], "", ""), change)
+            for k, v in before.items():
+                setattr(self, k, v)
+
+    def test_cautious_containers(self):
+        for change, code in ((dict(net="host"), "hostnet"), (dict(net="container:"+"b"*64), "hostnet"),
+                             (dict(priv="true"), "privileged"), (dict(caps="1"), "privileged"), (dict(pidmode="host"), "privileged"),
+                             (dict(name="wg-easy"), "link"), (dict(image="tailscale/tailscale:1"), "link"),
+                             (dict(name="frpc"), "link"), (dict(name="cloudflared-web"), "link")):
+            before = {k: getattr(self, k) for k in change}
+            for k, v in change.items():
+                setattr(self, k, v)
+            row = self.row()
+            self.assertEqual((row["Actions"], row["Caution"]), (["stop", "restart"], code), change)
+            for k, v in before.items():
+                setattr(self, k, v)
+        # The warning is part of what was approved.
+        q = self.plan("docker")
+        self.net = "host"
+        with self.assertRaises(Reject):
+            ops["execute"](q)
+
+    def test_many_ports(self):
+        self.live = self.config = json.dumps({"80/tcp": [{"HostPort": str(n)} for n in range(8000, 8060)]})
+        row = self.row()
+        self.assertTrue(row["Actions"])
+        self.assertRegex(row["Ports"], r" \+[1-9][0-9]$")
+        self.assertLessEqual(len(row["Ports"]), 200)
 
     def test_changed_mapping_before_dispatch(self):
         q=self.plan("docker")
@@ -264,12 +313,6 @@ class Operations(unittest.TestCase):
         self.assertEqual(self.count("restart"),0)
 
     def test_container_limited_actions(self):
-        self.mount = "bind"
-        with self.assertRaises(Reject):
-            ops["execute"](self.plan("docker"))
-        self.mount = ""
-        self.live = self.config = json.dumps({"80/tcp":[{"HostPort":"8080"}]})
-        self.random_ports = "false"
         with self.assertRaises(Reject):
             ops["execute"](self.plan("docker","rm"))
         q = self.plan("docker")
@@ -330,7 +373,7 @@ def bridge():
                 worker.update(started=False, checked=False)
                 if q["Kind"] == "docker":
                     assert 0 < q["SSHPort"] <= 65535
-                    os.environ["SSH_CONNECTION"]="127.0.0.1 1234 127.0.0.1 "+str(q["SSHPort"])
+                    sys.argv=["ops","127.0.0.1 1234 127.0.0.1 "+str(q["SSHPort"])]
                 result=ops["execute"](q)
                 if q["Mode"]=="commit" and q["Kind"]=="services":
                     instance.meta["InvocationID"]="next"

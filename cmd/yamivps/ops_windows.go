@@ -21,7 +21,7 @@ import (
 
 //go:embed scripts/managed_ops.py
 var opProgram string
-var opCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(opProgram, "'", "'\"'\"'") + "'"
+var opCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(opProgram, "'", "'\"'\"'") + "' \"$SSH_CONNECTION\""
 
 type OpsDesk struct {
 	b       *Backend
@@ -41,6 +41,8 @@ type OpItem struct {
 	Started, Memory                                                                    int64
 	Actions                                                                            []string
 	Allowed                                                                            bool
+	// Why this container needs its own verification every time, or empty.
+	Caution string `json:",omitempty"`
 	// Balanced mode, administrator mode off: possible once it is enabled.
 	Elevate []string `json:",omitempty"`
 }
@@ -109,6 +111,15 @@ var opReasons = map[string]string{
 	"denied":      "当前账户权限不足或管理工具拒绝了请求，不会尝试提权",
 	"limit":       "结果超出安全限制，请缩小范围",
 	"timeout":     "读取超时，请稍后手动刷新",
+	"port":        "此容器占用当前 SSH 端口，或端口无法核实，仅允许查看",
+}
+
+// Containers that can cut the connection or control the host. They can be
+// managed, and each start, stop or restart is verified on its own.
+var opCautions = map[string]string{
+	"hostnet":    "使用服务器网络，启停可能影响其他服务或当前连接",
+	"privileged": "拥有服务器特权，启停可能影响整台服务器",
+	"link":       "可能承载 SSH、VPN 或隧道，停止后可能断开当前连接",
 }
 var opSpecial = regexp.MustCompile("(?i)(?:^|[_.@-])(?:reboot|shutdown|poweroff|halt|kexec|suspend|hibernate|nft|ip6tables|netfilter|firewalld|shorewall)(?:$|[_.@-])|dropbear|mosh|tun(nel)?|frpc|frps|zerotier|cloudflared|^init$|^sssd|^pam|^nscd|^route|^netd")
 var opPID = regexp.MustCompile("^[1-9][0-9]{0,6}$")
@@ -187,7 +198,7 @@ func opClean(s string, max int) bool {
 	})
 }
 func opPermitted(kind string, r opRow, action string) bool {
-	if r.Reason != "" || critical.MatchString(r.Name) || opSpecial.MatchString(r.Name) {
+	if r.Reason != "" || kind != "docker" && (critical.MatchString(r.Name) || opSpecial.MatchString(r.Name)) {
 		return false
 	}
 	switch kind {
@@ -209,10 +220,9 @@ func opPermitted(kind string, r opRow, action string) bool {
 		uid, u := strconv.ParseUint(r.UID, 10, 32)
 		return action == "term" && e == nil && pid > 2 && pid <= 4194304 && u == nil && uid >= 1000 && uid != 65534 && r.Started > 0 && containerName.MatchString(r.Name) && len(r.State) == 1 && strings.Contains("RSDTI", r.State)
 	case "docker":
-		image := r.Image[strings.LastIndex(r.Image, "/")+1:]
 		knownHealth := r.Health == "none" || r.Health == "healthy" || r.Health == "unhealthy" || r.Health == "starting" ||
 			r.Health == "pending" && (r.State == "created" || r.State == "exited")
-		if critical.MatchString(image) || opSpecial.MatchString(image) || !knownHealth || image == "" {
+		if !knownHealth || r.Image == "" {
 			return false
 		}
 		return action == "start" && (r.State == "exited" || r.State == "created") || (action == "stop" || action == "restart") && r.State == "running"
@@ -234,10 +244,13 @@ func validateOpRow(kind string, r *opRow) bool {
 			return false
 		}
 	case "docker":
-		if !dockerID.MatchString(r.Target) || !containerName.MatchString(r.Name) {
+		if !dockerID.MatchString(r.Target) || !containerName.MatchString(r.Name) || r.Caution != "" && opCautions[r.Caution] == "" {
 			return false
 		}
 	default:
+		return false
+	}
+	if kind != "docker" && r.Caution != "" {
 		return false
 	}
 	// Never display free-form credential-like metadata as a trusted target.
@@ -464,8 +477,11 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	}
 	now := b.now()
 	until := s.limitReview(now.Add(90 * time.Second))
-	need := b.approveOp(s, action)
+	need := b.approveOp(s, fresh, action)
 	v = OpReview{sudo: q.sudo, Verify: need.hello, Confirm: need.confirm, Ticket: randomID(), Kind: kind, Name: row.Name, Target: row.Target, Action: action, Label: opLabels[action], Before: opBefore(kind, fresh), Effect: opEffect(kind, action), Until: until.UnixMilli()}
+	if fresh.Caution != "" && action != "allow" {
+		v.Effect = opCautions[fresh.Caution] + "。请确认有备用登录方式。" + v.Effect
+	}
 	if v.sudo && action == "allow" {
 		v.Effect = "只允许本次管理员会话管理此对象。远端不会立即变更，每次变更仍需确认。"
 	}
@@ -473,25 +489,34 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	return opReply{}, v, nil
 }
 func sameOperation(a, b opRow) bool {
-	return a.Name == b.Name && a.Target == b.Target && a.Binding == b.Binding && a.Version == b.Version && a.State == b.State && a.UID == b.UID && a.Started == b.Started && a.Policy == b.Policy && a.Generation == b.Generation && a.Image == b.Image && a.VerifiedPort == b.VerifiedPort && a.Ports == b.Ports
+	return a.Name == b.Name && a.Target == b.Target && a.Binding == b.Binding && a.Version == b.Version && a.State == b.State && a.UID == b.UID && a.Started == b.Started && a.Policy == b.Policy && a.Generation == b.Generation && a.Image == b.Image && a.VerifiedPort == b.VerifiedPort && a.Ports == b.Ports && a.Caution == b.Caution
 }
 
-var portPair = regexp.MustCompile(`^([1-9][0-9]{0,4})/(tcp|udp|sctp):([1-9][0-9]{0,4})$`)
+var portPair = regexp.MustCompile(`^[0-9]{1,5}(?:-[0-9]{1,5})?/(?:tcp|udp|sctp):([0-9]{1,5})(?:-([0-9]{1,5}))?$`)
+var portMore = regexp.MustCompile(`^\+[1-9][0-9]{0,4}$`)
 
+// The helper compared every published host port with the real SSH listener.
+// Check what it reports again. No published port at all is fine.
 func dockerPorts(r opRow, port int) bool {
 	if port < 1 || port > 65535 || r.VerifiedPort != port || len(r.Ports) > 200 {
 		return false
 	}
-	for _, item := range strings.Split(r.Ports, " ") {
+	items := strings.Fields(r.Ports)
+	for i, item := range items {
+		if i == len(items)-1 && i > 0 && portMore.MatchString(item) {
+			break
+		}
 		m := portPair.FindStringSubmatch(item)
 		if m == nil {
 			return false
 		}
-		for _, v := range []string{m[1], m[3]} {
-			n, err := strconv.Atoi(v)
-			if err != nil || n > 65535 || n == 22 || n == port {
-				return false
-			}
+		first, _ := strconv.Atoi(m[1])
+		last := first
+		if m[2] != "" {
+			last, _ = strconv.Atoi(m[2])
+		}
+		if first < 1 || last < first || last > 65535 || first <= port && port <= last {
+			return false
 		}
 	}
 	return true
@@ -619,7 +644,7 @@ func evaluateOp(k, a string, prior opRow, reply opReply) OpResult {
 	if !validateOpRow(k, &after) || after.Binding != prior.Binding || after.Target != prior.Target || after.Name != prior.Name {
 		return pending
 	}
-	if k == "docker" && (!dockerPorts(after, prior.VerifiedPort) || after.Ports != prior.Ports) {
+	if k == "docker" && (!dockerPorts(after, prior.VerifiedPort) || after.Ports != prior.Ports || after.Caution != prior.Caution) {
 		return pending
 	}
 	pending.After = opBefore(k, after)
@@ -758,7 +783,7 @@ func (d *OpsDesk) apply(id, token, ticket string, named bool) (OpResult, error) 
 	p := o.plan
 	o.plan = nil
 	r := p.review
-	need := b.approveOp(s, r.Action)
+	need := b.approveOp(s, p.row, r.Action)
 	if named && b.recentHello() {
 		need = approval{}
 	}

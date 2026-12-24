@@ -89,7 +89,10 @@ func (p Preferences) balanced() bool {
 }
 func (b *Backend) balanced() bool { return b.data != nil && b.data.Settings.balanced() }
 
-func (b *Backend) approveOp(s *managedSession, action string) approval {
+func (b *Backend) approveOp(s *managedSession, row opRow, action string) approval {
+	if row.Caution != "" && action != "allow" {
+		return riskHigh.require(false)
+	}
 	if s.relaxed && b.balanced() {
 		return opRisk(action).require(b.recentHello())
 	}

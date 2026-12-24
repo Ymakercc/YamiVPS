@@ -5,7 +5,7 @@ export type Outcome={working:string,subject:string,problem:string,result?:{ID:st
 import {native} from './types'
 import {computed,ref,onMounted,onBeforeUnmount,nextTick,watch} from 'vue'
 import {Activity,Box,CircleAlert,Cog,FileText,History,RefreshCw,Search,ShieldCheck,X,LockKeyhole,ArrowLeft} from '@lucide/vue'
-type Row={Key:string,Target:string,Name:string,State:string,Policy:string,Health:string,Reason:string,CPU:number,Started:number,Memory:number,UID:string,Owner:string,Image:string,Ports:string,Detail:string,Actions:string[]|null,Allowed:boolean,Elevate?:string[]}
+type Row={Key:string,Target:string,Name:string,State:string,Policy:string,Health:string,Reason:string,CPU:number,Started:number,Memory:number,UID:string,Owner:string,Image:string,Ports:string,Detail:string,Actions:string[]|null,Allowed:boolean,Caution?:string,Elevate?:string[]}
 type Review={Ticket:string,Name:string,Target:string,Label:string,Before:string,Effect:string,Until:number,Verify:boolean,Confirm?:boolean}
 type Receipt={ID:string,Code:string,After:string,Message:string}
 type Entry={Action:string,At:number,Result:string}
@@ -27,6 +27,7 @@ const proc=kind==='process',docker=kind==='docker',svc=kind==='services'
 const title=proc?'进程':docker?'容器':'服务'
 const actions:Record<string,string>={start:'启动',stop:'停止',restart:'重启',reload:'重载',enable:'启用开机启动',disable:'禁用开机启动',term:'正常终止'}
 const states:Record<string,string>={active:'运行中',running:'运行中',inactive:'已停止',failed:'失败',exited:'已退出',created:'已创建',paused:'已暂停',restarting:'重启中',activating:'启动中',deactivating:'停止中',R:'运行',S:'休眠',D:'等待',T:'暂停',Z:'僵尸',I:'空闲',enabled:'已启用',disabled:'已禁用',static:'静态',masked:'已屏蔽',unknown:'未知',healthy:'健康',starting:'检查中',pending:'待启动检查',unhealthy:'不健康',none:'无健康检查',success:'正常'}
+const cautions:Record<string,string>={hostnet:'使用服务器网络，启停可能影响其他服务或当前连接。',privileged:'拥有服务器特权，启停可能影响整台服务器。',link:'可能承载 SSH、VPN 或隧道，停止后可能断开当前连接。'}
 const label=(s:string)=>Object.prototype.hasOwnProperty.call(states,s)?states[s]:s||'—'
 const mib=(v:number)=>(v/1048576).toFixed(1)+' MiB'
 const rows=ref<Row[]>([]),selected=ref<Row>(),truncated=ref(false),grants=ref(0)
@@ -256,7 +257,7 @@ defineExpose({canLeave,leave,refresh})
      </template>
      <template v-if="svc"><dt>开机策略</dt><dd>{{label(selected.Policy)}}</dd><dt>最近结果</dt><dd>{{label(selected.Health)}}</dd></template>
      <template v-if="docker">
-      <dt>镜像</dt><dd>{{selected.Image}}</dd><dt>端口</dt><dd>{{selected.Ports||'端口映射未核实'}}</dd>
+      <dt>镜像</dt><dd>{{selected.Image}}</dd><dt>端口</dt><dd>{{selected.Ports||'未发布'}}</dd>
       <dt>健康</dt><dd>{{label(selected.Health)}}</dd><dt>CPU / 内存</dt><dd>{{selected.Detail||'未采集'}}</dd>
      </template>
     </dl>
@@ -269,7 +270,8 @@ defineExpose({canLeave,leave,refresh})
      <button class="accent" :disabled="!!working||!!outcome.working" @click="preview('allow')"><ShieldCheck/>加入本次允许名单</button>
      <small>{{admin?'仅本次管理员会话有效。每次修改需确认目标。':'仅当前连接有效。每次修改都需重新验证。'}}</small>
     </div>
-    <div v-else class="line">
+    <p v-if="selected.Caution&&selected.Actions?.length&&!remote" class="warning"><CircleAlert/> {{cautions[selected.Caution]}}每次操作都需验证 Windows Hello。</p>
+    <div v-if="!remote&&!selected.Elevate?.length&&!selected.Reason&&(proc||selected.Allowed||relaxed)" class="line">
      <button v-for="a in selected.Actions" :key="a" :class="{danger:a==='term'||a==='stop'}" :disabled="!!working||!!outcome.working" @click="preview(a)">{{actions[a]}}</button>
     </div>
     </template>

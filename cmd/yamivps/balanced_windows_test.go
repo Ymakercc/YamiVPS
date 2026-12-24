@@ -51,13 +51,21 @@ func TestBalancedPolicy(t *testing.T) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := &managedSession{relaxed: true, admin: &adminGrant{ctx: context.Background(), cancel: func() {}}}
-	if a := b.approveOp(s, "restart"); a != (approval{true, true}) || b.approveOp(s, "start") != (approval{true, false}) {
+	if a := b.approveOp(s, opRow{}, "restart"); a != (approval{true, true}) || b.approveOp(s, opRow{}, "start") != (approval{true, false}) {
 		t.Fatal("strict rules changed", a)
 	}
 	b.data.Settings.Mode = modeBalanced
 	b.data.Settings.Idle = 60
-	if b.approveOp(s, "restart") != (approval{true, false}) {
+	if b.approveOp(s, opRow{}, "restart") != (approval{true, false}) {
 		t.Fatal("recent verification ignored")
+	}
+	// These containers can cut the connection, so every change is verified.
+	for code := range opCautions {
+		for _, action := range []string{"start", "stop", "restart"} {
+			if b.approveOp(s, opRow{Caution: code}, action) != (approval{true, true}) {
+				t.Fatal("caution ignored", code, action)
+			}
+		}
 	}
 	start := *now
 	for _, tc := range []struct {
@@ -72,7 +80,7 @@ func TestBalancedPolicy(t *testing.T) {
 	*now = start
 	s.relaxed = false // direct root login
 	s.admin = nil
-	if b.approveOp(s, "start") != (approval{true, true}) || b.approveFile(s, fileWire{Op: "mkdir"}) != (approval{true, true}) {
+	if b.approveOp(s, opRow{}, "start") != (approval{true, true}) || b.approveFile(s, fileWire{Op: "mkdir"}) != (approval{true, true}) {
 		t.Fatal("root login relaxed")
 	}
 }

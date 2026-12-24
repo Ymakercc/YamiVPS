@@ -330,50 +330,64 @@ FORMAT = ("{{.Id}}|{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.Fin
           "{{json .NetworkSettings.Ports}}|{{json .HostConfig.PortBindings}}|{{.HostConfig.PublishAllPorts}}")
 
 
-def port_proof(raw, state, ssh_port):
-    # Compare the endpoint selected locally with the actual SSH listener.
-    session = os.environ.get("SSH_CONNECTION", "").split()
-    if (len(raw) != 3 or raw[2] != "false" or type(ssh_port) is not int
-            or not 1 <= ssh_port <= 65535 or len(session) != 4 or session[3] != str(ssh_port)):
-        return "", 0
-    protected = {22, ssh_port}
+def ssh_ports(local):
+    # The login shell passes its SSH_CONNECTION as the first argument, because
+    # sudo drops the variable. The profile's port can differ behind NAT.
+    need(type(local) is int and 1 <= local <= 65535, "port")
+    real = "".join(sys.argv[1:2]).split()[3:4]
+    known = real and re.fullmatch(r"[1-9][0-9]{0,4}", real[0])
+    return {local, int(real[0]) if known else 22}
 
-    def mapping(text, runtime):
+
+def port_proof(raw, ssh_port):
+    """Return (display, verified). Only a host port can take over the SSH listener."""
+    protected = ssh_ports(ssh_port)
+    shown = set()
+    for text in raw[:2]:
         data = json.loads(text)
-        if not isinstance(data, dict):
-            raise ValueError()
-        pairs = set()
+        if data is None:
+            continue
+        need(isinstance(data, dict), "port")
         for key, bindings in data.items():
-            match = re.fullmatch(r"([1-9][0-9]{0,4})/(tcp|udp|sctp)", key)
-            if not match or int(match[1]) > 65535 or int(match[1]) in protected:
-                raise ValueError()
-            if runtime and bindings is None:
-                continue  # Exposed only, no host binding.
-            if not isinstance(bindings, list) or not bindings:
-                raise ValueError()
-            for item in bindings:
+            need(re.fullmatch(r"[0-9]{1,5}(?:-[0-9]{1,5})?/(?:tcp|udp|sctp)", key), "port")
+            for item in bindings or []:
                 host = item.get("HostPort") if isinstance(item, dict) else None
-                if (not isinstance(host, str) or not re.fullmatch(r"[1-9][0-9]{0,4}", host)
-                        or int(host) > 65535 or int(host) in protected):
-                    raise ValueError()
-                pairs.add(key + ":" + host)
-        return pairs
+                need(isinstance(host, str), "port")
+                if host in ("", "0"):
+                    continue  # Docker picks a free port, which cannot be in use by SSH.
+                span = re.fullmatch(r"([0-9]{1,5})(?:-([0-9]{1,5}))?", host)
+                need(span, "port")
+                first, last = int(span[1]), int(span[2] or span[1])
+                need(1 <= first <= last <= 65535 and not any(first <= p <= last for p in protected), "port")
+                if text is raw[1]:
+                    shown.add(key + ":" + host)
+    ports = ""
+    items = sorted(shown)
+    for i, item in enumerate(items):
+        if len(ports) + len(item) > 180:
+            ports += " +%d" % (len(items) - i)
+            break
+        ports += (" " if ports else "") + item
+    return ports, ssh_port
 
-    try:
-        live, configured = mapping(raw[0], True), mapping(raw[1], False)
-    except (ValueError, RecursionError):
-        return "", 0
-    if not configured or (live != configured and (state == "running" or live)):
-        return "", 0
-    ports = " ".join(sorted(configured))
-    return (ports, ssh_port) if len(ports) <= 200 else ("", 0)
+
+# Stopping one of these can cut the person's own connection, or it has rights
+# over the whole host. It is allowed, but approved separately every time.
+LINK = re.compile(r"(?:^|[/_.-])(?:sshd?|dropbear|mosh|wg|frp|frpc|frps|tun|vpn|gost|derper|headscale)(?:$|[/_.:0-9-])|openssh|openvpn|wireguard|tailscale|zerotier|cloudflared|tunnel|v2ray|xray|sing-?box|shadowsocks|ngrok", re.I)
+
+
+def caution(name, image, priv, net, pidmode, caps, devices):
+    if priv != "false" or pidmode == "host" or caps != "0" or devices != "0":
+        return "privileged"
+    if net == "host" or net.startswith("container:"):
+        return "hostnet"
+    return "link" if LINK.search(name) or LINK.search(image) else ""
 
 
 def container(line, server, ssh_port=0):
     fields = line.split("|")
     need(len(fields) in (15, 17))
     cid, name, state, start, end, health, image, priv, net, pidmode, ipc, caps, mounts, devices = fields[:14]
-    ports, verified = port_proof(fields[14:], state, ssh_port)
     need(image and image == clean(image, 200))
     need(health in ("healthy", "unhealthy", "starting", "unknown", "none"))
     if health == "unknown" and state in ("created", "exited"):
@@ -381,13 +395,16 @@ def container(line, server, ssh_port=0):
     need(name.startswith("/"))
     name = name[1:]
     need(CID.fullmatch(cid) and NAME.fullmatch(name))
-    binding = sha(server, cid, name, image, verified, ports)
-    blocked = (health == "unknown" or priv != "false" or net not in ("default", "bridge", "none") or pidmode not in ("", "private")
-               or ipc not in ("", "private", "none") or caps != "0" or devices != "0"
-               or any(k not in ("volume", "tmpfs") for k in mounts.split()) or CRITICAL.search(name+" "+image.split("/")[-1])
-               or not verified)
-    actions = [] if blocked else {"running": ["stop", "restart"], "exited": ["start"], "created": ["start"]}.get(state, [])
-    return record(cid, name, state, binding, sha(server, fields), actions, "protected" if blocked else "",
+    reason = "protected" if health == "unknown" else ""
+    try:
+        need(len(fields) == 17, "port")
+        ports, verified = port_proof(fields[14:], ssh_port)
+    except (Reject, ValueError, RecursionError):
+        ports, verified, reason = "", 0, "port"
+    careful = caution(name, image, priv, net, pidmode, caps, devices)
+    binding = sha(server, cid, name, image, verified, ports, careful)
+    actions = [] if reason else {"running": ["stop", "restart"], "exited": ["start"], "created": ["start"]}.get(state, [])
+    return record(cid, name, state, binding, sha(server, fields), actions, reason, Caution=careful,
                   Image=clean(image, 200), Ports=ports, VerifiedPort=verified, Health=clean(health), Generation=sha(start))
 
 

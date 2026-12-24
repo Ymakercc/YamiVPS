@@ -184,7 +184,13 @@ func TestM86DockerLocal(t *testing.T) {
 		if !canOperate(s, "docker", row, "allow") {
 			t.Fatal("valid mapping")
 		}
-		for _, ports := range []string{"", "80/tcp:22", "80/tcp:2222", "2222/udp:9000", "80/tcp:0", "80/tcp:65536", "80/tcp:8080 22/tcp:8022", "..."} {
+		for _, ports := range []string{"", "80/tcp:22", "2222/udp:9000", "80/tcp:8080 22/tcp:8022", "80/tcp:8080 +12"} {
+			row.Ports = ports
+			if !canOperate(s, "docker", row, "allow") {
+				t.Fatal("refused a mapping that leaves SSH alone", ports)
+			}
+		}
+		for _, ports := range []string{"80/tcp:2222", "80/tcp:2200-2300", "80/tcp:0", "80/tcp:65536", "+12", "..."} {
 			row.Ports = ports
 			if canOperate(s, "docker", row, "allow") {
 				t.Fatal("unsafe mapping")
