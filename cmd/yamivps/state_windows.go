@@ -113,6 +113,7 @@ type State struct {
 	Transfers  []TransferInfo
 	Changes    []Record
 	Locked     bool
+	Held       bool `json:",omitempty"` // screen lock: connections and monitoring continue
 	Hosts      []Profile
 	Trust      map[string]string
 	Current    string
@@ -162,6 +163,14 @@ type tab struct {
 }
 type reconnectTarget struct{ ID, Signature, Boot string }
 type Backend struct {
+	// Screen lock (balanced mode). The vault stays open for monitoring and
+	// existing connections, but alive() refuses every request from the page.
+	screen         bool
+	lockSerial     uint64
+	helloAt        time.Time
+	unlocking      bool
+	cancelUnlock   context.CancelFunc
+	cancelPrompt   context.CancelFunc
 	managed        *managedSession
 	parked         map[string]*managedSession
 	migration      *migrationTicket
@@ -223,6 +232,12 @@ func (b *Backend) revoke(t *tab) {
 	t.Until = 0
 }
 func (b *Backend) lock() {
+	b.lockSerial++
+	b.screen = false
+	b.helloAt = time.Time{}
+	if b.cancelUnlock != nil {
+		b.cancelUnlock()
+	}
 	b.endManaged()
 	b.migration = nil
 	if b.data != nil {
@@ -271,15 +286,69 @@ func (b *Backend) Lock() {
 	defer b.mu.Unlock()
 	b.lock()
 }
-func (b *Backend) alive() bool {
+
+// LockScreen is the ordinary lock button. Strict mode still ends everything.
+func (b *Backend) LockScreen() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lockScreen()
+}
+
+// Drop every grant and preview, keep transports. An operation that was already
+// sent may finish on its own, but its administrator grant ends with it.
+func (b *Backend) lockScreen() {
+	if b.data == nil || b.screen {
+		return
+	}
+	if !b.balanced() {
+		b.lock()
+		return
+	}
+	b.screen = true
+	b.lockSerial++
+	b.helloAt = time.Time{}
+	b.migration = nil
+	if b.cancelPrompt != nil {
+		b.cancelPrompt()
+	}
+	if s := b.managed; s != nil {
+		if s.client == nil && !s.recovering {
+			b.endFront() // an unfinished login never completes behind the lock
+		} else {
+			s.suspend()
+		}
+	}
+	for _, s := range b.parked {
+		s.suspend()
+		s.token = ""
+	}
+	for _, t := range b.tabs {
+		b.revoke(t)
+		t.Token = randomID()
+		t.Watching = false
+		t.pending = false
+	}
+	if b.onLock != nil {
+		go b.onLock()
+	}
+	// Failing to record this event escalates to a full lock.
+	_ = b.audit("", "锁定界面", "连接与监控继续")
+}
+
+// alive gates every request from the page. running is only for background
+// work that must continue behind a screen lock.
+func (b *Backend) alive() bool { return b.running() && !b.screen }
+func (b *Backend) running() bool {
 	if b.data == nil {
 		return false
 	}
 	now := b.now()
 	b.checkManaged(now)
-	if app.IdleExpired(b.last, now, b.data.Settings.Idle) {
-		b.lock()
-		return false
+	if !b.screen && app.IdleExpired(b.last, now, b.data.Settings.Idle) {
+		b.lockScreen()
+		if b.data == nil {
+			return false
+		}
 	}
 	for _, t := range b.tabs {
 		if last := t.engine.last; !last.IsZero() && now.Sub(last) > 10*time.Second {
@@ -310,6 +379,9 @@ func (b *Backend) Unlock() error {
 		b.mu.Unlock()
 		return nil
 	}
+	if b.data != nil && b.screen {
+		return b.unlockScreen()
+	}
 	if b.busy {
 		b.mu.Unlock()
 		return denied
@@ -338,6 +410,7 @@ func (b *Backend) Unlock() error {
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.data = v
 	b.last = b.now()
+	b.helloAt = b.now()
 	b.tabs = make(map[string]*tab)
 	if e := b.audit("", "解锁", "通过"); e != nil {
 		return e
@@ -375,6 +448,34 @@ func (b *Backend) Unlock() error {
 		b.selectTab(last)
 	}
 	return nil
+}
+
+// Called with b.mu held; releases it. A long transfer keeps b.busy set, and
+// that must not stop its owner from returning.
+func (b *Backend) unlockScreen() error {
+	if b.unlocking {
+		b.mu.Unlock()
+		return denied
+	}
+	b.unlocking = true
+	vault, serial := b.data, b.lockSerial
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+	b.cancelUnlock = cancel
+	b.mu.Unlock()
+	ok := b.verify(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unlocking = false
+	b.cancelUnlock = nil
+	valid := ok && ctx.Err() == nil && b.data == vault && b.screen && b.lockSerial == serial
+	cancel()
+	if !valid {
+		return denied
+	}
+	b.screen = false
+	b.last = b.now()
+	b.helloAt = b.last
+	return b.audit("", "解锁", "通过")
 }
 func (b *Backend) audit(id, what, outcome string) error {
 	d := b.data.book
@@ -417,7 +518,7 @@ func (b *Backend) snapshot(light bool) State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() {
-		return State{Locked: true}
+		return State{Locked: true, Held: b.screen}
 	}
 	s := State{Due: b.billing.summary, AlertCount: b.alertCount(), Settings: b.data.Settings, Changes: slices.Clone(b.data.Changes), Shortcuts: slices.Clone(b.data.Shortcuts), Favorites: slices.Clone(b.data.Favorites), Commands: queries, Current: b.active, Trust: map[string]string{}, Tabs: map[string]Summary{}, History: slices.Clone(b.data.Events)}
 	for i := range s.Changes {

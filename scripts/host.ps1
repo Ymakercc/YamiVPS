@@ -94,7 +94,8 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         (Get-Item $wnd).IsReadOnly=$false
         $code=[IO.File]::ReadAllText($wnd)
         Assert-SingleHook $code 'case win32.WM_POWERBROADCAST:'
-        $code=$code.Replace('case win32.WM_POWERBROADCAST:', 'case 0x02B1: if w.OnSuspend != nil {w.OnSuspend()}' + [char]10 + 'case win32.WM_POWERBROADCAST:')
+        # A Windows session change only locks the screen (OnResume). Suspend still ends every connection (OnSuspend).
+        $code=$code.Replace('case win32.WM_POWERBROADCAST:', 'case 0x02B1: if w.OnResume != nil {w.OnResume()}' + [char]10 + 'case win32.WM_POWERBROADCAST:')
         if ($Desktop) {
             Assert-SingleHook $code 'case 0x02B1:'
             $code=$code.Replace('case 0x02B1:', 'case 0x8039: if wparam==1 && (lparam==0x202 || lparam==0x205) { w.Show(); if w.IsMinimised(){w.Restore()}; w32.SetForegroundWindow(w32.HWND(w.Handle())) }; return 0' + [char]10 + 'case 0x02B1:')
@@ -117,8 +118,8 @@ if len(os.Args)==2 && os.Args[1]=="--check-cancel" && !f.hasStarted {
         $binary=Join-Path $scratch.FullName 'regression.exe'
     }
     if ($Desktop) {
-        $version=if ($M87) {'0.8.8.2'} elseif ($Current) {'1.0.0.0'} else {'6.5.1.0'}
-        $binary=Join-Path $build.FullName $(if ($RemotePreview) {'YamiVPS-M8.8.2-Remote.exe'} elseif ($M87) {'YamiVPS-M8.8.2.exe'} elseif ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
+        $version=if ($M87) {'0.9.0.0'} elseif ($Current) {'1.0.0.0'} else {'6.5.1.0'}
+        $binary=Join-Path $build.FullName $(if ($RemotePreview) {'YamiVPS-M9.0-Remote.exe'} elseif ($M87) {'YamiVPS-M9.0.exe'} elseif ($Current) {'YamiVPS.exe'} else {'YamiVPS-M6.5.1.exe'})
         $defines=if ($M87) {'/define:CURRENT,PREVIEW87'} elseif ($Current) {'/define:CURRENT'} else {'/define:LEGACY'}
         $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         $stamp=Join-Path $scratch.FullName 'stamp.exe'

@@ -55,7 +55,7 @@ func (b *Backend) SendToTray() error {
 	if !tray(h, 1) && !tray(h, 0) {
 		return errors.New("系统托盘不可用，窗口保持打开")
 	}
-	b.Lock()
+	b.LockScreen()
 	rt.WindowHide(b.ui)
 	return nil
 }

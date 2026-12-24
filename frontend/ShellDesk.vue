@@ -5,9 +5,11 @@ import {FitAddon} from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import {TerminalSquare,Columns2,X,ShieldCheck} from '@lucide/vue'
 
-type Frame={Sequence:number,Data:string,End:boolean,Failed:boolean}
+type Frame={Sequence:number,Data:string,End:boolean,Failed:boolean,Dropped?:boolean}
+type Kept={Key:string,Name:string,Sent:number,Received:number,Layout:number}
 interface API{
  Page(id:string,token:string,revision:number,show:boolean):Promise<string>
+ Attach(id:string,token:string,view:string):Promise<Kept[]|null>
  Focus(id:string,token:string,view:string,key:string,revision:number):Promise<string>
  Open(id:string,token:string,view:string,parent:string,cols:number,rows:number):Promise<string>
  Close(id:string,token:string,key:string):Promise<void>
@@ -16,7 +18,7 @@ interface API{
  Resize(id:string,token:string,view:string,key:string,seq:number,cols:number,rows:number):Promise<void>
 }
 const api=():API=>(window as any).go.main.ShellDesk
-const props=defineProps<{id:string,token:string,visible:boolean}>()
+const props=defineProps<{relaxed?:boolean,id:string,token:string,visible:boolean}>()
 const emit=defineEmits<{count:[number]}>()
 const {id}=props
 type Pane={key:string,num:number,term:Terminal,fit:FitAddon,watcher?:ResizeObserver,root?:HTMLElement,
@@ -66,10 +68,41 @@ async function page(){
  try{
   const v=await api().Page(id,props.token,n,show)
   if(!alive||revision!==n||!shown()||!show)return
+  if(props.relaxed&&!panes.value.length)await restore(v)
+  if(!alive||revision!==n||!shown())return
   view.value=v
   await nextTick()
   for(const p of panes.value)resize(p)
- }catch{if(alive&&revision===n&&show)explain('终端页面未激活，请点击重新激活。')}
+ }catch{
+  if(!alive||revision!==n||!show)return
+  // A sample may still be running. Try again once before asking for a click.
+  if(props.relaxed&&!retried){retried=true;window.setTimeout(()=>{if(alive&&revision===n&&shown()&&!view.value)void page()},900)}
+  else explain('终端页面未激活，请点击重新激活。')
+  return
+ }
+ if(show)retried=false
+}
+let retried=false
+function build(key:string,num:number,kept?:Kept):Pane{
+ const term=new Terminal({cols:92,rows:24,scrollback:props.relaxed?5000:1000,fontSize:14,fontFamily:'Consolas, "Microsoft YaHei UI", monospace',
+  allowProposedApi:false,linkHandler:{activate:()=>{}},theme:{background:'#101319',foreground:'#dae0ef',cursor:'#a8b5ff'}})
+ return {key,num,term,fit:new FitAddon(),sent:kept?.Sent??0,received:kept?.Received??0,layout:kept?.Layout??0,reading:false,sending:false,sizing:false,resizeAgain:false}
+}
+// Terminals belong to the connection. This page only shows them again.
+async function restore(v:string){
+ const list=await api().Attach(id,props.token,v)??[]
+ if(!alive||panes.value.length)return
+ panes.value=list.map(k=>build(k.Key,Number(k.Name.slice(-1))||1,k))
+ emit('count',panes.value.length)
+}
+// The page lost its place, the terminal did not. Forget the local copy without
+// closing anything, then ask for the terminals that are still running.
+function detach(reason:string){
+ release();view.value=''
+ for(const p of panes.value){p.watcher?.disconnect();p.term.dispose()}
+ panes.value=[]
+ explain(reason)
+ window.setTimeout(()=>{if(alive&&shown()&&!view.value)void page()},900)
 }
 function drop(p:Pane,reason:string,closed=false){
  if(!has(p))return
@@ -90,7 +123,8 @@ async function flush(p:Pane){
    await api().Send(id,props.token,owner,p.key,approved,++p.sent,key,false)
   }
  }catch{
-  if(has(p))drop(p,'无法核实输入结果，已关闭该终端。请先核对远端状态，未重发按键。')
+  if(has(p)&&props.relaxed)detach('输入可能没有送达，请先核对终端内容。未重发按键。')
+  else if(has(p))drop(p,'无法核实输入结果，已关闭该终端。请先核对远端状态，未重发按键。')
  }finally{p.sending=false}
 }
 function type(p:Pane,text:string){
@@ -112,6 +146,14 @@ async function paste(p:Pane,event:ClipboardEvent){
   explain('仅允许粘贴纯文本，最多 32 行和 4096 字节，请去除控制字符。');return
  }
  const approval=lease
+ if(props.relaxed&&!text.includes('\n')){
+  // One line only reaches the prompt. It keeps the focus and runs on Enter.
+  p.sending=true
+  try{await api().Send(id,props.token,view.value,p.key,approval,++p.sent,text,true)}
+  catch{if(has(p))detach('粘贴内容可能没有送达，请先核对终端内容。未自动重发。')}
+  finally{p.sending=false;void flush(p)}
+  return
+ }
  pasting.value=true;selected.value='';lease='';queue=[]
  try{
   await api().Send(id,props.token,view.value,p.key,approval,++p.sent,text,true)
@@ -130,12 +172,13 @@ async function poll(p:Pane){
    drop(p,'终端 '+p.num+(r.Failed?' 连接异常结束。':' 已退出。')+'远端任务可能继续运行。',true)
    return
   }
+  if(r.Dropped)explain('终端 '+p.num+' 输出过多，较早的内容已省略。')
   if(r.Data){
-   if(r.Sequence!==p.received+1){drop(p,'输出序号异常，已关闭此终端。');return}
+   if(r.Sequence!==p.received+1){if(props.relaxed)detach('终端内容不连续，正在重新读取。');else drop(p,'输出序号异常，已关闭此终端。');return}
    p.received=r.Sequence
    await new Promise<void>(done=>p.term.write(Uint8Array.from(atob(r.Data),x=>x.charCodeAt(0)),done))
   }
- }catch{if(view.value===owner&&has(p))drop(p,'无法读取此终端，已停止输入。远端任务可能继续运行。')}
+ }catch{if(view.value===owner&&has(p)&&props.relaxed)detach('终端页面已更新，正在重新读取。');else if(view.value===owner&&has(p))drop(p,'无法读取此终端，已停止输入。远端任务可能继续运行。')}
  finally{p.reading=false}
 }
 async function resize(p:Pane){
@@ -200,9 +243,7 @@ async function open(){
  try{
   key=await api().Open(id,props.token,owner,first?.key??'',92,24)
   if(!shown()||owner!==view.value||first!==panes.value[0]){void api().Close(id,props.token,key).catch(()=>{});return}
-  const term=new Terminal({cols:92,rows:24,scrollback:1000,fontSize:14,fontFamily:'Consolas, "Microsoft YaHei UI", monospace',
-   allowProposedApi:false,linkHandler:{activate:()=>{}},theme:{background:'#101319',foreground:'#dae0ef',cursor:'#a8b5ff'}})
-  const p:Pane={key,num:first?.num===1?2:1,term,fit:new FitAddon(),sent:0,received:0,layout:0,reading:false,sending:false,sizing:false,resizeAgain:false}
+  const p=build(key,first?.num===1?2:1)
   panes.value=[...panes.value,p]
   emit('count',panes.value.length)
   await nextTick()
@@ -217,6 +258,8 @@ function refocus(){
  if(shown()&&!view.value&&!opening.value)void page()
 }
 watch(()=>props.visible,page,{flush:'sync'})
+// Administrator mode replaces the token while this page stays open.
+watch(()=>props.token,t=>{if(props.relaxed&&t&&props.visible)void page()})
 onMounted(()=>{
  if(props.visible)void page()
  window.addEventListener('blur',windowBlur)
@@ -230,14 +273,14 @@ onBeforeUnmount(()=>{
  window.removeEventListener('focus',refocus)
  document.removeEventListener('visibilitychange',page)
  void api().Page(id,props.token,++revision,false).catch(()=>{})
- for(const p of panes.value){p.watcher?.disconnect();p.term.dispose();void api().Close(id,props.token,p.key).catch(()=>{})}
+ for(const p of panes.value){p.watcher?.disconnect();p.term.dispose();if(!props.relaxed)void api().Close(id,props.token,p.key).catch(()=>{})}
 })
 </script>
 
 <template>
  <div class="shell-desk" @drop.capture.prevent.stop @dragover.prevent @contextmenu.prevent>
   <div class="shell-bar">
-   <span><ShieldCheck/> {{opening?'等待本人验证':pasting?'请核对粘贴预览':!panes.length?'按需开启 · 每个终端单独验证':selected?'输入已定位到选中终端':'输入已暂停 · 点击终端继续'}}</span>
+   <span><ShieldCheck/> {{opening?'等待本人验证':pasting?'请核对粘贴预览':!panes.length?(relaxed?'每次连接首次开启时确认':'按需开启 · 每个终端单独验证'):selected?'输入已定位到选中终端':'输入已暂停 · 点击终端继续'}}</span>
    <button v-if="!view&&!opening" @click="page">重新激活</button>
    <button v-else-if="panes.length===1" :disabled="opening||pasting" @click="open"><Columns2/>添加分屏</button>
   </div>
@@ -245,7 +288,7 @@ onBeforeUnmount(()=>{
   <div v-if="!panes.length" class="shell-empty">
    <TerminalSquare/>
    <h2>交互终端</h2>
-   <p>可用当前账户执行任意命令。终端与管理连接同时到期。<br>切换页面或主机时保留会话，返回后需重新点选终端才能输入。</p>
+   <p>可用当前账户执行任意命令。{{relaxed?'锁定界面时终端继续运行，断开连接时关闭。':'终端与管理连接同时到期。'}}<br>切换页面或主机时保留会话，返回后需重新点选终端才能输入。</p>
    <button :disabled="!view||opening" @click="open"><TerminalSquare/>核对并开启终端</button>
   </div>
   <div class="grid-shell" v-else :class="{split:panes.length===2}">
@@ -257,7 +300,7 @@ onBeforeUnmount(()=>{
     <div class="viewport" :ref="el=>mount(p,el as HTMLElement)"></div>
    </section>
   </div>
-  <footer v-if="panes.length">Ctrl + V 粘贴前须核对　·　不保存本机终端历史　·　关闭后远端任务可能继续运行</footer>
+  <footer v-if="panes.length">{{relaxed?'单行粘贴直接写入，多行粘贴先核对':'Ctrl + V 粘贴前须核对'}}　·　不保存本机终端历史　·　关闭后远端任务可能继续运行</footer>
  </div>
 </template>
 <style scoped>

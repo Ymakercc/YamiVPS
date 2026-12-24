@@ -76,7 +76,7 @@ func openVault(dir string) (*vault, error) {
 	v := new(vault)
 	open := storage.Open
 	if currentChannel == "87" {
-		open = storage.OpenWorkspace87
+		open = storage.OpenWorkspace90
 	}
 	store, err := open(dir, &v.book)
 	if err != nil {

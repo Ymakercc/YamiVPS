@@ -4,8 +4,8 @@ import {ArrowRight,Server,ShieldCheck} from '@lucide/vue'
 import {bridge,type Sample,type FleetRow,type Host as Monitor} from './types'
 import ManagedSession from './ManagedSession.vue'
 import {api,type Profile,type Host,type Session} from './managed'
-const props=defineProps<{monitors:Monitor[],readings:FleetRow[],visible:boolean,covered:boolean,filter:string,status:(id:string)=>string|undefined}>()
-const emit=defineEmits<{legacy:[id?:string,connect?:boolean],lock:[]}>()
+const props=defineProps<{balanced?:boolean,monitors:Monitor[],readings:FleetRow[],visible:boolean,covered:boolean,filter:string,status:(id:string)=>string|undefined}>()
+const emit=defineEmits<{legacy:[id?:string,connect?:boolean],lock:[],migrate:[]}>()
 const blank=():Profile=>({ID:'',Name:'',Group:'',User:'',Address:'',Port:22,Method:'password',Identity:'',ProxyPort:0,SOCKS:false})
 const draft=ref(blank()),hosts=ref<Host[]>([]),keys=ref<string[]>([]),root=ref(false),confirmRemove=ref(false)
 const label=ref({Name:'',Group:''})
@@ -18,7 +18,7 @@ function remember(id:string){
 }
 
 const active=ref(''),token=ref(''),busy=ref(false),error=ref(''),notice=ref('')
-const quick=(h:Host)=>!!h.Fingerprint&&!h.Blocked&&h.Method==='agent'&&h.User!=='root'
+const quick=(h:Host)=>!!h.Fingerprint&&!h.Blocked&&(h.Method==='agent'||!!props.balanced)&&h.User!=='root'
 const trial=ref(false),remoteEnd=ref(0),connecting=ref(''),phase=ref('')
 const phases:Record<string,string>={
  keys:'正在检查本机密钥…',probe:'正在核对主机指纹…',login:'正在建立 SSH 连接…',
@@ -58,6 +58,7 @@ const freshReadings=computed(()=>new Map(props.readings.filter(r=>r.Fresh).map(r
 const total=computed(()=>hosts.value.length+props.monitors.length)
 const match=(h:{Name:string,Address:string,Group:string})=>[h.Name,h.Address,h.Group].join(' ').toLowerCase().includes(props.filter.trim().toLowerCase())
 const managedRows=computed(()=>hosts.value.filter(match)),monitorRows=computed(()=>props.monitors.filter(match))
+const reported=new Set<string>()
 let initial=true,disposed=false,timer=0,seq=0,polling=false
 function select(h?:Host,fetchKeys=true){
  const p=blank()
@@ -86,6 +87,10 @@ async function sync(){
  if(active.value&&!s.Token&&!s.Pending&&!busy.value){
   notice.value='管理连接已结束。点击主机可重新连接。'
   select(hosts.value.find(h=>h.ID===active.value))
+ }
+ for(const n of next)if(n.Lost&&!reported.has(n.Instance)){
+  reported.add(n.Instance)
+  notice.value=(hosts.value.find(h=>h.ID===n.ID)?.Name||'主机')+' 已重新连接，主机指纹一致。断线时的 '+n.Lost+' 个终端已结束，请核对远端任务。'
  }
  active.value=s.Token?s.Active:''
  token.value=s.Token||''
@@ -279,7 +284,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
       <span class="row"><Server/><strong>{{h.Name}}</strong><span class="grow"/><small :class="{good:session(h.ID)}">{{h.Blocked?'指纹冲突':session(h.ID)?'已连接':'未连接'}}</small></span>
       <small>{{h.User}}@{{h.Address}} · {{h.Port}}</small>
       <span v-if="samples[h.ID]&&session(h.ID)" class="snapshot">上次采样　CPU {{samples[h.ID].CPU.toFixed(1)}}%　内存 {{samples[h.ID].Memory.toFixed(1)}}%</span>
-      <small v-else-if="quick(h)&&!session(h.ID)" class="quick">SSH Agent　·　单击连接</small>
+      <small v-else-if="quick(h)&&!session(h.ID)" class="quick">{{h.Method==='agent'?'SSH Agent':'输入密码'}}　·　单击连接</small>
       <small v-else>{{h.Method==='agent'?'SSH Agent':'单次密码'}}　·　{{h.Fingerprint?'指纹已核验':'首次连接需核对指纹'}}</small>
      </button>
      <button v-if="quick(h)&&!session(h.ID)" class="details" :aria-label="'主机设置 '+h.Name" @click="choose(h)">主机设置</button>
@@ -324,7 +329,8 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
    <template v-else>
    <button type="button" v-if="!selected" @click="legacy(undefined,true)">使用监控与双账户模式</button>
    <h1>添加服务器</h1>
-   <p>连接后查看资源、文件目录和服务状态。切换标签保留连接，锁定工作区会结束全部管理会话。</p>
+   <p>连接后查看资源、文件目录和服务状态。切换标签保留连接，{{balanced?'锁定界面时也保持连接':'锁定工作区会结束全部管理会话'}}。</p>
+   <p v-if="!selected&&!total" class="hint">用过旧版？<button type="button" :disabled="busy" @click="emit('migrate')">从旧版导入主机</button></p>
    <fieldset :disabled="busy">
     <label class="wide">主机地址<input v-model="draft.Address" required placeholder="主机名或 IP 地址" maxlength="253" spellcheck="false"></label>
     <label>端口<input v-model.number="draft.Port" type="number" min="1" max="65535" required></label>
@@ -349,10 +355,11 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
    </div>
   </form>
   </main>
-  <ManagedSession v-for="s in cards" :inert="busy||active!==s.ID||!visible" v-show="active===s.ID&&visible" :key="s.Instance+':'+!!s.Admin"
+  <ManagedSession v-for="s in cards" :inert="busy||active!==s.ID||!visible" v-show="active===s.ID&&visible" :key="s.Relaxed?s.Instance:s.Instance+':'+!!s.Admin"
+   :relaxed="!!s.Relaxed" :recovering="!!s.Recovering" :settling="!!s.Settling" :terminals="s.Terminals??0"
    :ref="el=>{if(el)pages.set(s.ID,el as InstanceType<typeof ManagedSession>);else pages.delete(s.ID)}"
    :admin="!!s.Admin" :remote="!!remoteEnd" :local-only="s.AdminLocalOnly??!!remoteEnd" :has-sudo="!!s.HasSudo" @admin="toggleAdmin(s.ID,$event)"
-   :navigating="busy" :online="s.host" :token="active===s.ID?token:''" :until="s.Until" :visible="active===s.ID&&visible&&!covered"
+   :navigating="busy" :online="s.host" :token="active===s.ID?token:''" :until="s.Until" :visible="active===s.ID&&visible&&!covered&&!s.Recovering"
    @disconnect="closeTab(s.host,true)" @sample="samples[s.ID]=$event"/>
  </div>
 </div>

@@ -38,7 +38,7 @@ func (b *Backend) openPane(id, token, parent string, cols, rows int) (string, er
 	ctx, end := context.WithTimeout(opening, 80*time.Second)
 	defer end()
 	b.mu.Unlock()
-	ok := b.verify(ctx)
+	ok := b.hello(ctx)
 	var ch *channel
 	var err error
 	b.mu.Lock()

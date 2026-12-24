@@ -39,6 +39,14 @@ func Verify(hwnd uintptr) (int32, error) {
 	}
 	return requestConsent(hwnd, false, "YamiVPS · 请确认本机身份")
 }
+
+// VerifyNamed shows text supplied by the desktop process that owns hwnd.
+func VerifyNamed(hwnd uintptr, prompt string) (int32, error) {
+	if hwnd == 0 || prompt == "" {
+		return -1, errors.New("missing owner")
+	}
+	return requestConsent(hwnd, false, prompt)
+}
 func VerifyEnrollment(hwnd uintptr) (int32, error) {
 	if hwnd == 0 {
 		return -1, errors.New("missing owner")

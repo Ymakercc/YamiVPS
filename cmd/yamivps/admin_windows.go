@@ -83,7 +83,7 @@ func (m *Management) SetAdmin(id, token string, enable bool) error {
 		b.mu.Unlock()
 		return noSudo
 	}
-	if b.busy || s.admin != nil || s.reading || s.ops.plan != nil || s.filePlan != nil || s.shell.pending != nil || len(s.shell.panes) > 0 {
+	if b.busy || s.admin != nil || s.reading || s.ops.plan != nil || s.filePlan != nil || s.shell.pending != nil || len(s.shell.panes) > 0 && !s.relaxed {
 		b.mu.Unlock()
 		return adminBusy
 	}
@@ -91,21 +91,32 @@ func (m *Management) SetAdmin(id, token string, enable bool) error {
 		b.mu.Unlock()
 		return errFocus
 	}
+	return b.openAdmin(s, id, token, m.front, func(ctx context.Context) bool {
+		// In balanced mode the Hello prompt names the account and host itself.
+		return s.relaxed || m.approveAdmin(ctx, s.host.ManagedProfile)
+	}, "开启管理员模式")
+}
+
+// Called with b.mu held; releases it. Enabling sudo always needs Windows Hello.
+func (b *Backend) openAdmin(s *managedSession, id, token string, front func() bool, confirm func(context.Context) bool, purpose string) error {
 	b.busy = true
 	s.reading = true
 	approval, finish := context.WithTimeout(s.ctx, 90*time.Second)
 	defer finish()
+	b.cancelPrompt = finish
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); s.reading = false; b.busy = false; b.mu.Unlock() }()
+	defer func() { b.mu.Lock(); b.cancelPrompt = nil; s.reading = false; b.busy = false; b.mu.Unlock() }()
 	valid := func() bool {
-		return b.currentManagedSession(id, token) == s && s.admin == nil && approval.Err() == nil && !remotePreviewActive() && m.front()
+		return b.currentManagedSession(id, token) == s && s.admin == nil && approval.Err() == nil && !remotePreviewActive() && front()
 	}
 	check := func() bool { b.mu.Lock(); defer b.mu.Unlock(); return valid() }
-	if !m.approveAdmin(approval, s.host.ManagedProfile) || !check() || !b.verify(approval) || !check() {
+	h := s.host
+	prompt := withHelloText(approval, "YamiVPS · "+purpose+" · "+h.User+"@"+h.Address)
+	if !confirm(approval) || !check() || !b.hello(prompt) || !check() {
 		return denied
 	}
 	probe, done := context.WithTimeout(approval, 12*time.Second)
-	stop := context.AfterFunc(probe, s.cancel)
+	stop := context.AfterFunc(probe, s.breakLink)
 	result, err := readCommand(s.client, sudoProbe, 16)
 	stopped := stop()
 	done()

@@ -215,7 +215,7 @@ async function refresh(){
    for(const id of views.keys())if(s.Tabs?.[id]?.Status!=='在线')views.delete(id)
    state.value=s
   }
- }catch{if(g===generation&&n>=applied&&!locked.value){reset();void bridge().Lock()}}
+ }catch{if(g===generation&&n>=applied&&!locked.value){lock()}}
 }
 async function act(fn:()=>Promise<any>){
  if(busy.value)return
@@ -232,7 +232,9 @@ function unlockMessage(e:unknown){
 }
 async function unlock(){if(pass.value)return;pass.value=true;error.value=''
  try{await bridge().Unlock();await refresh()}catch(e){error.value=unlockMessage(e)}finally{pass.value=false}}
-function lock(){reset();void bridge().Lock()}
+// Balanced mode keeps the connections behind the lock screen. Strict mode ends them.
+function lock(){reset();void bridge().LockScreen().catch(()=>bridge().Lock()).then(refresh)}
+function disconnectAll(){reset();void bridge().Lock().then(refresh)}
 function touch(e:Event){if(e.isTrusted&&!locked.value&&Date.now()-lastActivity>800){lastActivity=Date.now();void bridge().Touch()}}
 function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=>x!==s):[...fold.value,s]}
 function close(){if(keyPending.value)return;clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
@@ -358,11 +360,12 @@ onMounted(()=>{
   <h1>工作区已锁定</h1>
   <p>通过 Windows Hello 验证身份后，查看你的服务器。</p>
   <button class="primary" :disabled="pass||!state" @click="unlock"><LockKeyhole/>{{pass?'等待系统验证…':'解锁工作区'}}</button>
+  <p v-if="state?.Held" class="held" role="status">管理连接、终端和监控仍在运行，管理员授权已撤销。<button :disabled="pass" @click="disconnectAll"><Unplug/>断开全部并锁定</button></p>
   <p v-if="error" class="warn" role="status">{{error}}</p>
   <details v-if="error"><summary>无法解锁或需要恢复配置</summary>
    <p>请在 Windows 设置中检查“账户 → 登录选项”，再重试 Windows Hello。</p>
    <p>能解锁时，请在“设置 → 备份与恢复”中选择本机当前 Windows 账户的加密备份。</p>
-   <p v-if="preview87">此版本只使用本机 Preview-M87 目录。请勿覆盖正式工作区。</p>
+   <p v-if="preview87">此版本只使用本机 Preview-M90 目录。请勿覆盖正式工作区。</p>
    <p v-else-if="currentBuild">若仍无法解锁，请退出应用，保留 <code>%LOCALAPPDATA%\YamiVPS\Stable</code> 下的 Workspace、History 和 Backups。请勿用旧版文件覆盖这些目录。</p>
    <p v-else>若仍无法解锁，请退出应用，保留原工作区和备份，不要覆盖原文件。</p>
   </details>
@@ -433,7 +436,7 @@ onMounted(()=>{
    <button class="icon" title="添加服务器" :aria-label="preview87?'新建主机标签':'添加服务器'" @click="addHost"><Plus/></button>
   </nav>
   <div v-if="preview87" id="managed-confirmation"></div>
-  <ManagementPanel v-if="preview87" v-show="management" ref="managementPanel" :visible="management" :covered="!!modal" :filter="filter" :monitors="hosts" :readings="fleet?.Rows||[]" :status="statusOf" @legacy="showMonitoring" @lock="lock"/>
+  <ManagementPanel v-if="preview87" v-show="management" ref="managementPanel" :visible="management" :covered="!!modal" :filter="filter" :monitors="hosts" :readings="fleet?.Rows||[]" :status="statusOf" :balanced="state?.Settings?.Mode==='balanced'" @legacy="showMonitoring" @lock="lock" @migrate="show('迁移旧版配置')"/>
   <template v-if="!management">
   <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <FleetOverview v-else-if="inFleet&&fleet" :fleet="fleet" :monitor-only="preview87" :hosts="hosts" :trust="state?.Trust||{}" :busy="busy"
@@ -611,6 +614,7 @@ onMounted(()=>{
 .lock.withHelp{grid-template-rows:1fr auto;min-height:0;overflow:auto;padding:16px 20px 20px;gap:12px}
 .withHelp .unlock{margin:0}
 .withHelp small{position:static}
+.held button{margin:10px auto 0}
 .unlock details{max-width:440px;margin:auto}
 .unlock details p{font-size:12px;text-align:left;max-width:none;margin:8px 0;overflow-wrap:anywhere}
 .unlock details code{color:var(--ink)}

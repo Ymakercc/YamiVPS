@@ -2,7 +2,7 @@ import preview from '../installer/current/preview.txt?raw'
 
 export const preview87=import.meta.env.VITE_YAMI_M87==='1'
 export const currentBuild=import.meta.env.VITE_YAMI_M73==='1'
-export const buildLabel=preview87?'M8.8.2':currentBuild?preview.trim():'M6.5.1'
+export const buildLabel=preview87?'M9.0':currentBuild?preview.trim():'M6.5.1'
 
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export const hasRootAccount=(h:Host)=>[h.User,h.FilesUser,h.Admin].includes('root')
@@ -19,9 +19,9 @@ export type Shortcut={Disabled?:boolean,ID:string,Name:string,Host:string,Kind:s
 export type Transfer={ID:string,Host:string,Name:string,Size:number,At:number,Upload:boolean}
 export type Change={WrittenRevision:string,ID:string,Host:string,At:number,Action:string,Status:string,Target:string,Destination:string}
 export type ViewCache={view:string,label:string,text:string,list?:Listing,filter:string}
-export type Prefs={Timeout:number,Heartbeat:number,Retries:number,SlowRetry?:boolean,Idle:number,HistoryDays:number,Font:number,Scrollback:number,Side:number,Tools:number,Split:number,Graph:number,Accent:string}
-export const defaults=():Prefs=>({Timeout:10,Heartbeat:20,Retries:5,SlowRetry:false,Idle:5,HistoryDays:30,Font:13,Scrollback:2000,Side:242,Tools:236,Split:50,Graph:86,Accent:'iris'})
-export type State={Due:DueSummary,AlertCount:number,Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
+export type Prefs={Mode?:string,Timeout:number,Heartbeat:number,Retries:number,SlowRetry?:boolean,Idle:number,HistoryDays:number,Font:number,Scrollback:number,Side:number,Tools:number,Split:number,Graph:number,Accent:string}
+export const defaults=():Prefs=>({Mode:preview87?'balanced':'',Timeout:10,Heartbeat:20,Retries:5,SlowRetry:false,Idle:preview87?15:5,HistoryDays:30,Font:13,Scrollback:2000,Side:242,Tools:236,Split:50,Graph:86,Accent:'iris'})
+export type State={Due:DueSummary,AlertCount:number,Settings:Prefs,Transfers:Transfer[]|null,Changes:Change[]|null,Shortcuts:Shortcut[]|null,Commands:Record<string,string>,Favorites:string[]|null,Locked:boolean,Held?:boolean,Hosts:Host[]|null,Trust:Record<string,string>,Current:string,Tabs:Record<string,Tab>,History:{At:number,Target:string,Action:string,Result:string}[]|null}
 export type Entry={Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 export type Listing={Revision:string,Path:string,Rows:Entry[]|null,Text:string,Truncated:boolean}
 export const blank=():Host=>({SOCKS:false,ProxyPort:0,ID:'',Name:'',Group:'',Port:22,Address:'',User:'',Identity:'',FilesUser:'',FilesKey:'',Admin:'',AdminKey:'',ServiceAccess:'',ContainerAccess:'',Favorite:false})

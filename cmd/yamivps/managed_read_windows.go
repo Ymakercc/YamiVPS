@@ -35,6 +35,14 @@ func (m *Management) Read(id, token, view, path string) (ManagedView, error) {
 		return empty, locked
 	}
 	s := b.managed
+	if s != nil && s.id == id && s.token == token && s.relaxed && (s.recovering || s.job != nil && s.job.detached) {
+		e := errLinkLost
+		if !s.recovering {
+			e = errJobRunning
+		}
+		b.mu.Unlock()
+		return empty, e
+	}
 	if s == nil || s.id != id || s.client == nil || s.token != token || s.reading || s.ctx.Err() != nil {
 		b.mu.Unlock()
 		return empty, stale
@@ -48,38 +56,86 @@ func (m *Management) Read(id, token, view, path string) (ManagedView, error) {
 	s.discardPlan()
 	s.reading = true
 	ctx, done := context.WithTimeout(s.ctx, 12*time.Second)
-	readCtx, cancelRead := context.WithCancel(ctx)
+	readCtx, cancelRead := context.WithCancel(softContext(ctx, s))
 	defer cancelRead()
 	if view == "files" {
 		s.fileCancel = cancelRead
 	}
 	sudo := view == "files" && s.admin != nil
-	prev := s.counters
+	prev, client := s.counters, s.client
 	b.mu.Unlock()
 
 	// The socket is closed on timeout, including requests stuck before a
 	// channel is allocated. A late response cannot enter a new session.
 	defer done()
+	if s.relaxed {
+		return b.readSoft(readCtx, s, client, token, view, path, sudo, prev)
+	}
 	stop := context.AfterFunc(ctx, s.cancel)
+	v, prev, e := b.fetchView(readCtx, client, view, path, sudo, prev)
+	stopped := stop()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.acceptView(readCtx, s, token, view, v, prev, e, stopped)
+}
+
+// readSoft closes only the slow request. Three in a row close the transport.
+// The caller has released b.mu and set s.reading.
+func (b *Backend) readSoft(ctx context.Context, s *managedSession, client *ssh.Client, token, view, path string, sudo bool, prev monitoring.Counters) (ManagedView, error) {
+	type answer struct {
+		view ManagedView
+		next monitoring.Counters
+		err  error
+	}
+	reply := make(chan answer, 1)
+	go func() {
+		v, next, e := b.fetchView(ctx, client, view, path, sudo, prev)
+		reply <- answer{v, next, e}
+	}()
+	select {
+	case r := <-reply:
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s.slow = 0
+		return b.acceptView(ctx, s, token, view, r.view, r.next, r.err, true)
+	case <-ctx.Done():
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s.reading = false
+	s.fileCancel = nil
+	if ctx.Err() != context.DeadlineExceeded {
+		return ManagedView{}, stale // cancelled by the person, a lock or a disconnect
+	}
+	if s.client != client || !b.holds(s) {
+		return ManagedView{}, stale
+	}
+	if s.slow++; s.slow >= 3 {
+		s.slow = 0
+		go client.Close()
+	}
+	return ManagedView{}, errSlowRead
+}
+func (b *Backend) fetchView(readCtx context.Context, client *ssh.Client, view, path string, sudo bool, prev monitoring.Counters) (ManagedView, monitoring.Counters, error) {
 	var v ManagedView
 	var e error
 	switch view {
 	case "files":
 		if sudo {
-			v.Files, e = adminDirectory(readCtx, s.client, path)
+			v.Files, e = adminDirectory(readCtx, client, path)
 		} else {
-			v.Files, e = managedDirectory(readCtx, s.client, path)
+			v.Files, e = managedDirectory(readCtx, client, path)
 		}
 	case "overview":
 		var line string
-		line, e = readCommand(s.client, singleSample(), monitoring.SampleLimit)
+		line, e = readWithin(readCtx, client, singleSample(), monitoring.SampleLimit)
 		if e == nil {
 			var sample Sample
 			sample, prev, e = monitoring.Parse(strings.TrimSuffix(line, "\n"), prev, b.now())
 			v.Sample = &sample
 		}
 	case "services", "process", "disk":
-		v.Text, e = readCommand(s.client, "PATH=/usr/bin:/bin; export PATH; LC_ALL=C; export LC_ALL; "+queries[view], 65536)
+		v.Text, e = readWithin(readCtx, client, "PATH=/usr/bin:/bin; export PATH; LC_ALL=C; export LC_ALL; "+queries[view], 65536)
 		if !utf8.ValidString(v.Text) {
 			e = errRead
 		}
@@ -92,9 +148,10 @@ func (m *Management) Read(id, token, view, path string) (ManagedView, error) {
 	default:
 		e = invalid
 	}
-	stopped := stop()
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	return v, prev, e
+}
+func (b *Backend) acceptView(readCtx context.Context, s *managedSession, token, view string, v ManagedView, prev monitoring.Counters, e error, stopped bool) (ManagedView, error) {
+	var empty ManagedView
 	s.reading = false
 	s.fileCancel = nil
 	if !stopped || readCtx.Err() != nil || !b.alive() || b.managed != s || s.token != token {
@@ -107,7 +164,7 @@ func (m *Management) Read(id, token, view, path string) (ManagedView, error) {
 		return empty, errRead
 	}
 	if view == "files" && v.Files != nil {
-		describeEntries(v.Files, sudo && remotePreviewActive())
+		describeEntries(v.Files, s.admin != nil && remotePreviewActive())
 	}
 	if view == "overview" {
 		if s.counters.Boot != "" && s.counters.Boot != prev.Boot {

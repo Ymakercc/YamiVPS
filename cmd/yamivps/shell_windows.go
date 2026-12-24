@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type ShellDesk struct {
 }
 
 type shellState struct {
+	approved                 bool // balanced mode: confirmed once for this connection
 	pastePrompt, pasteQueued bool
 	inputEpoch               uint64 // Every blur invalidates pending keyboard and paste writes.
 	panes                    map[string]*managedPane
@@ -42,7 +44,7 @@ type managedPane struct {
 	name                   string
 	stop                   chan struct{}
 	once                   sync.Once
-	output                 chan []byte
+	output                 *paneBuffer
 	done                   chan struct{}
 	failed                 bool // published by closing done
 	sent, received, layout uint32
@@ -52,6 +54,13 @@ type ShellFrame struct {
 	Sequence    uint32
 	Data        string
 	End, Failed bool
+	Dropped     bool // older output was discarded before this frame
+}
+
+// ShellPane lets a rebuilt page pick up a terminal that is still running.
+type ShellPane struct {
+	Key, Name              string
+	Sent, Received, Layout uint32
 }
 
 var shellEnded = errors.New("终端授权或输入焦点已失效，请核对目标后重新选择终端")
@@ -83,7 +92,13 @@ func confirmShell(ctx context.Context, h ManagedProfile, name, text string) bool
 	if h.User == "root" {
 		risk = "root 可修改整台服务器。关闭终端后，远端进程可能继续运行。"
 	}
-	p := credentialPrompt{ctx: ctx, details: true, heading: "开启交互终端", body: h.summary() + "\r\n目标   " + name + "\r\n" + risk, label: "请核对主机和账户。需 Windows Hello 验证，每个终端最多授权 10 分钟，锁定或断开即结束。", action: "核对并验证"}
+	limits := "需 Windows Hello 验证，每个终端最多授权 10 分钟，锁定或断开即结束。"
+	action := "核对并验证"
+	if ctx.Value(softCancel{}) != nil {
+		limits = "本次连接只确认一次，终端随连接保留，断开即结束。"
+		action = "开启终端"
+	}
+	p := credentialPrompt{ctx: ctx, details: true, heading: "开启交互终端", body: h.summary() + "\r\n目标   " + name + "\r\n" + risk, label: "请核对主机和账户。" + limits, action: action}
 	if text != "" {
 		p.heading = "粘贴预览 · " + name
 		p.action = "确认发送"
@@ -127,8 +142,14 @@ func (w *focusedInput) Write(data []byte) (int, error) {
 func (s *shellState) hide() {
 	s.blur()
 	s.view = ""
+	s.show(false)
 	if s.pending != nil {
 		s.pending()
+	}
+}
+func (s *shellState) show(visible bool) {
+	for _, p := range s.panes {
+		p.output.show(visible)
 	}
 }
 func (s *shellState) shutdown() {
@@ -144,6 +165,7 @@ func (p *managedPane) close() {
 			p.expiry.Stop()
 		}
 		close(p.stop)
+		p.output.close()
 		go p.channel.Close()
 	})
 }
@@ -156,23 +178,8 @@ func (p *managedPane) exited() bool {
 	}
 }
 
-// SSH supplies stdout and stderr concurrently. Backpressure limits the queue
-// to 16 x 16 KiB per pane even when the page is hidden. Closing wakes writers.
-func (p *managedPane) Write(data []byte) (int, error) {
-	n := 0
-	for len(data) > 0 {
-		size := min(len(data), 16<<10)
-		chunk := append([]byte(nil), data[:size]...)
-		select {
-		case <-p.stop:
-			return n, io.ErrClosedPipe
-		case p.output <- chunk:
-			n += size
-			data = data[size:]
-		}
-	}
-	return n, nil
-}
+// SSH supplies stdout and stderr concurrently. Closing wakes blocked writers.
+func (p *managedPane) Write(data []byte) (int, error) { return p.output.Write(data) }
 func (d *ShellDesk) current(id, token string) *managedSession {
 	return d.b.currentManagedSession(id, token)
 }
@@ -195,7 +202,7 @@ func (d *ShellDesk) Page(id, token string, revision uint32, visible bool) (strin
 	d.b.mu.Lock()
 	defer d.b.mu.Unlock()
 	s := d.current(id, token)
-	if s == nil || s.admin != nil || revision <= s.shell.revision {
+	if s == nil || s.admin != nil && !s.relaxed || revision <= s.shell.revision {
 		return "", shellEnded
 	}
 	t := &s.shell
@@ -208,8 +215,30 @@ func (d *ShellDesk) Page(id, token string, revision uint32, visible bool) (strin
 		s.ops.leave()
 		t.view = randomID()
 		t.focusRevision = 0
+		t.show(true)
 	}
 	return t.view, nil
+}
+
+// Attach returns the terminals that are still open and replays their kept
+// output from the start. Only the current page of the current host may ask.
+func (d *ShellDesk) Attach(id, token, view string) ([]ShellPane, error) {
+	d.b.mu.Lock()
+	defer d.b.mu.Unlock()
+	s := d.current(id, token)
+	if s == nil || !s.relaxed || view == "" || s.shell.view != view {
+		return nil, shellEnded
+	}
+	out := []ShellPane{}
+	for key, p := range s.shell.panes {
+		if p.writing || p.resizing {
+			return nil, shellEnded
+		}
+		p.output.rewind()
+		out = append(out, ShellPane{Key: key, Name: p.name, Sent: p.sent, Received: p.received, Layout: p.layout})
+	}
+	slices.SortFunc(out, func(a, b ShellPane) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 func (d *ShellDesk) Focus(id, token, view, key string, revision uint32) (string, error) {
 	d.b.mu.Lock()
@@ -258,7 +287,7 @@ func (d *ShellDesk) Open(id, token, view, parent string, cols, rows int) (string
 	b := d.b
 	b.mu.Lock()
 	s := d.current(id, token)
-	if !d.ready(s, view) || s.admin != nil || !dimensions(cols, rows) || s.shell.next(parent) == "" {
+	if !d.ready(s, view) || s.admin != nil && !s.relaxed || !dimensions(cols, rows) || s.shell.next(parent) == "" {
 		b.mu.Unlock()
 		return "", shellEnded
 	}
@@ -268,6 +297,8 @@ func (d *ShellDesk) Open(id, token, view, parent string, cols, rows int) (string
 	ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	t.pending = cancel
 	b.busy = true
+	confirmed := s.relaxed && t.approved
+	client := s.client
 	b.mu.Unlock()
 	defer func() {
 		cancel()
@@ -279,15 +310,22 @@ func (d *ShellDesk) Open(id, token, view, parent string, cols, rows int) (string
 	valid := func() bool {
 		return d.current(id, token) == s && t.view == view && t.next(parent) == name && ctx.Err() == nil && d.front()
 	}
-	if !d.confirm(ctx, s.host.ManagedProfile, name, "") || ctx.Err() != nil || !b.verify(ctx) {
+	if !confirmed && !d.confirm(softContext(ctx, s), s.host.ManagedProfile, name, "") || ctx.Err() != nil || !s.relaxed && !b.hello(ctx) {
 		return "", denied
 	}
 	b.mu.Lock()
 	expires := b.now().Add(10 * time.Minute)
-	if !s.until.IsZero() && s.until.Before(expires) {
+	if s.relaxed {
+		expires = time.Time{} // ends with the connection
+	} else if !s.until.IsZero() && s.until.Before(expires) {
 		expires = s.until
 	}
-	ok := valid() && b.audit(id, "交互终端", "已批准单个实例") == nil
+	outcome := "已批准单个实例"
+	if s.relaxed {
+		outcome = "已开启"
+	}
+	ok := valid() && b.audit(id, "交互终端", outcome) == nil
+	t.approved = t.approved || ok
 	b.mu.Unlock()
 	if !ok {
 		return "", shellEnded
@@ -296,13 +334,13 @@ func (d *ShellDesk) Open(id, token, view, parent string, cols, rows int) (string
 	// request cannot survive cancellation or leave an authenticated zombie.
 	limit, end := context.WithTimeout(ctx, 12*time.Second)
 	defer end()
-	guard := context.AfterFunc(limit, s.cancel)
+	guard := context.AfterFunc(limit, s.breakLink)
 	defer guard()
-	ch, e := s.client.NewSession()
+	ch, e := client.NewSession()
 	if e != nil {
 		return "", shellUnavailable
 	}
-	p := &managedPane{name: name, channel: ch, stop: make(chan struct{}), done: make(chan struct{}), output: make(chan []byte, 16)}
+	p := &managedPane{name: name, channel: ch, stop: make(chan struct{}), done: make(chan struct{}), output: newPaneBuffer()}
 	keep := false
 	defer func() {
 		if !keep {
@@ -345,18 +383,20 @@ func (d *ShellDesk) Open(id, token, view, parent string, cols, rows int) (string
 		t.panes = make(map[string]*managedPane)
 	}
 	key := randomID()
-	p.until = expires
-	ttl := expires.Sub(b.now())
-	if ttl <= 0 {
-		return "", shellEnded
-	}
-	p.expiry = time.AfterFunc(ttl, func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if t.panes[key] == p {
-			t.remove(key)
+	if !expires.IsZero() {
+		p.until = expires
+		ttl := expires.Sub(b.now())
+		if ttl <= 0 {
+			return "", shellEnded
 		}
-	})
+		p.expiry = time.AfterFunc(ttl, func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if t.panes[key] == p {
+				t.remove(key)
+			}
+		})
+	}
 	t.panes[key] = p
 	keep = true
 	return key, nil
@@ -405,18 +445,20 @@ func (d *ShellDesk) Read(id, token, view, key string) (ShellFrame, error) {
 	}
 	// Wait() closes done only after both output pumps have finished.
 	ended := p.exited()
-	select {
-	case chunk := <-p.output:
+	size := paneChunk
+	if s.relaxed {
+		size *= 4 // replaying a kept screen should not take seconds
+	}
+	if chunk, gap := p.output.take(size); chunk != nil {
 		p.received++
 		frame.Sequence = p.received
+		frame.Dropped = gap
 		frame.Data = base64.StdEncoding.EncodeToString(chunk)
 		clear(chunk)
-	default:
-		if ended {
-			frame.End = true
-			frame.Failed = p.failed
-			s.shell.remove(key)
-		}
+	} else if ended {
+		frame.End = true
+		frame.Failed = p.failed
+		s.shell.remove(key)
 	}
 	return frame, nil
 }
@@ -436,7 +478,7 @@ func (d *ShellDesk) Resize(id, token, view, key string, seq uint32, cols, rows i
 	p.layout = seq
 	p.resizing = true
 	b.mu.Unlock()
-	timer := time.AfterFunc(6*time.Second, s.cancel)
+	timer := time.AfterFunc(6*time.Second, s.breakLink)
 	err := p.channel.WindowChange(rows, cols)
 	timer.Stop()
 	b.mu.Lock()
@@ -498,6 +540,11 @@ func (d *ShellDesk) Send(id, token, view, key, focus string, seq uint32, text st
 	p.sent = seq
 	p.writing = true
 	epoch := t.inputEpoch
+	if paste && s.relaxed && !strings.Contains(text, "\n") {
+		// One line without a line break only reaches the prompt. Nothing runs
+		// until Enter, so it follows the same rules as typing.
+		paste = false
+	}
 	if paste {
 		ctx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
 		t.blur()
@@ -527,7 +574,21 @@ func (d *ShellDesk) Send(id, token, view, key, focus string, seq uint32, text st
 			(paste || t.active == key && t.focus == focus)
 	}
 	b.mu.Unlock()
-	timer := time.AfterFunc(6*time.Second, s.cancel)
+	stuck := s.cancel
+	if s.relaxed {
+		// A program that stops reading loses its terminal, not the connection.
+		stuck = func() {
+			p.close()
+			time.AfterFunc(6*time.Second, func() {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if p.writing && b.holds(s) {
+					s.breakLink()
+				}
+			})
+		}
+	}
+	timer := time.AfterFunc(6*time.Second, stuck)
 	n, e := io.WriteString(p.in, text)
 	timer.Stop()
 	b.mu.Lock()

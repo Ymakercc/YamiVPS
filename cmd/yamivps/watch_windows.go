@@ -159,7 +159,7 @@ func (b *Backend) schedule(t *tab, now time.Time) {
 		defer b.mu.Unlock()
 		b.probes--
 		t.autoCancel = nil
-		if !b.alive() || b.tabs[h.ID] != t || t.connection != connection || t.ctx.Err() != nil {
+		if !b.running() || b.tabs[h.ID] != t || t.connection != connection || t.ctx.Err() != nil {
 			return
 		}
 		if e == sshclient.ErrHost {

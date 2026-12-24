@@ -137,7 +137,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 		}
 	} else {
 		// If a server never acknowledges a channel open, stop the entire transport.
-		guard := context.AfterFunc(ctx, func() { c.Close() })
+		guard := onCancel(ctx, c, nil)
 		var s *ssh.Session
 		s, e = c.NewSession()
 		if !guard() || e != nil || ctx.Err() != nil {
@@ -149,7 +149,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 		defer s.Close()
 		// A peer may ignore channel close. A cancelled or timed-out operation
 		// must not keep the approval lane occupied indefinitely.
-		stop := context.AfterFunc(ctx, func() { c.Close() })
+		stop := onCancel(ctx, c, func() { s.Close() })
 		defer stop()
 		s.Stdout = output
 		s.Stdin = input

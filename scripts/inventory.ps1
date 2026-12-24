@@ -27,7 +27,7 @@ if ($Current) {
     if ($LASTEXITCODE -or !$goRoot) { throw 'Go toolchain unavailable' }
     [void]$licenses.AppendLine('Go standard library').AppendLine((Get-Content -Raw -LiteralPath (Join-Path $goRoot 'LICENSE')))
 }
-$mods=go version -m $(if($Preview){'build/YamiVPS-M8.8.2.exe'}elseif($Current){'build/YamiVPS.exe'}else{'build/YamiVPS-M6.5.1.exe'})
+$mods=go version -m $(if($Preview){'build/YamiVPS-M9.0.exe'}elseif($Current){'build/YamiVPS.exe'}else{'build/YamiVPS-M6.5.1.exe'})
 if($LASTEXITCODE){throw 'Cannot read build info'}
 foreach($row in $mods){
     if($row -notmatch '^\s+dep\s+(\S+)\s+(\S+)'){continue}

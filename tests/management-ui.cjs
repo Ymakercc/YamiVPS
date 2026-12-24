@@ -45,7 +45,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
   if(!key||!view||shell.visible!==view||state.Token!==token)throw Error('invalid focus')
  }
  window.go={main:{Backend:{
- Unlock:async()=>{locked=false},Lock:async()=>{locked=true},Touch(){},
+ Unlock:async()=>{locked=false},Lock:async()=>{locked=true},LockScreen:async()=>{locked=true},Touch(){},
  DesktopState:async()=>({Locked:locked,Hosts:locked||!window.testMonitor?[]:[{ID:'mon',Name:'监控测试机',Group:'开发',Address:'192.0.2.65',Port:22,User:'observer'}],Tabs:{},Trust:{},History:[]}),
  FleetSnapshot:async()=>({Locked:locked,Current:'',At:Date.now(),Rows:[{ID:'mon',Status:'在线',Fresh:true,At:Date.now(),CPU:24,Memory:32,Disk:27,Down:0,Up:0,Alerts:0,Level:0,Occupied:true}]}),
  Keys:async()=>[]
@@ -101,7 +101,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
  Propose:async(id,t,r)=>{
  if(r.Op==='bin'&&t==='session'&&id==='1'&&r.Path==='/root/YamiVPS')return {Trash:window.held?[window.held]:[],Skipped:window.held?1:0,Truncated:!!window.held}
  if(t!=='session'||id!=='1'||!r.Path.startsWith('/root/YamiVPS/'))throw Error('目标有误')
- const v={...r,Old:body,New:r.Op==='rollback'?'示例内容\n第二行':r.Text,Version:'a'.repeat(64),Hash:'b'.repeat(64),Size:25,CanRollback:applied>0,Until:Date.now()+90000}
+ const v={...r,Old:body,New:r.Op==='rollback'?'示例内容\n第二行':r.Text,Version:'a'.repeat(64),Hash:'b'.repeat(64),Size:25,CanRollback:applied>0,Until:Date.now()+90000,Verify:true}
  if(r.Op==='restore'&&r.Slot!==window.held?.Slot)throw Error('invalid restore')
  if(['restore','quarantine'].includes(r.Op))v.RecoveryID='abcd'.repeat(8)
  if(['restore','quarantine'].includes(r.Op))v.Quarantine='/root/YamiVPS/.yv-quarantine/'+'f'.repeat(32)+'-'+'e'.repeat(64)+'/说明.txt'
@@ -514,7 +514,9 @@ const path=require('node:path'),assert=require('node:assert/strict')
  await page.locator('.summary').waitFor()
  await checkShell()
  assert.equal(await page.getByLabel('搜索所有主机').inputValue(),'192.0.2.50')
- assert.equal(await page.locator('.summary input').count(),0)
+ // Only the name and group inputs exist, inside the closed details.
+ assert.equal(await page.locator('.summary input').count(),2)
+ assert.equal(await page.locator('.summary input:visible').count(),0)
  assert.equal(await page.getByPlaceholder('主机名或 IP 地址').count(),0)
  assert.equal(await page.evaluate(async()=> (await window.go.main.Management.Status()).Active),'')
  await page.getByLabel('搜索所有主机').fill('')

@@ -1,6 +1,6 @@
 # YamiVPS 文档
 
-**M8.8.2** · [交接与预览构建](../CLAUDE.md) · [M8.8.1 测试记录](development/M8.8.1-validation.md)
+**M9.0** · [安全模式](guides/m90.md) · [交接与预览构建](../CLAUDE.md) · [M8.8.1 测试记录](development/M8.8.1-validation.md)
 
 [主机与标签](guides/m871.md) · [管理员模式](guides/m872.md) · [浏览权限](guides/m873.md) · [可恢复删除](guides/m874.md) · [文件管理](guides/m875.md) · [站点配置](guides/m876.md) · [Docker 部署](guides/m88.md)
 
@@ -34,4 +34,4 @@
 
 阅读[模块边界](development/M7.2.md)、[安装向导](development/M7.3.md)、[迁移与维护](development/M7.4.md)和[恢复复验](development/RC1-Recovery.md)时，请区分各阶段的验收范围。早期记录中的短提交号属于内部开发历史，公开候选分支使用整理后的源码快照。
 
-[历史版本和设计资料](archive/README.md)仅供追溯。构建 M8.8.2 请使用[预览构建步骤](../CLAUDE.md)，构建 1.0 RC1 请使用 [RC1 构建入口](development/build.md)。
+[历史版本和设计资料](archive/README.md)仅供追溯。构建 M9.0 请使用[预览构建步骤](../CLAUDE.md)，构建 1.0 RC1 请使用 [RC1 构建入口](development/build.md)。

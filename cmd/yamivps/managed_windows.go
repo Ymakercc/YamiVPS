@@ -64,6 +64,10 @@ func validManaged(records []managedRecord) bool {
 }
 
 type managedSession struct {
+	relaxed              bool // balanced rules, fixed for this session's lifetime
+	recovering           bool // the transport dropped and is being restored
+	lost, slow           int  // terminals ended by a drop, consecutive slow reads
+	job                  *remoteJob
 	hasSudo              bool
 	admin                *adminGrant
 	ops                  opState
@@ -198,15 +202,15 @@ func (m *Management) Status() (ManagedStatus, error) {
 		if b.managed != nil && b.managed.id == h.ID {
 			s = b.managed
 		}
-		if s != nil && s.client != nil {
-			v.Sessions = append(v.Sessions, ManagedTab{ID: s.id, Instance: s.instance, Until: s.deadline(), Admin: s.admin != nil, HasSudo: s.hasSudo, AdminLocalOnly: remoteBuild == "1" || remotePreviewActive()})
+		if s != nil && (s.client != nil || s.recovering) {
+			v.Sessions = append(v.Sessions, ManagedTab{Relaxed: s.relaxed, Recovering: s.recovering, Settling: s.job != nil && s.job.detached, Lost: s.lost, Terminals: len(s.shell.panes), ID: s.id, Instance: s.instance, Until: s.deadline(), Admin: s.admin != nil, HasSudo: s.hasSudo, AdminLocalOnly: remoteBuild == "1" || remotePreviewActive()})
 		}
 	}
 	if s := b.managed; s != nil {
 		v.Active = s.id
 		v.Until = s.deadline()
 		v.Stage = s.stage
-		v.Pending = s.client == nil
+		v.Pending = s.client == nil && !s.recovering
 		if !v.Pending {
 			v.Token = s.token
 		}
@@ -292,7 +296,7 @@ func (m *Management) Remove(id string) error {
 		b.busy = true
 		ctx, cancel := context.WithTimeout(b.ctx, 80*time.Second)
 		b.mu.Unlock()
-		ok := b.verify(ctx) && ctx.Err() == nil
+		ok := b.hello(ctx) && ctx.Err() == nil
 		cancel()
 		b.mu.Lock()
 		b.busy = false
@@ -334,7 +338,10 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	// No new trust from the renderer. Pin, principal, identity and route come
 	// from the same immutable saved record, rechecked before and after SSH.
 	quick := h.Pin != "" && h.Method == "agent" && h.User != "root"
-	if quick && (m.front == nil || !m.front()) {
+	relaxed := b.balanced() && h.User != "root"
+	// A pinned password host needs only the password window itself.
+	known := relaxed && h.Pin != "" && h.Method == "password"
+	if (quick || known) && (m.front == nil || !m.front()) {
 		b.mu.Unlock()
 		return errFocus
 	}
@@ -350,7 +357,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	// Bound login (including the Agent pipe) independently of session lifetime.
 	loginLimit := time.AfterFunc(4*time.Minute, cancel)
 	defer loginLimit.Stop()
-	s := &managedSession{id: id, instance: randomID(), token: randomID(), epoch: b.epoch, ctx: ctx, cancel: cancel, host: h, started: now, last: now, until: until, stage: "probe"}
+	s := &managedSession{relaxed: relaxed, id: id, instance: randomID(), token: randomID(), epoch: b.epoch, ctx: ctx, cancel: cancel, host: h, started: now, last: now, until: until, stage: "probe"}
 	b.managed = s
 	b.busy = true
 	b.mu.Unlock()
@@ -377,7 +384,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	conflict := func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.alive() && b.managed == s {
+		if b.running() && b.managed == s {
 			b.quarantine(saved{Profile: h.target()})
 			_ = b.audit(id, "管理主机指纹冲突", "阻断")
 		}
@@ -403,11 +410,14 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	approval, finish := context.WithTimeout(ctx, 90*time.Second)
 	defer finish()
 	outcome := "本人已确认"
-	if quick {
+	if quick || known {
 		if pin != h.Pin || !m.front() {
 			return errFocus
 		}
 		outcome = "已解锁工作区 · 已核验密钥主机"
+		if known {
+			outcome = "已解锁工作区 · 已核验主机"
+		}
 	} else {
 		if !stage("target") {
 			return stale
@@ -418,7 +428,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 		if !stage("hello") {
 			return stale
 		}
-		if !b.verify(approval) || approval.Err() != nil {
+		if !b.hello(approval) || approval.Err() != nil {
 			return denied
 		}
 	}
@@ -488,15 +498,6 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 	s.hasSudo = hasSudo && uid != "0"
 	s.stage = ""
 	s.client = client
-	go func() {
-		_ = client.Wait()
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.managed == s {
-			b.endFront()
-		} else if b.parked[id] == s {
-			b.endParked(id)
-		}
-	}()
+	m.watch(s, client, b.data.Settings.Heartbeat)
 	return nil
 }

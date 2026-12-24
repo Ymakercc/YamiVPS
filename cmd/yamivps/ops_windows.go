@@ -41,6 +41,8 @@ type OpItem struct {
 	Started, Memory                                                                    int64
 	Actions                                                                            []string
 	Allowed                                                                            bool
+	// Balanced mode, administrator mode off: possible once it is enabled.
+	Elevate []string `json:",omitempty"`
 }
 type opRow struct {
 	VerifiedPort int
@@ -61,7 +63,7 @@ type OpList struct {
 }
 type OpReview struct {
 	sudo                                                      bool
-	Verify                                                    bool
+	Verify, Confirm                                           bool
 	Ticket, Kind, Name, Target, Action, Label, Before, Effect string
 	Until                                                     int64
 }
@@ -153,7 +155,7 @@ func runOperation(ctx context.Context, c *ssh.Client, q opWire) (opReply, error)
 		}
 		return reply, nil
 	}
-	stopOpen := context.AfterFunc(ctx, func() { c.Close() })
+	stopOpen := onCancel(ctx, c, nil)
 	ch, e := c.NewSession()
 	if !stopOpen() || e != nil {
 		if ch != nil {
@@ -162,7 +164,7 @@ func runOperation(ctx context.Context, c *ssh.Client, q opWire) (opReply, error)
 		return reply, errRead
 	}
 	defer ch.Close()
-	stop := context.AfterFunc(ctx, func() { ch.Close() })
+	stop := onCancel(ctx, c, func() { ch.Close() })
 	defer stop()
 	ch.Stdin = input
 	ch.Stdout = out
@@ -313,8 +315,8 @@ func confirmOperation(ctx context.Context, h ManagedProfile, r OpReview) bool {
 	}
 	body := h.summary() + "\r\n操作   " + label + "\r\n对象   " + r.Name + "\r\n标识   " + r.Target + "\r\n当前   " + r.Before + "\r\n影响   " + r.Effect
 	p := credentialPrompt{ctx: ctx, heading: label, details: true, body: body, label: "请滚动核对完整目标和影响。Windows Hello 仅授权本次操作，提交后不能撤回。", action: "核对并验证"}
-	if !opNeedsHello(r.sudo, r.Action) {
-		p.label = "请核对完整目标和影响。仅确认本次管理员操作。"
+	if !r.Verify {
+		p.label = "请核对完整目标和影响。仅确认本次操作，提交后不能撤回。"
 		p.action = "确认本次操作"
 	}
 	return p.show()
@@ -342,6 +344,10 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	b := d.b
 	b.mu.Lock()
 	s := d.current(id, token)
+	if s != nil && s.job != nil && s.job.detached {
+		b.mu.Unlock()
+		return reply, v, errJobRunning
+	}
 	if s == nil || s.reading || b.busy || s.filePlan != nil {
 		b.mu.Unlock()
 		return reply, v, stale
@@ -384,7 +390,7 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	}
 	o.serial++
 	serial := o.serial
-	ctx, cancel := context.WithTimeout(s.operationContext(), 18*time.Second)
+	ctx, cancel := context.WithTimeout(softContext(s.operationContext(), s), 18*time.Second)
 	s.reading = true
 	o.cancel = cancel
 	q := opWire{Kind: kind, Mode: mode, Action: action, Target: row.Target, Binding: row.Binding, Version: row.Version, UID: s.uid, User: s.host.User, Minutes: minutes}
@@ -396,8 +402,9 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	if kind == "docker" {
 		q.SSHPort = s.host.Port
 	}
+	client := s.client
 	b.mu.Unlock()
-	reply, e := d.run(ctx, s.client, q)
+	reply, e := d.run(ctx, client, q)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	defer cancel()
@@ -422,6 +429,7 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	rows := make(map[string]opRow)
 	for i := range reply.Rows {
 		r := &reply.Rows[i]
+		blocked := r.Reason
 		if !validateOpRow(kind, r) || seen[r.Target] {
 			return opReply{}, v, opMissing
 		}
@@ -432,6 +440,10 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 			r.Reason = "无法排除管理端口冲突，仅允许查看"
 			r.Actions = nil
 			r.Allowed = false
+		}
+		r.Elevate = nil
+		if mode == "list" && !logOnly && blocked == "denied" && s.relaxed && s.admin == nil && s.hasSudo && kind == "services" {
+			r.Elevate = elevatable(kind, *r)
 		}
 		if logOnly {
 			r.Actions = nil
@@ -452,7 +464,8 @@ func (d *OpsDesk) begin(id, token, kind, key, mode, action string, minutes int) 
 	}
 	now := b.now()
 	until := s.limitReview(now.Add(90 * time.Second))
-	v = OpReview{sudo: q.sudo, Verify: opNeedsHello(q.sudo, action), Ticket: randomID(), Kind: kind, Name: row.Name, Target: row.Target, Action: action, Label: opLabels[action], Before: opBefore(kind, fresh), Effect: opEffect(kind, action), Until: until.UnixMilli()}
+	need := b.approveOp(s, action)
+	v = OpReview{sudo: q.sudo, Verify: need.hello, Confirm: need.confirm, Ticket: randomID(), Kind: kind, Name: row.Name, Target: row.Target, Action: action, Label: opLabels[action], Before: opBefore(kind, fresh), Effect: opEffect(kind, action), Until: until.UnixMilli()}
 	if v.sudo && action == "allow" {
 		v.Effect = "只允许本次管理员会话管理此对象。远端不会立即变更，每次变更仍需确认。"
 	}
@@ -488,8 +501,9 @@ func canOperate(s *managedSession, k string, r opRow, a string) bool {
 		return false
 	}
 	_, allowed := s.ops.grants[opGrant(s, k, r)]
+	allowed = allowed || s.relaxed
 	if a == "allow" {
-		return k != "process" && !allowed && len(r.Actions) > 0 && len(s.ops.grants) < 128
+		return !s.relaxed && k != "process" && !allowed && len(r.Actions) > 0 && len(s.ops.grants) < 128
 	}
 	return (k == "process" || allowed) && slices.Contains(r.Actions, a) && opPermitted(k, r, a) && (k != "process" || s.admin != nil || s.uid == "0" || s.uid == r.UID)
 }
@@ -645,7 +659,91 @@ func evaluateOp(k, a string, prior opRow, reply opReply) OpResult {
 	}
 	return OpResult{Code: "verified", After: pending.After, Message: "已复查目标状态。应用业务健康仍需单独确认。"}
 }
+
+// elevatable lists what the reported state allows, so that the page can offer
+// it. The root helper decides again before anything is sent.
+func elevatable(kind string, r opRow) []string {
+	r.Reason = ""
+	var out []string
+	for _, action := range []string{"restart", "stop", "start", "reload", "enable", "disable"} {
+		if opPermitted(kind, r, action) {
+			out = append(out, action)
+		}
+	}
+	return out
+}
+
+type OpElevated struct {
+	Token   string // the page's new token, empty if administrator mode is off
+	Applied bool
+	Result  OpResult
+}
+
+var opElevated = errors.New("已开启管理员模式，但对象状态已变化或受保护，未执行操作。请刷新后重试。")
+
+// Elevate turns on administrator mode and runs the one action that asked for
+// it. The single Windows Hello prompt names the action, object and host, and
+// approves both. Balanced mode only.
+func (d *OpsDesk) Elevate(id, token, key, action string) (OpElevated, error) {
+	var out OpElevated
+	if remotePreviewActive() || remoteBuild == "1" {
+		return out, adminLocal
+	}
+	b := d.b
+	b.mu.Lock()
+	s := d.current(id, token)
+	if s == nil || !s.relaxed || s.admin != nil || s.uid == "0" || token == "" || s.reading || b.busy || s.filePlan != nil || s.shell.pending != nil {
+		b.mu.Unlock()
+		return out, stale
+	}
+	if !s.hasSudo {
+		b.mu.Unlock()
+		return out, noSudo
+	}
+	kind, row := s.ops.kind, s.ops.rows[key]
+	if row.Key == "" || !slices.Contains(row.Elevate, action) || opRisk(action) == riskHigh || !d.front() {
+		b.mu.Unlock()
+		return out, opAccess
+	}
+	s.ops.plan = nil
+	e := b.openAdmin(s, id, token, d.front, func(context.Context) bool { return true }, "以管理员身份"+opLabels[action]+" "+row.Name)
+	if e != nil {
+		return out, e
+	}
+	b.mu.Lock()
+	if s.admin != nil && b.managed == s && b.alive() {
+		out.Token = s.token
+	}
+	b.mu.Unlock()
+	if out.Token == "" {
+		return out, stale
+	}
+	fresh, _, e := d.begin(id, out.Token, kind, "", "list", "", 0)
+	if e != nil {
+		return out, e
+	}
+	next := slices.IndexFunc(fresh.Rows, func(r opRow) bool {
+		return r.Target == row.Target && r.Name == row.Name && r.State == row.State && r.Policy == row.Policy && r.Generation == row.Generation && slices.Contains(r.Actions, action)
+	})
+	if next < 0 {
+		return out, opElevated
+	}
+	_, review, e := d.begin(id, out.Token, "", fresh.Rows[next].Key, "probe", action, 0)
+	if e != nil {
+		return out, e
+	}
+	out.Result, e = d.apply(id, out.Token, review.Ticket, true)
+	out.Applied = e == nil
+	return out, e
+}
+
 func (d *OpsDesk) Apply(id, token, ticket string) (OpResult, error) {
+	return d.apply(id, token, ticket, false)
+}
+
+// named means a Windows Hello prompt that named this exact action was just
+// accepted. Only Elevate sets it.
+func (d *OpsDesk) apply(id, token, ticket string, named bool) (OpResult, error) {
 	if remotePreviewActive() {
 		return OpResult{}, remoteRestricted
 	}
@@ -660,6 +758,13 @@ func (d *OpsDesk) Apply(id, token, ticket string) (OpResult, error) {
 	p := o.plan
 	o.plan = nil
 	r := p.review
+	need := b.approveOp(s, r.Action)
+	if named && b.recentHello() {
+		need = approval{}
+	}
+	r.Verify = need.hello
+	job := &remoteJob{}
+	s.job = job
 	serial := o.serial
 	ctx, cancel := context.WithCancel(s.operationContext())
 	approve, end := context.WithDeadline(ctx, p.until)
@@ -673,10 +778,11 @@ func (d *OpsDesk) Apply(id, token, ticket string) (OpResult, error) {
 		b.mu.Lock()
 		o.cancel = nil
 		s.reading = false
+		s.endJob()
 		b.busy = false
 		b.mu.Unlock()
 	}()
-	if !d.confirm(approve, s.host.ManagedProfile, r) || approve.Err() != nil || (opNeedsHello(r.sudo, r.Action) && !b.verify(approve)) || approve.Err() != nil {
+	if need.confirm && !d.confirm(approve, s.host.ManagedProfile, r) || approve.Err() != nil || (need.hello && !b.hello(approve)) || approve.Err() != nil {
 		return OpResult{}, denied
 	}
 	b.mu.Lock()
@@ -729,19 +835,20 @@ func (d *OpsDesk) Apply(id, token, ticket string) (OpResult, error) {
 	if r.Kind == "docker" {
 		q.SSHPort = s.host.Port
 	}
+	client := s.client
 	b.mu.Unlock()
 	op, stop := context.WithTimeout(ctx, 45*time.Second)
 	defer stop()
 	send, stopSend := withDispatch(op, p.until, func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		return valid()
+		return b.begins(s, job, valid)
 	})
 	defer stopSend()
-	reply, e := d.run(send, s.client, q)
+	reply, e := d.run(send, client, q)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if d.current(id, token) != s || serial != o.serial {
+	if (d.current(id, token) != s && !b.settled(s, job)) || serial != o.serial {
 		return OpResult{}, opUncertain
 	}
 	result := evaluateOp(r.Kind, r.Action, p.row, reply)

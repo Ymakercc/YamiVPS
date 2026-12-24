@@ -297,11 +297,18 @@ func managedLogin(ctx context.Context, h ManagedProfile, pin string, hooks login
 
 // Private, fixed callers only. No command string comes from the bridge.
 func readCommand(c *ssh.Client, cmd string, limit int) (string, error) {
+	return readWithin(context.Background(), c, cmd, limit)
+}
+
+// Cancelling closes this one channel and leaves the connection alone.
+func readWithin(ctx context.Context, c *ssh.Client, cmd string, limit int) (string, error) {
 	s, e := c.NewSession()
 	if e != nil {
 		return "", errRead
 	}
 	defer s.Close()
+	stop := context.AfterFunc(ctx, func() { s.Close() })
+	defer stop()
 	stream, e := s.StdoutPipe()
 	if e != nil || s.Start(cmd) != nil {
 		return "", errRead

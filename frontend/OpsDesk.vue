@@ -1,9 +1,12 @@
+<script lang="ts">
+export type Outcome={working:string,subject:string,problem:string,result?:{ID:string,Code:string,After:string,Message:string}}
+</script>
 <script setup lang="ts">
 import {native} from './types'
 import {computed,ref,onMounted,onBeforeUnmount,nextTick,watch} from 'vue'
 import {Activity,Box,CircleAlert,Cog,FileText,History,RefreshCw,Search,ShieldCheck,X,LockKeyhole,ArrowLeft} from '@lucide/vue'
-type Row={Key:string,Target:string,Name:string,State:string,Policy:string,Health:string,Reason:string,CPU:number,Started:number,Memory:number,UID:string,Owner:string,Image:string,Ports:string,Detail:string,Actions:string[]|null,Allowed:boolean}
-type Review={Ticket:string,Name:string,Target:string,Label:string,Before:string,Effect:string,Until:number,Verify:boolean}
+type Row={Key:string,Target:string,Name:string,State:string,Policy:string,Health:string,Reason:string,CPU:number,Started:number,Memory:number,UID:string,Owner:string,Image:string,Ports:string,Detail:string,Actions:string[]|null,Allowed:boolean,Elevate?:string[]}
+type Review={Ticket:string,Name:string,Target:string,Label:string,Before:string,Effect:string,Until:number,Verify:boolean,Confirm?:boolean}
 type Receipt={ID:string,Code:string,After:string,Message:string}
 type Entry={Action:string,At:number,Result:string}
 type API={
@@ -12,12 +15,13 @@ type API={
  Logs(i:string,t:string,key:string,minutes:number):Promise<string>
  Review(i:string,t:string,key:string,action:string):Promise<Review>
  Apply(i:string,t:string,ticket:string):Promise<Receipt>
+ Elevate(i:string,t:string,key:string,action:string):Promise<{Token:string,Applied:boolean,Result:Receipt}>
  Cancel(i:string,t:string):Promise<void>
  Clear(i:string,t:string):Promise<void>
  Recent(i:string,t:string):Promise<Entry[]|null>
 }
 const api=():API=>(window as any).go.main.OpsDesk
-const {admin,remote,id,token,kind,failedOnly,logsOnly,memory}=defineProps<{remote?:boolean,admin?:boolean,memory:Record<string,{query:string,filter:string,sort:string,selected:string}>,id:string,token:string,kind:string,failedOnly:boolean,logsOnly:boolean}>()
+const {relaxed,outcome,admin,remote,id,token,kind,failedOnly,logsOnly,memory}=defineProps<{relaxed?:boolean,outcome:Outcome,remote?:boolean,admin?:boolean,memory:Record<string,{query:string,filter:string,sort:string,selected:string}>,id:string,token:string,kind:string,failedOnly:boolean,logsOnly:boolean}>()
 const emit=defineEmits<{summary:[number,boolean],source:[string]}>()
 const proc=kind==='process',docker=kind==='docker',svc=kind==='services'
 const title=proc?'进程':docker?'容器':'服务'
@@ -31,6 +35,7 @@ const query=ref(saved?.query??''),filter=ref(saved?.filter??(failedOnly&&svc?'ba
 let previous:string|undefined=saved?.selected
 const subject=ref('')
 const review=ref<Review>(),result=ref<Receipt>(),problem=ref(''),working=ref(''),now=ref(Date.now())
+const shown=computed(()=>result.value||outcome.result)
 const detail=ref<HTMLElement>(),minutes=ref(60),log=ref<string>(),history=ref<Entry[]>()
 const needle=ref('')
 const filtered=computed(()=>log.value?.split('\n').filter(line=>line.toLowerCase().includes(needle.value.trim().toLowerCase())).join('\n'))
@@ -75,7 +80,7 @@ function select(r?:Row){
 }
 watch(visible,v=>{if(!review.value&&selected.value&&!v.some(x=>x.Key===selected.value?.Key))select()})
 function work(name:string,fn:(current:()=>boolean)=>Promise<void>){
- if(working.value||disposed)return
+ if(working.value||outcome.working||disposed)return
  const serial=++generation,ok=()=>!disposed&&serial===generation
  working.value=name;problem.value=''
  pending=fn(ok).catch(e=>{if(ok())problem.value=String(e).replace(/^Error:\s*/,'')})
@@ -83,7 +88,7 @@ function work(name:string,fn:(current:()=>boolean)=>Promise<void>){
  return pending
 }
 function canLeave(){
- if(working.value||review.value){problem.value='请先完成操作或取消预览。';return false}
+ if(working.value||outcome.working||review.value){problem.value='请先完成操作或取消预览。';return false}
  return true
 }
 function saveFilter(){memory[index]={query:query.value,filter:filter.value,sort:sort.value,selected:selected.value?.Target??''}}
@@ -115,6 +120,7 @@ function preview(action:string){
   const p=await api().Review(id,token,r.Key,action)
   if(!ok())return
   review.value=p;now.value=Date.now();log.value=undefined
+  if(relaxed){working.value=p.Confirm?'请在系统窗口中确认，随后将复查状态':'正在'+actions[action]+' '+p.Name;await commit(p,ok);return}
   await nextTick();detail.value?.scrollTo(0,0);detail.value?.focus()
  })
 }
@@ -130,8 +136,13 @@ function apply(){
  const v=review.value
  if(!v||left.value===0)return
  void work(!v.Verify?'请在本机确认管理员操作，随后将复查状态':'请核对原生窗口并验证，随后将复查状态',async ok=>{
+  await commit(v,ok)
+ })
+}
+async function commit(v:Review,ok:()=>boolean){
   let receipt:Receipt
   result.value=undefined
+  dismiss()
   try{receipt=await api().Apply(id,token,v.Ticket)}
   finally{if(ok())review.value=undefined}
   if(!ok())return
@@ -141,7 +152,21 @@ function apply(){
   if(receipt.Code==='unknown')return
   filter.value='all';query.value=''
   await list(ok,v.Target)
- })
+}
+function dismiss(){result.value=undefined;outcome.result=undefined;outcome.problem=''}
+// One prompt turns on administrator mode and runs the action it names. This
+// page is replaced meanwhile, so the result goes to the session.
+async function elevate(action:string){
+ const r=selected.value
+ if(!r||remote||working.value||outcome.working||review.value)return
+ pause();dismiss()
+ outcome.subject=actions[action]+' · '+r.Name
+ outcome.working='请在 Windows Hello 中核对并验证，随后'+actions[action]+' '+r.Name
+ try{
+  const v=await api().Elevate(id,token,r.Key,action)
+  if(v.Applied)outcome.result=v.Result
+ }catch(e){outcome.problem=outcome.subject+'　'+String(e).replace(/^Error:\s*/,'')}
+ finally{outcome.working=''}
 }
 function showLogs(){
  const row=selected.value
@@ -165,7 +190,9 @@ function revoke(){
   review.value=undefined;grants.value=0;rows.value=[];select();result.value=undefined;await list(ok)
  })
 }
-onMounted(()=>{document.addEventListener('visibilitychange',hidden);refresh()})
+const waitingFirst=!!outcome.working
+watch(()=>outcome.working,v=>{if(!v&&waitingFirst&&!rows.value.length)refresh()})
+onMounted(()=>{document.addEventListener('visibilitychange',hidden);if(!waitingFirst)refresh()})
 onBeforeUnmount(()=>{saveFilter();pause();document.removeEventListener('visibilitychange',hidden);disposed=true;generation++;clearInterval(clock);log.value=undefined;rows.value=[];review.value=undefined})
 defineExpose({canLeave,leave,refresh})
 </script>
@@ -178,38 +205,39 @@ defineExpose({canLeave,leave,refresh})
   <small>只读 · 选择对象后点「查看日志」才读取正文</small>
  </div>
  <div class="line filters">
-  <button v-for="f in filters" :key="f.key" :aria-pressed="filter===f.key" :disabled="!!working||!!review" @click="filter=f.key">{{f.name}} <span>{{f.n}}</span></button>
+  <button v-for="f in filters" :key="f.key" :aria-pressed="filter===f.key" :disabled="!!working||!!outcome.working||!!review" @click="filter=f.key">{{f.name}} <span>{{f.n}}</span></button>
   <i/>
-  <button title="刷新列表" :disabled="!!working||!!review" @click="refresh"><RefreshCw/>刷新</button>
-  <button v-if="!logsOnly" :disabled="!!working||!!review" @click="recent"><History/>操作记录</button>
+  <button title="刷新列表" :disabled="!!working||!!outcome.working||!!review" @click="refresh"><RefreshCw/>刷新</button>
+  <button v-if="!logsOnly" :disabled="!!working||!!outcome.working||!!review" @click="recent"><History/>操作记录</button>
  </div>
  <div class="line second">
   <label><Search/><input v-model="query" :disabled="!!review||!!working" aria-label="筛选对象" :placeholder="proc?'搜索进程、PID 或用户':docker?'搜索名称、容器 ID、镜像或端口':'搜索服务名称'"/></label>
   <select v-if="proc" v-model="sort" aria-label="进程排序" :disabled="!!review||!!working"><option value="cpu">平均 CPU ↓</option><option value="memory">常驻内存 ↓</option><option value="owner">用户 ↑</option><option value="pid">PID ↑</option></select>
-  <button v-if="grants&&!logsOnly" :disabled="!!working" @click="revoke">清空本次名单（{{grants}}）</button>
+  <button v-if="grants&&!logsOnly" :disabled="!!working||!!outcome.working" @click="revoke">清空本次名单（{{grants}}）</button>
  </div>
- <div v-if="working||problem" role="status" :class="['notice',{warning:problem}]">{{working||problem}}</div>
- <div v-if="result" role="status" :class="['notice',{warning:!['allowed','verified'].includes(result.Code)}]">
-  <button class="dismiss" aria-label="收起结果" @click="result=undefined"><X/></button>
-  <strong>{{subject}}</strong>　{{result.Message}} {{result.After}}　<small>编号 {{result.ID.slice(0,10)}}</small>
+ <div v-if="outcome.working||working||problem" role="status" :class="['notice',{warning:problem&&!outcome.working}]">{{outcome.working||working||problem}}</div>
+ <div v-if="outcome.problem" role="alert" class="notice warning"><button class="dismiss" aria-label="收起提示" @click="dismiss"><X/></button>{{outcome.problem}}</div>
+ <div v-if="shown" role="status" :class="['notice',{warning:!['allowed','verified'].includes(shown.Code)}]">
+  <button class="dismiss" aria-label="收起结果" @click="dismiss"><X/></button>
+  <strong>{{result?subject:outcome.subject}}</strong>　{{shown.Message}} {{shown.After}}　<small>编号 {{shown.ID.slice(0,10)}}</small>
  </div>
  <div class="work" :class="{journalMode:logsOnly}">
   <div class="objects">
    <div class="fields header"><span>{{proc?'进程 / PID':docker?'容器 / 镜像':'单元名称'}}</span><span>{{proc?'平均 CPU':'状态'}}</span><span>{{proc?'内存':docker?'健康':'开机策略'}}</span></div>
-   <button v-for="r in visible" :key="r.Key" :class="['fields',{picked:selected?.Key===r.Key}]" :disabled="!!working||!!review" :aria-label="r.Name+' '+r.Target" @click="select(r)">
-    <span><component :is="proc?Activity:docker?Box:Cog"/><span>{{r.Name}}<small v-if="proc">{{r.Target}} · {{r.Owner}}</small><small v-if="docker">{{r.Image}}</small></span><ShieldCheck v-if="r.Allowed" class="live"/></span>
+   <button v-for="r in visible" :key="r.Key" :class="['fields',{picked:selected?.Key===r.Key}]" :disabled="!!working||!!outcome.working||!!review" :aria-label="r.Name+' '+r.Target" @click="select(r)">
+    <span><component :is="proc?Activity:docker?Box:Cog"/><span>{{r.Name}}<small v-if="proc">{{r.Target}} · {{r.Owner}}</small><small v-if="docker">{{r.Image}}</small></span><ShieldCheck v-if="r.Allowed&&!relaxed" class="live"/></span>
     <span :class="category(r)">{{proc?r.CPU+'%':label(r.State)}}</span>
     <span>{{proc?mib(r.Memory):label(docker?r.Health:r.Policy)}}</span>
    </button>
    <p v-if="!visible.length&&!working">{{problem?'暂时无法显示列表':result?.Code==='unknown'?'请手动刷新列表':rows.length?'没有匹配项':'暂无可显示的'+title}}</p>
   </div>
   <div class="op-detail" ref="detail" tabindex="-1">
-   <template v-if="review">
+   <template v-if="review&&!relaxed">
     <h3><ShieldCheck/> {{review.Label}}</h3>
     <strong>{{review.Name}}</strong><code>{{review.Target}}</code>
     <p>当前　{{review.Before}}</p><p class="warning">{{review.Effect}}</p>
     <small>{{left?(admin?'请核对本次操作':left+' 秒内有效'):'预览已过期，请取消后重新核对'}}</small>
-    <div class="line"><button :disabled="!!working" @click="cancel"><ArrowLeft/>取消预览</button><button class="accent" :disabled="!!working||!left" @click="apply"><LockKeyhole/>{{review.Verify?'确认并验证 Windows Hello':'核对并确认'}}</button></div>
+    <div class="line"><button :disabled="!!working||!!outcome.working" @click="cancel"><ArrowLeft/>取消预览</button><button class="accent" :disabled="!!working||!left" @click="apply"><LockKeyhole/>{{review.Verify?'确认并验证 Windows Hello':'核对并确认'}}</button></div>
    </template>
    <template v-else-if="history">
     <h3>本机操作记录</h3>
@@ -232,19 +260,23 @@ defineExpose({canLeave,leave,refresh})
       <dt>健康</dt><dd>{{label(selected.Health)}}</dd><dt>CPU / 内存</dt><dd>{{selected.Detail||'未采集'}}</dd>
      </template>
     </dl>
-    <p v-if="remote">临时远程查看不允许变更。</p><p v-else-if="selected.Reason" class="warning"><CircleAlert/> {{selected.Reason}}</p>
-    <div v-else-if="!proc&&!selected.Allowed">
-     <button class="accent" :disabled="!!working" @click="preview('allow')"><ShieldCheck/>加入本次允许名单</button>
+    <p v-if="remote">临时远程查看不允许变更。</p><div v-else-if="selected.Elevate?.length">
+     <div class="line"><button v-for="a in selected.Elevate" :key="a" :class="{danger:a==='stop'}" :disabled="!!working||!!outcome.working" @click="elevate(a)"><LockKeyhole/>{{actions[a]}}</button></div>
+     <small>需要 sudo。验证一次 Windows Hello 后执行，并开启管理员模式。</small>
+    </div>
+    <p v-else-if="selected.Reason" class="warning"><CircleAlert/> {{selected.Reason}}</p>
+    <div v-else-if="!proc&&!selected.Allowed&&!relaxed">
+     <button class="accent" :disabled="!!working||!!outcome.working" @click="preview('allow')"><ShieldCheck/>加入本次允许名单</button>
      <small>{{admin?'仅本次管理员会话有效。每次修改需确认目标。':'仅当前连接有效。每次修改都需重新验证。'}}</small>
     </div>
     <div v-else class="line">
-     <button v-for="a in selected.Actions" :key="a" :class="{danger:a==='term'||a==='stop'}" :disabled="!!working" @click="preview(a)">{{actions[a]}}</button>
+     <button v-for="a in selected.Actions" :key="a" :class="{danger:a==='term'||a==='stop'}" :disabled="!!working||!!outcome.working" @click="preview(a)">{{actions[a]}}</button>
     </div>
     </template>
     <template v-if="!proc&&!(remote&&admin)">
      <div class="line journal">
-      <select v-model.number="minutes" aria-label="日志范围" :disabled="!!working" @change="pause();log=undefined"><option :value="15">近 15 分钟</option><option :value="60">近 1 小时</option><option :value="1440">近 24 小时</option></select>
-      <button :disabled="!!working" @click="showLogs"><FileText/>查看日志</button>
+      <select v-model.number="minutes" aria-label="日志范围" :disabled="!!working||!!outcome.working" @change="pause();log=undefined"><option :value="15">近 15 分钟</option><option :value="60">近 1 小时</option><option :value="1440">近 24 小时</option></select>
+      <button :disabled="!!working||!!outcome.working" @click="showLogs"><FileText/>查看日志</button>
      </div>
      <template v-if="log!==undefined"><div class="line"><button :disabled="!!working&&!following" @click="follow">{{following?'暂停刷新':'每 15 秒刷新'}}</button><button :disabled="!log||!!working" @click="copySummary">{{copied?'已复制摘要':'复制脱敏摘要'}}</button></div>
      <label v-if="log&&logsOnly"><Search/><input v-model="needle" maxlength="80" aria-label="筛选日志" placeholder="在当前结果中查找" spellcheck="false" autocomplete="off"/></label>

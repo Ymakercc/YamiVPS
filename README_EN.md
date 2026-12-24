@@ -1,6 +1,6 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
-> **M8.8.2 development preview · Windows 11 x64 · Unsigned**
+> **M9.0 development preview · Windows 11 x64 · Unsigned**
 >
 > Start with the [handoff and build instructions](CLAUDE.md), [M8.8.1 validation record](docs/development/M8.8.1-validation.md) and [Docker guide](docs/guides/m88.md) in Chinese. This branch adds session tabs, scoped sudo, file recovery, Nginx site editing and Docker deployment. M8.8.1 initializes new volumes for non-root workloads. Interactive acceptance is pending. The RC1 overview below describes the earlier release candidate.
 

@@ -8,7 +8,7 @@ $dir = (Get-Item -LiteralPath $Directory).FullName
 $manifest = Get-Content -LiteralPath (Join-Path $dir 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 $preview=$manifest.action -ceq 'preview'
 $current=$preview -or $manifest.action -ceq 'current'
-$version=if ($preview) {'0.8.8.2'} elseif ($current) {'1.0.0.0'} else {'6.5.1.0'}
+$version=if ($preview) {'0.9.0.0'} elseif ($current) {'1.0.0.0'} else {'6.5.1.0'}
 if ($manifest.channel -cne 'internal' -or $manifest.version -cne $version -or
     $manifest.platform -cne 'windows/amd64' -or $manifest.commit -cnotmatch '^[0-9a-f]{40}$' -or
     $manifest.action -cnotin 'build','package','current','preview') { throw 'Invalid internal build record' }
@@ -16,7 +16,7 @@ $app = 'YamiVPS-M6.5.1.exe'
 $files = @($app,'M6.5.1-dependencies/inventory.csv','M6.5.1-dependencies/notices.txt')
 if ($manifest.action -eq 'package') { $files += 'YamiVPS-M6.5.1-Setup.exe' }
 if ($preview) {
-    $app='YamiVPS-M8.8.2.exe'
+    $app='YamiVPS-M9.0.exe'
     $files=@($app,'dependencies/inventory.csv','dependencies/notices.txt')
 } elseif ($current) {
     $app='YamiVPS.exe'

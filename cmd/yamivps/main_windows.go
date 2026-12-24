@@ -56,12 +56,18 @@ func foreground() bool {
 	h, _, _ := user.NewProc("GetForegroundWindow").Call()
 	return owns(h, os.Getpid())
 }
-func worker(s string, enroll bool) int {
+func worker(s, prompt string, enroll bool) int {
+	if prompt != "" && !validPrompt(prompt) {
+		return 11
+	}
 	n, e := strconv.ParseUint(s, 10, 64)
 	if e != nil || !owns(uintptr(n), os.Getppid()) {
 		return 11
 	}
 	authorize := winconsent.Verify
+	if prompt != "" {
+		authorize = func(h uintptr) (int32, error) { return winconsent.VerifyNamed(h, prompt) }
+	}
 	if enroll {
 		authorize = winconsent.VerifyEnrollment
 	}
@@ -86,7 +92,11 @@ func verifyFor(ctx context.Context, flag string) bool {
 		return false
 	}
 	restore := currentChannel == "87" && windowEnabled(h)
-	c := exec.CommandContext(ctx, path, flag, strconv.FormatUint(uint64(h), 10))
+	args := []string{flag, strconv.FormatUint(uint64(h), 10)}
+	if text := helloPrompt(ctx); text != "" && flag == "--verify" {
+		args = append(args, text)
+	}
+	c := exec.CommandContext(ctx, path, args...)
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	c.WaitDelay = time.Second
 	b, e := c.Output()
@@ -204,9 +214,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Build with the desktop host policy")
 		os.Exit(2)
 	}
-	if len(os.Args) == 3 && (os.Args[1] == "--verify" || os.Args[1] == "--verify-enrollment") {
+	if n := len(os.Args); n == 3 && (os.Args[1] == "--verify" || os.Args[1] == "--verify-enrollment") || n == 4 && os.Args[1] == "--verify" {
+		prompt := ""
+		if n == 4 {
+			prompt = os.Args[3]
+		}
 		done := make(chan int, 1)
-		go func() { done <- worker(os.Args[2], os.Args[1] == "--verify-enrollment") }()
+		go func() { done <- worker(os.Args[2], prompt, os.Args[1] == "--verify-enrollment") }()
 		os.Exit(<-done)
 	}
 	detachStreams()
@@ -239,7 +253,7 @@ func main() {
 			previewNotice("无法确认当前 Windows 账户，工作区保持关闭。")
 			return
 		}
-		release, err := claimProfile(base, "YamiVPS.M87", u.User.Sid)
+		release, err := claimProfile(base, "YamiVPS.M90", u.User.Sid)
 		if err != nil {
 			previewNotice(previewLockMessage(err))
 			return
@@ -248,7 +262,7 @@ func main() {
 		if remoteBuild == "1" && !consentRemotePreview() {
 			return
 		}
-		root, e = prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M87", "Workspace"))
+		root, e = prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M90", "Workspace"))
 		if e != nil {
 			previewNotice("无法确认预览版数据目录的身份或权限。请检查当前账户与目录权限，原件已保留。")
 			return
@@ -319,7 +333,7 @@ func main() {
 	var handle uintptr
 	wts := windows.NewLazySystemDLL("wtsapi32.dll")
 	e = wails.Run(&options.App{Title: "YamiVPS", Width: 1400, Height: 900, MinWidth: 920, MinHeight: 600, Frameless: true, StartHidden: smoke, BackgroundColour: options.NewRGB(19, 21, 26),
-		Windows:     &win.Options{WindowClassName: class(os.Getpid()), OnSuspend: b.Lock, OnResume: b.Lock, ContentProtection: true, WebviewUserDataPath: profile},
+		Windows:     &win.Options{WindowClassName: class(os.Getpid()), OnSuspend: b.Lock, OnResume: b.LockScreen, ContentProtection: true, WebviewUserDataPath: profile},
 		AssetServer: &assetserver.Options{Assets: assets}, DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
 		Bind: bindings,
 		OnStartup: func(ctx context.Context) {
@@ -336,7 +350,7 @@ func main() {
 						return
 					case <-timer.C:
 						b.mu.Lock()
-						if b.alive() {
+						if b.running() {
 							if s := b.managed; s != nil {
 								s.shell.watchForeground(terminalForeground)
 							}

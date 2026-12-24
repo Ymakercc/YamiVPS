@@ -1,8 +1,8 @@
 # ![YamiVPS](docs/images/yamivps.svg)
 
-> **M8.8.2 开发预览 · Windows 11 x64 · 尚未正式签名**
+> **M9.0 开发预览 · Windows 11 x64 · 尚未正式签名**
 >
-> [开发交接与构建](CLAUDE.md) · [M8.8.1 隔离验收记录](docs/development/M8.8.1-validation.md) · [Docker 部署](docs/guides/m88.md)
+> [开发交接与构建](CLAUDE.md) · [安全模式](docs/guides/m90.md) · [M8.8.1 隔离验收记录](docs/development/M8.8.1-validation.md) · [Docker 部署](docs/guides/m88.md)
 >
 > 本分支包含多标签管理、可视化 sudo、文件恢复、Nginx 站点编辑和 Docker 部署。M8.8.1 修复了新卷默认用户无法写入的问题。首次准备辅助镜像须单独确认。真人桌面验收仍待完成。下方的 RC1 介绍和截图保留供对照。
 

@@ -142,7 +142,7 @@ func (b *Backend) ForgetStaleTransfer(id, revision string) error {
 	ctx, cancel := context.WithTimeout(b.ctx, 80*time.Second)
 	defer cancel()
 	b.mu.Unlock()
-	ok := b.verify(ctx)
+	ok := b.hello(ctx)
 	b.mu.Lock()
 	b.busy = false
 	if !ok || ctx.Err() != nil || !b.alive() || b.epoch != epoch || b.data != workspace || len(b.tabs) != 0 {

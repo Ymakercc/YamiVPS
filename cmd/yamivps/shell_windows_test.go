@@ -290,17 +290,18 @@ func TestShellRevoke(t *testing.T) {
 	}
 }
 func TestShellBackpressure(t *testing.T) {
-	p := &managedPane{stop: make(chan struct{}), output: make(chan []byte, 16)}
+	p := &managedPane{output: newPaneBuffer()}
 	done := make(chan error, 1)
 	go func() { _, e := p.Write(make([]byte, 512<<10)); done <- e }()
 	deadline := time.Now().Add(time.Second)
-	for len(p.output) < 16 && time.Now().Before(deadline) {
+	size := func() int { p.output.mu.Lock(); defer p.output.mu.Unlock(); return len(p.output.data) }
+	for size() < paneUnread && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if len(p.output) != 16 {
+	if size() != paneUnread {
 		t.Fatal("missing backpressure")
 	}
-	close(p.stop)
+	p.output.close()
 	select {
 	case e := <-done:
 		if e != io.ErrClosedPipe {

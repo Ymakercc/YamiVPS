@@ -218,7 +218,7 @@ func (b *Backend) inspectWith(id, confirm string, probe func(context.Context, sa
 	}
 	b.mu.Unlock()
 	consent, cancel := context.WithTimeout(ctx, 80*time.Second)
-	ok := b.verify(consent) && consent.Err() == nil
+	ok := b.hello(consent) && consent.Err() == nil
 	cancel()
 	b.mu.Lock()
 	if err := check(); err != nil {
@@ -304,7 +304,7 @@ func (b *Backend) quarantine(h saved) {
 // A replaced tab is a different trust decision. A changed foreground token
 // alone cannot invalidate evidence against the same pinned endpoint.
 func (b *Backend) hostConflict(t *tab, err error, action string) bool {
-	if !errors.Is(err, sshclient.ErrHost) || !b.alive() || b.tabs[t.ID] != t {
+	if !errors.Is(err, sshclient.ErrHost) || !b.running() || b.tabs[t.ID] != t {
 		return false
 	}
 	b.quarantine(t.saved)

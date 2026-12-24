@@ -222,5 +222,13 @@ func (v *Workspace) Publish(staged *Workspace) error {
 
 // OpenWorkspace87 isolates the multi-session preview from all prior profiles.
 func OpenWorkspace87(dir string, dest any) (*Workspace, error) {
-	return openScoped(dir, dest, "YamiVPS/Preview-M87/0.8.7/workspace/1/encrypted")
+	return openScoped(dir, dest, WorkspaceAAD87)
+}
+
+// WorkspaceAAD87 also lets a newer preview read an M8.7/M8.8 workspace once.
+const WorkspaceAAD87 = "YamiVPS/Preview-M87/0.8.7/workspace/1/encrypted"
+
+// OpenWorkspace90 keeps M9.0 apart, because M8.8 cannot read its settings.
+func OpenWorkspace90(dir string, dest any) (*Workspace, error) {
+	return openScoped(dir, dest, "YamiVPS/Preview-M90/0.9.0/workspace/1/encrypted")
 }

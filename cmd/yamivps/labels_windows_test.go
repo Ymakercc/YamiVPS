@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestManagedRenameKeepsRecords(t *testing.T) {
 	m, _, id := mockManaged(t, "desk", "viewer", "password", func([]byte) ([]byte, error) { return nil, uncertainFile })
@@ -10,7 +13,7 @@ func TestManagedRenameKeepsRecords(t *testing.T) {
 	host, uid := b.managed.host, b.managed.uid
 	stable := managedBinding(b.managed)
 	record := func(sudo bool) fileReceipt {
-		return fileReceipt{ID: randomID(), Binding: bindingOf(host, uid, sudo), Target: digest(nil), Op: "mkdir", Hash: digest(nil), Parent: digest(nil), State: fileRefused, At: 1}
+		return fileReceipt{ID: randomID(), Binding: bindingOf(host, uid, sudo), Target: digest(nil), Op: "mkdir", Hash: digest(nil), Parent: digest(nil), State: filePending, At: time.Now().UnixMilli()}
 	}
 	// Records written by M8.8.1 for this account, its sudo mode and another account.
 	b.data.FileRecords = []fileReceipt{record(false), record(true), record(false)}

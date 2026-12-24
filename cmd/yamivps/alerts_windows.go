@@ -337,7 +337,7 @@ func (b *Backend) deliver(i Incident) {
 	rev := b.alerts.revision
 	go func() {
 		b.mu.Lock()
-		valid := ctx != nil && ctx.Err() == nil && b.ctx == ctx && b.alive() && b.data.Alerts.Notify && rev == b.alerts.revision
+		valid := ctx != nil && ctx.Err() == nil && b.ctx == ctx && b.running() && b.data.Alerts.Notify && rev == b.alerts.revision
 		if valid && i.Action != "恢复" && i.Rule != "oom" {
 			valid = false
 			if t := b.tabs[i.Host]; t != nil {

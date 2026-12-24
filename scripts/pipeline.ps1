@@ -37,7 +37,7 @@ try {
     # The preview shares the RC1 licence checks and host policy, never its channel or workspace.
     $preview = $Action -eq 'preview'
     $current = $preview -or $Action -eq 'current'
-    $uiTests = @(if ($preview) { 'tests/management-ui.cjs','tests/connection-ui.cjs' } else { 'tests/ui-test.cjs' })
+    $uiTests = @(if ($preview) { 'tests/management-ui.cjs','tests/connection-ui.cjs','tests/balanced-ui.cjs' } else { 'tests/ui-test.cjs' })
     $paths = git ls-files -- go.mod go.sum frontend cmd internal scripts installer @uiTests
     if ($current) {
         $paths += @(git ls-files -- LICENSE NOTICE 'licenses/*.txt')
@@ -87,8 +87,8 @@ try {
     $version='6.5.1.0'
     if ($preview) {
         # Unsigned internal preview. It has no installer.
-        $version='0.8.8.2'
-        $outputs=@('YamiVPS-M8.8.2.exe','dependencies/inventory.csv','dependencies/notices.txt')
+        $version='0.9.0.0'
+        $outputs=@('YamiVPS-M9.0.exe','dependencies/inventory.csv','dependencies/notices.txt')
     } elseif ($current) {
         $version='1.0.0.0'
         & ./installer/current/build.ps1

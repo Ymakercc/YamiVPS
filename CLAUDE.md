@@ -1,13 +1,13 @@
-# YamiVPS 开发交接 · M8.8.2
+# YamiVPS 开发交接 · M9.0
 
 这个分支交付 Windows 11 x64 桌面应用的开发预览源码。产品目标是让用户通过简体中文界面管理 Linux VPS，日常查看资源、文件和服务时尽量少敲命令。安全确认必须对应具体主机、身份和操作。
 
 | 项目 | 当前状态 |
 | --- | --- |
 | 接手分支 | `handoff/m8.8.1`，基于公开的 [1.0 安全修订](https://github.com/Ymakercc/YamiVPS/commit/33bdfbd9a198cbce2e9bdf7844ff19285d8a2b4b) 整理。未合入 main |
-| 最新开发版 | M8.8.2，Windows 文件版本 0.8.8.2，未正式签名。预览通道仍为 87 |
-| 本轮修复 | sudo 高风险操作恢复逐次 Windows Hello，规则集中在 [approval_windows.go](cmd/yamivps/approval_windows.go)。详见[更新记录](CHANGELOG.md) |
-| 上次验证 | M8.8.2 尚未执行动态测试。M8.8.1 的[自动化与真实隔离 Docker 验收](docs/development/M8.8.1-validation.md)通过。尚未走完真人 Windows Hello 到隔离目标机的桌面全流程 |
+| 最新开发版 | M9.0，Windows 文件版本 0.9.0.0，未正式签名。预览通道仍为 87，工作区改为 Preview-M90 |
+| 本轮修复 | [均衡与严格两种安全模式](docs/guides/m90.md)、界面锁定、自动重连和终端保留。授权规则集中在 [approval_windows.go](cmd/yamivps/approval_windows.go)。详见[更新记录](CHANGELOG.md) |
+| 上次验证 | M9.0 仅在 Wine 中运行过自动测试，尚未在真实 Windows 上构建和运行。M8.8.1 的[自动化与真实隔离 Docker 验收](docs/development/M8.8.1-validation.md)通过。尚未走完真人 Windows Hello 到隔离目标机的桌面全流程 |
 | 文档优先级 | 本页用于构建和接手。[Docker 指南](docs/guides/m88.md)用于当前功能。README 和旧阶段资料里的 RC1 构建、Stable 工作区及预览文件名只适用于对应阶段 |
 
 ## 第一轮接手
@@ -58,15 +58,15 @@ go mod verify
 & ./scripts/host.ps1 -Desktop -Current -M87
 ```
 
-直接运行 Go 测试需要 `cmd/yamivps/web/dist` 内嵌资源。桌面构建脚本从 `frontend/dist` 单独暂存资源。输出为 `build/YamiVPS-M8.8.2.exe`。若还需临时远程只读版，执行 `./scripts/host.ps1 -Desktop -Current -M87 -RemotePreview`。脚本会执行锁定启动检查。检查 Wails 或宿主策略哈希失败时，请先核对锁定依赖及换行符，保留安全校验。
+直接运行 Go 测试需要 `cmd/yamivps/web/dist` 内嵌资源。桌面构建脚本从 `frontend/dist` 单独暂存资源。输出为 `build/YamiVPS-M9.0.exe`。若还需临时远程只读版，执行 `./scripts/host.ps1 -Desktop -Current -M87 -RemotePreview`。脚本会执行锁定启动检查。检查 Wails 或宿主策略哈希失败时，请先核对锁定依赖及换行符，保留安全校验。
 
-已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对。加 `-UI` 会运行两套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
+已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对。加 `-UI` 会运行三套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
 
-预览版使用 `%LOCALAPPDATA%\YamiVPS\Preview-M87\Workspace` 和同系列单实例锁。不要覆盖 Stable、并行打开共用档案的旧预览版，或为了测试关闭他人的工作窗口。[RC1 安装包流程](docs/development/build.md)是另一个构建目标。
+预览版使用 `%LOCALAPPDATA%\YamiVPS\Preview-M90\Workspace` 和同系列单实例锁。不要覆盖 Stable、并行打开共用档案的旧预览版，或为了测试关闭他人的工作窗口。[RC1 安装包流程](docs/development/build.md)是另一个构建目标。
 
 ## 修改前必须理解的约束
 
-- **连接和授权**　首次信任要核对主机指纹。切换已连接的标签保留该连接，前台令牌与待执行确认不能跨主机复用。普通登录账户开启的 [sudo 管理员模式](docs/guides/m872.md)随连接撤销。保留工作区锁定、失焦撤销、原生确认和高风险操作的 Windows Hello。sudo 下哪些操作可以只做原生确认，只由 [approval_windows.go](cmd/yamivps/approval_windows.go) 决定，新操作须同时加入[策略测试](cmd/yamivps/approval_windows_test.go)。一次性密码不持久化。
+- **连接和授权**　首次信任要核对主机指纹。切换已连接的标签保留该连接，前台令牌与待执行确认不能跨主机复用。普通登录账户开启的 [sudo 管理员模式](docs/guides/m872.md)随连接撤销。[安全模式](docs/guides/m90.md)决定何时确认、验证和断开。规则只在 [approval_windows.go](cmd/yamivps/approval_windows.go) 中定义，未列出的操作按最高等级处理，新操作须同时加入[严格模式](cmd/yamivps/approval_windows_test.go)和[均衡模式](cmd/yamivps/balanced_windows_test.go)的策略测试。重连必须先核对已保存的主机指纹，且不恢复管理员授权。界面锁定后，所有前台调用仍由 Go 后台拒绝。一次性密码不持久化。
 - **两种程序**　本机版默认保护屏幕。临时远程版仅用于浏览，不提供部署与配置写入。应用的远程显示开关无法判断所有第三方远控软件。不能用前端隐藏按钮替代 Go 后台校验。
 - **文件与配置**　[可恢复删除](docs/guides/m874.md)保留隔离区与回执。[文件整理与传输](docs/guides/m875.md)限定目标和容量，单文件最大 1 GiB。[Nginx 编辑](docs/guides/m876.md)限已有简单站点和受控字段，做备份、受限检查及恢复，不自动执行 nginx -t 或重载服务。
 - **Docker**　直接 root 登录不开放部署入口。普通账户需在本机显式开启 sudo。镜像按摘要固定，端口仅发布到服务器回环地址。Compose 表单支持 1–4 个服务，由 Compose v2 规范化，再用 Engine 受控创建。不要透传任意 YAML、命令、宿主路径或特权配置。

@@ -1,6 +1,6 @@
 # 安全反馈 · Security policy
 
-> M8.8.2 是未签名开发预览。先核对[授权范围与交接说明](CLAUDE.md)及[M8.8.1 隔离验证边界](docs/development/M8.8.1-validation.md)。切勿直接在生产主机运行验收。
+> M9.0 是未签名开发预览。先核对[授权范围与交接说明](CLAUDE.md)、[安全模式](docs/guides/m90.md)及[M8.8.1 隔离验证边界](docs/development/M8.8.1-validation.md)。切勿直接在生产主机运行验收。
 
 **请登录 GitHub，通过 [Report a vulnerability](https://github.com/Ymakercc/YamiVPS/security/advisories/new) 私密报告漏洞。** 请勿在公开 Issue、讨论区或拉取请求中披露细节。
 

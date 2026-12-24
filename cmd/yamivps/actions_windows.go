@@ -134,7 +134,7 @@ func (b *Backend) PrepareAction(id, token string, r Intent) (Approval, error) {
 	}
 	if e == nil {
 		c, end := context.WithTimeout(ctx, 80*time.Second)
-		if !b.verify(c) || c.Err() != nil {
+		if !b.hello(c) || c.Err() != nil {
 			e = denied
 		}
 		end()

@@ -10,7 +10,7 @@ using System.Reflection;
 [assembly: AssemblyProduct("YamiVPS")]
 [assembly: AssemblyTitle("YamiVPS Desktop")]
 #if PREVIEW87
-[assembly: AssemblyFileVersion("0.8.8.2")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 #elif CURRENT
 [assembly: AssemblyFileVersion("1.0.0.0")]
 #else

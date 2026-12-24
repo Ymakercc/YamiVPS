@@ -83,7 +83,7 @@ func (b *Backend) manage(t *tab) {
 		info := RecoveryInfo{Stage: "connect"}
 		err, stable := b.stream(t, &boot, &info)
 		b.mu.Lock()
-		if !b.alive() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
+		if !b.running() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
 			b.mu.Unlock()
 			return
 		}
@@ -132,7 +132,7 @@ func (b *Backend) manage(t *tab) {
 		case <-time.After(pause):
 		}
 		b.mu.Lock()
-		if !b.alive() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
+		if !b.running() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
 			b.mu.Unlock()
 			return
 		}
@@ -216,7 +216,7 @@ func (b *Backend) stream(t *tab, boot *string, info *RecoveryInfo) (error, bool)
 		prev = c
 		watch.Reset(14 * time.Second)
 		b.mu.Lock()
-		if !b.alive() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
+		if !b.running() || b.tabs[t.ID] != t || t.ctx.Err() != nil {
 			b.mu.Unlock()
 			bad = stale
 			break

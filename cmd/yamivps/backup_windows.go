@@ -505,7 +505,7 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 	ctx, cancel := context.WithTimeout(b.ctx, 80*time.Second)
 	defer cancel()
 	b.mu.Unlock()
-	ok := b.verify(ctx)
+	ok := b.hello(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy = false
@@ -536,6 +536,8 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 	if !b.alive() || ctx.Err() != nil {
 		return denied
 	}
+	// A backup never changes how this workspace is protected.
+	d.Settings.Mode, d.Settings.Idle = b.data.Settings.Mode, b.data.Settings.Idle
 	d.Events = append([]Event{{b.now().UnixMilli(), "", "恢复配置", "已清除监控信任和写入名单，管理档案及其隔离状态保留"}}, d.Events...)
 	if b.data.save(d) != nil {
 		b.lock()

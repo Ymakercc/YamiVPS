@@ -412,7 +412,7 @@ func (b *Backend) ReviewFiles(id, token, name string) (Listing, error) {
 	}
 	var v Listing
 	prompt, cancel := context.WithTimeout(ctx, 80*time.Second)
-	if !b.verify(prompt) || prompt.Err() != nil {
+	if !b.hello(prompt) || prompt.Err() != nil {
 		e = denied
 	}
 	cancel()

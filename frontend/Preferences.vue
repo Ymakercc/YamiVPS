@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,onMounted,onBeforeUnmount} from 'vue'
+import {computed,ref,onMounted,onBeforeUnmount} from 'vue'
 import {SlidersHorizontal,DatabaseBackup,ShieldCheck,RotateCcw} from '@lucide/vue'
 import {bridge,defaults,date,type Prefs} from './types'
 const p=defineProps<{settings:Prefs,migrate?:boolean}>()
@@ -27,7 +27,7 @@ const withBills=ref(false),review=ref<{Revision:string,IncludesBills:boolean,Cur
 const m87=import.meta.env.VITE_YAMI_M87==='1'
 const current=m87||import.meta.env.VITE_YAMI_M73==='1'
 const hasM6=ref(false),includeBills=ref(false),done=ref('')
-const migration=ref<{Ticket:string,Hosts:number,Commands:number,Bills:number}>()
+const migration=ref<{Ticket:string,Hosts:number,Commands:number,Bills:number,Managed:number,Upgrade:boolean}>()
 let leaving=false
 function cancelMigration(){
  migration.value=undefined;includeBills.value=false
@@ -46,7 +46,7 @@ async function migrate(commit:boolean){
   }else if(migration.value){
    const preview=migration.value
    await bridge().ImportM6(preview.Ticket,includeBills.value)
-   done.value=m87?'已导入 '+preview.Hosts+' 份密钥档案。连接前请重新核对主机指纹。':'已迁移 '+preview.Hosts+' 份档案。'+(includeBills.value?'已迁移 '+preview.Bills+' 份账单。':'账单留在旧版。')+'连接前请核对主机指纹和密钥。写入名单和快捷命令需要重新启用。'
+   done.value=preview.Upgrade?'已导入 '+preview.Managed+' 台管理主机和 '+preview.Hosts+' 份监控档案。主机指纹、账单和操作记录已保留，旧版工作区没有改动。':m87?'已导入 '+preview.Hosts+' 份密钥档案。连接前请重新核对主机指纹。':'已迁移 '+preview.Hosts+' 份档案。'+(includeBills.value?'已迁移 '+preview.Bills+' 份账单。':'账单留在旧版。')+'连接前请核对主机指纹和密钥。写入名单和快捷命令需要重新启用。'
    migration.value=undefined;hasM6.value=false
   }
  }catch(e){migration.value=undefined;message.value=String(e)}finally{waiting.value=false}
@@ -56,6 +56,17 @@ async function preview(id:string){
  message.value='';waiting.value=true;selected.value='';review.value=undefined
  try{review.value=await bridge().PreviewRestore(id);selected.value=id}
  catch(e){message.value=String(e)}finally{waiting.value=false}
+}
+const balanced=computed(()=>prefs.value.Mode==='balanced')
+function setMode(mode:string){
+ if((prefs.value.Mode||'')===mode)return
+ prefs.value.Mode=mode
+ prefs.value.Idle=mode?15:5
+}
+// The security mode is a separate choice, so restoring defaults keeps it.
+function restoreDefaults(){
+ const Mode=prefs.value.Mode||''
+ prefs.value={...defaults(),Mode,Idle:Mode?15:5}
 }
 const fields=[
  ['Timeout','连接超时 · 秒',5,30],['Heartbeat','SSH 保活 · 秒',10,60],['Retries','快速重试上限 · 次',0,5],
@@ -87,9 +98,18 @@ async function act(kind:string){
 <template>
 <div class="prefnav"><button v-for="(name,i) in ['偏好设置','备份与恢复']" :key="name" :disabled="waiting||!!migration||!!done" :aria-pressed="tab===name" @click="tab=name;selected='';message='';removing=undefined"><DatabaseBackup v-if="i"/><SlidersHorizontal v-else/>{{name}}</button><span class="grow"/><button :disabled="waiting||!!migration" @click="emit('security')"><ShieldCheck/>安全中心</button></div>
 <form v-if="tab==='偏好设置'" @submit.prevent="act('save')">
+<template v-if="m87">
+<h3>安全模式</h3>
+<div class="modes" role="radiogroup" aria-label="安全模式">
+<label :class="{chosen:balanced}"><input type="radio" name="mode" :checked="balanced" @change="setMode('balanced')"><b>均衡</b><small>日常操作不打断。重启、停止和覆盖确认一次，距上次验证超过 15 分钟才再要 Windows Hello。锁定界面时保持连接。</small></label>
+<label :class="{chosen:!balanced}"><input type="radio" name="mode" :checked="!balanced" @change="setMode('')"><b>严格</b><small>按 M8.8 的规则逐项验证。锁定时断开全部连接并清除已解密的数据。</small></label>
+</div>
+<small>两种模式都会核对主机指纹，高风险操作每次都要 Windows Hello。切换模式需要验证，并会断开全部管理连接。</small>
+</template>
 <h3>连接与安全</h3>
 <div class="prefgrid">
-<label v-for="[key,name,min,max] in fields.slice(0,5)" :key="key">{{name}}<input required type="number" v-model.number="prefs[key]" :min="min" :max="max"></label>
+<label v-if="balanced">闲置锁定<select v-model.number="prefs.Idle"><option v-for="n in [5,15,30,60]" :key="n" :value="n">{{n}} 分钟</option></select></label>
+<label v-for="[key,name,min,max] in fields.slice(0,5).filter(f=>!balanced||f[0]!=='Idle')" :key="key">{{name}}<input required type="number" v-model.number="prefs[key]" :min="min" :max="max"></label>
 </div>
 <label class="slow-retry"><input type="checkbox" :checked="prefs.Retries>0 && !!prefs.SlowRetry" :disabled="!prefs.Retries||waiting" @change="prefs.SlowRetry=($event.target as HTMLInputElement).checked">快速重试用完后，每分钟再试一次，最多 3 次</label>
 <small>下次连接生效。快速重试设为 0 可关闭全部自动重连。低频重试仅用于已采样的只读监控，锁定或断开即取消。认证及指纹异常始终停止。</small>
@@ -99,17 +119,17 @@ async function act(kind:string){
 <label v-for="[key,name,min,max] in fields.slice(5)" :key="key">{{name}}<input type="number" required v-model.number="prefs[key]" :min="min" :max="max"></label>
 </div>
 <small>拖动面板分隔线或使用方向键调整布局。恢复默认会重置布局，保留主机和信任记录。</small>
-<div class="actions"><button type="button" @click="prefs=defaults()"><RotateCcw/>恢复默认</button><button class="primary" :disabled="waiting">保存设置</button></div>
+<div class="actions"><button type="button" @click="restoreDefaults"><RotateCcw/>恢复默认</button><button class="primary" :disabled="waiting">保存设置</button></div>
 </form>
 <template v-else>
 <section v-if="done" role="status"><h3>迁移完成</h3><p>{{done}}</p><div class="actions"><button class="primary" @click="emit('changed')">返回工作区</button></div></section>
 <section v-else-if="hasM6&&!selected&&!removing">
-<h3 v-if="m87">从 Stable 导入密钥档案</h3><h3 v-else>从 M6 迁移</h3>
-<p v-if="m87">仅在旧版未运行、预览工作区为空时可导入。经 Windows Hello 验证后只读检查旧版，原件保留。若旧版仍在运行，请稍后再试。</p><p v-else>请先退出 M6。仅可导入到空工作区。专项 Windows Hello 验证后读取旧版档案，原件保留。</p>
+<h3 v-if="m87">从旧版导入</h3><h3 v-else>从 M6 迁移</h3>
+<p v-if="m87">优先读取 M8.8 预览版，没有时读取正式版。请先退出旧版，并保持当前工作区为空。经 Windows Hello 验证后只读检查，旧版文件保持不变。</p><p v-else>请先退出 M6。仅可导入到空工作区。专项 Windows Hello 验证后读取旧版档案，原件保留。</p>
 <template v-if="migration">
-<p v-if="m87">仅导入 {{migration.Hosts}} 份主机档案及原角色公钥引用，不启用管理登录。</p><p v-else>将导入 {{migration.Hosts}} 份档案和 {{migration.Commands}} 条停用的快捷命令，以及偏好、收藏和告警规则。</p>
-<p>不继承主机信任、写入名单、通知或探测授权。历史记录和未完成传输留在旧版。</p>
-<label v-if="migration.Bills" style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:15px;margin:0" v-model="includeBills" :disabled="waiting">同时迁移 {{migration.Bills}} 份账单及提醒进度</label>
+<p v-if="migration.Upgrade">将导入 {{migration.Managed}} 台管理主机、{{migration.Hosts}} 份监控档案、{{migration.Commands}} 条快捷命令和 {{migration.Bills}} 份账单，并保留已核对的主机指纹和操作记录。</p><p v-else-if="m87">仅导入 {{migration.Hosts}} 份主机档案及原角色公钥引用，不启用管理登录。</p><p v-else>将导入 {{migration.Hosts}} 份档案和 {{migration.Commands}} 条停用的快捷命令，以及偏好、收藏和告警规则。</p>
+<p v-if="migration.Upgrade">性能历史和未完成的传输留在旧版。安全模式设为均衡，可在设置中切回严格。</p><p v-else>不继承主机信任、写入名单、通知或探测授权。历史记录和未完成传输留在旧版。</p>
+<label v-if="migration.Bills&&!migration.Upgrade" style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:15px;margin:0" v-model="includeBills" :disabled="waiting">同时迁移 {{migration.Bills}} 份账单及提醒进度</label>
 <div class="actions"><button :disabled="waiting" @click="cancelMigration">取消</button><button class="primary" :disabled="waiting" @click="migrate(true)">确认迁移</button></div>
 </template>
 <div v-else class="actions"><button :disabled="waiting" @click="emit('changed')">暂不迁移</button><button class="primary" :disabled="waiting" @click="migrate(false)">验证并预览</button></div>
@@ -133,7 +153,7 @@ async function act(kind:string){
 <template v-if="!removing">
 <h3>本机加密备份</h3>
 <p>保存服务器档案、公钥引用、偏好、告警规则及快捷命令。仅限本机当前 Windows 用户恢复。备份不含私钥、主机信任、写入白名单、探测选择、通知授权、历史和传输任务。</p>
-<p v-if="m87">此处只备份和恢复密钥监控模式的配置，单次登录的管理档案不在备份中。</p><code v-if="m87">%LOCALAPPDATA%\YamiVPS\Preview-M87\Backups</code><code v-else-if="current">%LOCALAPPDATA%\YamiVPS\Stable\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
+<p v-if="m87">此处只备份和恢复密钥监控模式的配置，单次登录的管理档案不在备份中。</p><code v-if="m87">%LOCALAPPDATA%\YamiVPS\Preview-M90\Backups</code><code v-else-if="current">%LOCALAPPDATA%\YamiVPS\Stable\Backups</code><code v-else>%LOCALAPPDATA%\YamiVPS\Desktop-M6\Backups</code>
 <label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" style="width:15px;margin:0" v-model="withBills" :disabled="waiting||!!selected">本次加密备份包含账单和到期提醒进度</label>
 <div class="actions"><button class="primary" @click="act('backup')" :disabled="waiting||!!selected"><DatabaseBackup/>立即备份</button></div>
 <p v-if="listFailed" class="warn">备份列表读取失败，请检查本机备份目录。</p>
@@ -148,3 +168,11 @@ async function act(kind:string){
 </template>
 <p v-if="message" role="status">{{message}}</p>
 </template>
+<style scoped>
+.modes{display:grid;align-items:stretch;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+.modes label{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center;align-content:start;height:auto;margin:0;padding:12px;border:1px solid #373f50;border-radius:8px;cursor:pointer}
+.modes input{width:15px;margin:0}
+.modes small{grid-column:1/-1;line-height:1.6}
+.modes .chosen{border-color:#8796ec;background:#242a38}
+@media(max-width:620px){.modes{grid-template-columns:1fr}}
+</style>

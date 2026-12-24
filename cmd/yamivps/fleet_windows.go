@@ -169,7 +169,7 @@ func (b *Backend) MeasureSSH(id string, connection uint64) error {
 	defer b.mu.Unlock()
 	b.probes--
 	t.probeCancel = nil
-	if !b.alive() || b.tabs[id] != t || t.connection != connection || t.ctx.Err() != nil {
+	if !b.running() || b.tabs[id] != t || t.connection != connection || t.ctx.Err() != nil {
 		return stale
 	}
 	if e == sshclient.ErrHost {

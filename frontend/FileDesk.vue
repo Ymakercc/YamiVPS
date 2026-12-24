@@ -4,11 +4,11 @@ import {Copy,FolderInput,PenLine,Archive,ArchiveRestore,ArrowUp,ChevronRight,Fil
 type Row={Restriction?:string,Name:string,Directory:boolean,Link:boolean,Mode:string,Bytes:number,Modified:number}
 type Listing={Path:string,Rows:Row[]|null,Truncated:boolean}
 type Stored={RecoveryID:string,Name:string,Slot:string,Size:number,At:number}
-type Review={Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,Verify:boolean,CanRollback:boolean}
+type Review={Destination?:string,RecoveryID?:string,Truncated?:boolean,Skipped?:number,Quarantine?:string,Trash?:Stored[],Ticket:string,Op:string,Path:string,Old:string,New:string,Version:string,Hash:string,Size:number,Offset:number,Until:number,Verify:boolean,Confirm?:boolean,CanRollback:boolean}
 type Receipt={Detail?:string,RecoveryID?:string,ID:string,Op:string,At:number,State:string}
 type Ops=Arrange|'quarantine'|'restore'|'mkdir'|'preview'|'upload'|'resume'|'replace'|'rollback'|'download'
 const titles={copy:"复制文件",move:"移动文件",rename:"重命名文件",quarantine:'移入隔离区',restore:'恢复至原位置',mkdir:'新建目录',preview:'文本预览',upload:'上传新文件',resume:'继续上传',replace:'备份并替换',rollback:'从备份恢复',download:'下载副本'}
-const props=defineProps<{principal:string,host:string,token:string,admin?:boolean,remote?:boolean}>()
+const props=defineProps<{relaxed?:boolean,principal:string,host:string,token:string,admin?:boolean,remote?:boolean}>()
 const api=()=>(window as any).go.main.FileDesk
 const args=()=>[props.host,props.token]
 const active=ref<Row>(),listing=ref<Listing>(),home=ref(''),query=ref(''),view=ref<Review>(),plan=ref<Review>()
@@ -40,6 +40,8 @@ const privateRoot=computed(()=>home.value+'/YamiVPS')
 const pairBlock=computed(()=>restriction.value||(props.remote||!writable.value?'仅限本机私有目录':(active.value?.Bytes??0)>1073741824?'单个文件上限为 1 GiB':''))
 const target=computed(()=>destination.value+'/'+name.value)
 const conflict=computed(()=>target.value===pathFor(active.value?.Name||'')?'请选择不同的名称或目录':choices.value.some(r=>r.Name===name.value)?'目标已存在，请更换名称或目录':'')
+// Balanced mode keeps one page: the differences before a text file is replaced.
+const direct=computed(()=>!!props.relaxed&&!!plan.value&&!['replace','rollback'].includes(plan.value.Op))
 const protectedPlan=computed(()=>risk.value||!!plan.value?.Destination||(plan.value?.Size??0)>16777216)
 function startArrange(op:Arrange){
  if(!active.value||pairBlock.value||!canLeave())return
@@ -154,16 +156,21 @@ function propose(op:Ops,item?:Stored){
   const v:Review=await api().Propose(...args(),{Op:op,Slot:item?.Slot??'',Path:dest,Destination:arrange.value?target.value:'',Text:op==='replace'?fileText.value:'',Version:isEdit?view.value?.Version??'':''})
   if(!c())return
   if(op==='preview'){view.value=v;return}
-  progress.value=-1;now.value=Date.now();plan.value=v;await nextTick();heading.value?.focus()
+  progress.value=-1;now.value=Date.now();plan.value=v
+  if(direct.value){doing.value=v.Confirm?'请在系统窗口中确认'+titles[op]:'正在'+titles[op];await commit(c,v);return}
+  await nextTick();heading.value?.focus()
  })
 }
 function apply(){
  const p=plan.value
  if(!p||!seconds.value)return
- void run(!p.Verify?'请在本机确认管理员操作':'请核对原生窗口并完成验证',async c=>{
+ void run(!p.Verify?(props.relaxed?'请在系统窗口中确认':'请在本机确认管理员操作'):'请核对原生窗口并完成验证',c=>commit(c,p))
+}
+async function commit(c:()=>boolean,p:Review){
+  const moved=risk.value
   try{await api().Apply(...args(),p.Ticket)}
   catch(e){
-   if(risk.value&&String(e).includes('结果待核对')){
+   if(moved&&String(e).includes('结果待核对')){
     const detail=String(e).replace(/^Error:\s*/,'')
     const text=detail.startsWith('操作结果待核对')?'未收到可核实的回执。请刷新原目录并检查隔离区，勿重复提交。':detail
     throw Error(text+' 恢复编号 '+p.RecoveryID+'。')
@@ -176,7 +183,6 @@ function apply(){
   notice.value=p.Destination?titles[p.Op as Arrange]+'已核实 · '+p.Destination:p.Op==='quarantine'?'已移入本目录的隔离区，可从隔离区恢复。':p.Op==='restore'?'已恢复到原位置，内容和权限已核实。':p.Op==='download'?'已校验并保存 .download 副本。':'已回读核实。未执行文件或重载服务。'
   try{await list(c,path.value)}
   catch{if(c())error.value=notice.value+' 目录刷新失败，请手动刷新，无需重新提交。'}
- })
 }
 function leavePreview(){
  if(!protectedPlan.value||doing.value)return
@@ -213,8 +219,8 @@ defineExpose({refresh,canLeave})
   <template v-if="doing&&progress>=0&&plan&&doing!=='正在取消'"><progress :value="progress" :max="plan.Size"/>{{progress===plan.Size?'正在核验完整性':Math.floor(progress/plan.Size*100)+'%'}} · {{size(progress)}} / {{size(plan.Size)}}</template>
   <template v-else>{{doing||error||notice}}</template><button v-if="doing&&doing!=='正在取消'" @click="stop"><Square/>取消操作</button>
  </div>
- <section class="review" v-if="plan">
-  <h3 tabindex="-1" ref="heading">{{titles[plan.Op as Ops]}}　<small>{{seconds?(admin||risk?'请核对本次操作':seconds+' 秒内有效'):'确认已过期，请重新预览'}}</small></h3>
+ <section class="review" v-if="plan&&!direct">
+  <h3 tabindex="-1" ref="heading">{{titles[plan.Op as Ops]}}　<small>{{seconds?(admin||risk||relaxed?'请核对本次操作':seconds+' 秒内有效'):'确认已过期，请重新预览'}}</small></h3>
   <template v-if="risk">
    <p class="who">{{principal}}　{{admin?'sudo · root':''}}　·　{{size(plan.Size)}}</p>
    <p>{{plan.Op==='quarantine'?'文件将从原目录移入同一文件系统的私有隔离区。空间占用不会减少，不自动清理。':'仅恢复至原目录。同名文件或链接已存在时会停止，绝不覆盖。'}}</p>
@@ -250,7 +256,7 @@ defineExpose({refresh,canLeave})
   <label v-if="arrange!=='move'">新文件名<input aria-label="新文件名" v-model="name" ref="folderInput" :disabled="!!doing" maxlength="255" autocomplete="off" spellcheck="false"/></label>
   <small>目标文件</small><code>{{target}}</code>
   <p :class="{'recovery-warning':!safeName||conflict}">{{!safeName?'请输入有效文件名':conflict||(arrange==='copy'?'保留原文件，副本仅本人可读写。':'原位置将不再保留此文件。同名目标不会覆盖。')}}</p>
-  <div class="tools82"><button type="button" :disabled="!!doing" @click="arrange=undefined;error=''">返回</button><button type="submit" class="accent" :disabled="!!doing||!!conflict||!safeName">核对目标</button></div>
+  <div class="tools82"><button type="button" :disabled="!!doing" @click="arrange=undefined;error=''">返回</button><button type="submit" class="accent" :disabled="!!doing||!!conflict||!safeName">{{relaxed?titles[arrange]:'核对目标'}}</button></div>
  </form>
  <section v-else-if="mode==='edit'" class="review">
   <h3>编辑　{{active?.Name}}</h3>
@@ -260,13 +266,13 @@ defineExpose({refresh,canLeave})
  <section class="review bin" v-else-if="mode==='bin'" aria-label="当前目录的隔离区">
   <div class="tools82"><h3>隔离区 · {{stored.length}} 项</h3><span class="fill"/><button @click="showBin" :disabled="!!doing"><RefreshCw/>重新核对</button><button @click="clearDetails" :disabled="!!doing">返回目录</button></div>
   <code>{{path}}</code>
-  <p>这里只显示当前目录的隔离文件。文件仍占用原有空间，不会自动清理。恢复前需核对原位置并完成 Windows Hello。</p>
+  <p>这里只显示当前目录的隔离文件。文件仍占用原有空间，不会自动清理。{{relaxed?'恢复前需在系统窗口中确认。':'恢复前需核对原位置并完成 Windows Hello。'}}</p>
   <p v-if="skipped" class="recovery-warning" role="alert">已跳过 {{skipped}} 个空槽或异常项。空槽仍占用名额，请保留现场，勿手动清空。</p>
   <p v-if="incomplete" class="recovery-warning" role="alert">已达安全扫描上限，列表不完整。请保留原目录和隔离区，勿重复提交。</p>
   <p v-if="!stored.length&&!skipped&&!incomplete">当前目录暂无隔离文件。</p>
   <article v-for="item in stored" :key="item.Slot">
    <div><strong>{{item.Name}}</strong><small>{{size(item.Size)}}　{{new Date(item.At).toLocaleString()}}　恢复编号 {{item.RecoveryID}}</small></div>
-   <button :disabled="!!doing" @click="propose('restore',item)" :aria-label="'预览恢复 '+item.Name"><ArchiveRestore/>预览恢复</button>
+   <button :disabled="!!doing" @click="propose('restore',item)" :aria-label="'预览恢复 '+item.Name"><ArchiveRestore/>{{relaxed?'恢复':'预览恢复'}}</button>
   </article>
  </section>
  <div class="panes" v-else>
@@ -302,7 +308,7 @@ defineExpose({refresh,canLeave})
    <form v-else-if="mode==='mkdir'" @submit.prevent="safeName&&propose('mkdir')">
     <h3>新建目录</h3><p>首次使用请在家目录新建 YamiVPS，权限为 0700。</p>
     <input v-model="name" aria-label="目录名称" ref="folderInput" placeholder="目录名称" maxlength="180" :disabled="!!doing||path===home"/>
-    <button class="accent" type="submit" :disabled="!!doing||!safeName">预览位置</button>
+    <button class="accent" type="submit" :disabled="!!doing||!safeName">{{relaxed?'新建':'预览位置'}}</button>
    </form>
    <template v-else-if="active">
     <h3>{{active.Name}}</h3><code>{{active.Mode}}</code>

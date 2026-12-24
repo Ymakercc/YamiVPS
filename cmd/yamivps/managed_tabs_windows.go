@@ -7,10 +7,12 @@ import "errors"
 const maxManaged = 4
 
 type ManagedTab struct {
-	HasSudo, AdminLocalOnly bool
-	Admin                   bool
-	ID, Instance            string
-	Until                   int64
+	Relaxed, Recovering, Settling bool
+	Lost, Terminals               int
+	HasSudo, AdminLocalOnly       bool
+	Admin                         bool
+	ID, Instance                  string
+	Until                         int64
 }
 
 func (b *Backend) managedOpen(id string) bool {
@@ -56,11 +58,11 @@ func (m *Management) Switch(from, token, to, instance string) error {
 		if instance != "" {
 			return stale
 		}
-	} else if next == nil || instance == "" || next.instance != instance || next.client == nil || b.isolated[to] {
+	} else if next == nil || instance == "" || next.instance != instance || next.client == nil && !next.recovering || b.isolated[to] {
 		return stale
 	}
 	if cur != nil {
-		if cur.id != from || token == "" || cur.token != token || cur.client == nil {
+		if cur.id != from || token == "" || cur.token != token || cur.client == nil && !cur.recovering {
 			return stale
 		}
 		if cur.reading || cur.filePlan != nil || cur.ops.plan != nil || cur.shell.pending != nil {

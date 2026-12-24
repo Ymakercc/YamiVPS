@@ -168,7 +168,7 @@ func recoveryEvents(rows []FileEvent, events []Event, id, binding string) []File
 
 // Called with b.mu held; releases it before network I/O. The first durable
 // receipt precedes dispatch, so losing the final reply never means success.
-func (d *FileDesk) commitRecoveryLocked(s *managedSession, id, token string, serial uint64, p *pendingFile, q fileWire, ctx, approve context.Context) (outcome error) {
+func (d *FileDesk) commitRecoveryLocked(s *managedSession, job *remoteJob, id, token string, serial uint64, p *pendingFile, q fileWire, ctx, approve context.Context) (outcome error) {
 	defer func() {
 		if deployWrite(q.Op) && outcome == uncertainFile {
 			outcome = deployUnknown
@@ -196,6 +196,7 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, id, token string, ser
 	if deployWrite(q.Op) {
 		label = "部署 · " + q.Binding[:16] + " · " + fileLabel(q.Op) + " · " + q.Attempt
 	}
+	client := s.client
 	err := b.audit(id, label, filePending)
 	b.mu.Unlock()
 	if err != nil {
@@ -203,21 +204,21 @@ func (d *FileDesk) commitRecoveryLocked(s *managedSession, id, token string, ser
 	}
 	op, stop := transferContext(ctx, q.Op == "deployPull" || pairOp(q.Op) && q.Size > transferLimit)
 	defer stop()
-	send, end := withDispatch(op, p.until, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return live() })
+	send, end := withDispatch(op, p.until, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.begins(s, job, live) })
 	defer end()
 	q.Commit = true
 	if !dispatchValid(send) {
 		err = stale
 	} else {
 		var result fileReply
-		result, err = d.run(send, s.client, q, nil)
+		result, err = d.run(send, client, q, nil)
 		if err == nil && (result.Parent != q.Parent || result.Hash != q.Hash || result.Size != q.Size || !hexFile.MatchString(result.Version)) {
 			err = uncertainFile
 		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if d.session(id, token) != s || s.fileSerial != serial || op.Err() != nil {
+	if (d.session(id, token) != s && !b.settled(s, job)) || s.fileSerial != serial || op.Err() != nil {
 		return uncertainFile
 	}
 	state := fileVerified

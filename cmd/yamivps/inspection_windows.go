@@ -202,7 +202,7 @@ func (b *Backend) runInspection(id, token, nonce string, read func(context.Conte
 	defer b.mu.Unlock()
 	b.probes--
 	g.cancel = nil
-	if !b.alive() || b.tabs[id] != t || t.connection != g.scope.Connection {
+	if !b.running() || b.tabs[id] != t || t.connection != g.scope.Connection {
 		return InspectionReport{}, stale
 	}
 	if t.Token == token {

@@ -27,6 +27,7 @@ import (
 // Two independent handshakes, one loopback socket per handshake. This fixture
 // never forwards, runs a shell, looks up a name or contacts the system Agent.
 type managedFixture struct {
+	swap                                                    atomic.Bool // later connections meet another host key
 	inputRead                                               chan int
 	beforeExec                                              func()
 	shellCount, resized, letters                            atomic.Int32
@@ -219,7 +220,7 @@ func mockManaged(t *testing.T, mode, user, method string, runner ...func([]byte)
 			}
 			n := f.connections.Add(1)
 			k := f.key
-			if n == 2 && mode == "swap" {
+			if n == 2 && mode == "swap" || f.swap.Load() {
 				k = alt
 			}
 			go f.serve(c, k)
@@ -414,7 +415,7 @@ func TestManagedStableImport(t *testing.T) {
 	base := t.TempDir()
 	src, e := prepareStableWorkspace(base)
 	check(t, e)
-	dst, e := prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M87", "Workspace"))
+	dst, e := prepareWorkspace(base, filepath.Join(base, "YamiVPS", "Preview-M90", "Workspace"))
 	check(t, e)
 	v, e := openVault(src)
 	check(t, e)

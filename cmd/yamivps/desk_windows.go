@@ -40,7 +40,7 @@ type FileReview struct {
 	Quarantine                                string
 	Trash                                     []TrashItem
 	sudo                                      bool
-	Verify                                    bool
+	Verify, Confirm                           bool
 	Ticket, Op, Path, Old, New, Version, Hash string
 	Size, Offset                              int
 	Until                                     int64
@@ -218,6 +218,13 @@ func confirmFileAction(ctx context.Context, h ManagedProfile, v FileReview, loca
 		p.label = "请核对目标和内容摘要。仅确认本次管理员操作。"
 		p.action = "确认本次操作"
 	}
+	if !v.Verify {
+		p.label = "请核对完整目标和内容摘要，并先停止其他写入。仅确认本次操作，同名目标不会覆盖。"
+		if v.Op == "replace" || v.Op == "rollback" {
+			p.label = "请核对目标和内容摘要。原版本会先备份，仅确认本次操作。"
+		}
+		p.action = "确认本次操作"
+	}
 	return p.show()
 }
 func (d *FileDesk) session(id, token string) *managedSession {
@@ -289,10 +296,15 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	b := d.b
 	b.mu.Lock()
 	s := d.session(id, token)
+	if s != nil && s.job != nil && s.job.detached {
+		b.mu.Unlock()
+		return out, errJobRunning
+	}
 	if s == nil || s.reading || b.busy {
 		b.mu.Unlock()
 		return out, stale
 	}
+	client := s.client
 	if s.admin != nil && remotePreviewActive() {
 		b.mu.Unlock()
 		return out, remoteRestricted
@@ -330,7 +342,7 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	sudo := s.admin != nil
 	binding := managedBinding(s)
 	principal := recoveryBinding(s)
-	ctx, cancel := fileContext(s.operationContext())
+	ctx, cancel := fileContext(softContext(s.operationContext(), s))
 	s.fileCancel = cancel
 	s.reading = true
 	b.mu.Unlock()
@@ -437,7 +449,7 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	if q.Op == "upload" || q.Op == "resume" {
 		probe.Hash = ""
 	}
-	v, e := d.run(ctx, s.client, probe, nil)
+	v, e := d.run(ctx, client, probe, nil)
 	if e != nil {
 		return out, e
 	}
@@ -537,7 +549,7 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 		q.Part = v.Part
 		out.Offset = v.Offset
 	}
-	if q.Stream {
+	if q.Stream && s.guarded(q) {
 		if d.watch == nil || d.front == nil || !d.front() {
 			return out, focusExpired
 		}
@@ -563,7 +575,8 @@ func (d *FileDesk) Propose(id, token string, r FileDraft) (FileReview, error) {
 	out.Hash = q.Hash
 	out.Size = q.Size
 	out.Until = p.until.UnixMilli()
-	out.Verify = fileNeedsHello(q)
+	need := b.approveFile(s, q)
+	out.Verify, out.Confirm = need.hello, need.confirm
 	p.wire = q
 	p.review = out
 	s.filePlan = p
@@ -591,6 +604,13 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	s.fileCancel = cancel
 	s.reading = true
 	b.busy = true
+	need := b.approveFile(s, p.wire)
+	p.review.Verify = need.hello
+	job := &remoteJob{readOnly: p.wire.Op == "download"}
+	s.job = job
+	client := s.client
+	risk := s.guarded(p.wire)
+	daily := s.relaxed && !need.confirm
 	b.mu.Unlock()
 	defer func() {
 		cancel()
@@ -598,10 +618,10 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		s.fileCancel = nil
 		s.fileProgress = nil
 		s.reading = false
+		s.endJob()
 		b.busy = false
 		b.mu.Unlock()
 	}()
-	risk := guardedFile(p.wire)
 	if deployWrite(p.wire.Op) && (!p.wire.sudo || p.wire.Deployment == nil || p.review.New != p.wire.Deployment.summary()) {
 		return deployRejected
 	}
@@ -612,7 +632,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		return remoteRestricted
 	}
 	focused := func() bool {
-		return !risk && !p.review.sudo || d.front != nil && (!risk || p.focus.valid()) && d.front()
+		return daily || !risk && !p.review.sudo || d.front != nil && (!risk || p.focus.valid()) && d.front()
 	}
 	if risk {
 		if !focused() {
@@ -622,16 +642,16 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	}
 	approve, end := context.WithDeadline(ctx, p.until)
 	defer end()
-	if !focused() || !d.confirm(approve, s.host.ManagedProfile, p.review, p.local) || approve.Err() != nil {
+	if !focused() || need.confirm && !d.confirm(approve, s.host.ManagedProfile, p.review, p.local) || approve.Err() != nil {
 		return denied
 	}
-	if risk {
+	if risk && need.hello {
 		if !focused() {
 			return focusExpired
 		}
 		p.focus.prompt.Store(0)
 		p.focus.hello.Store(true)
-		ok := b.verify(approve)
+		ok := b.hello(approve)
 		live := focused()
 		p.focus.hello.Store(false)
 		if !ok || approve.Err() != nil {
@@ -640,7 +660,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		if !live {
 			return focusExpired
 		}
-	} else if fileNeedsHello(p.wire) && (!focused() || !b.verify(approve) || approve.Err() != nil) {
+	} else if need.hello && (!focused() || !b.hello(approve) || approve.Err() != nil) {
 		return denied
 	}
 	q := p.wire
@@ -670,7 +690,7 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	}
 	q.Attempt = randomID()
 	if risk && !q.Stream {
-		return d.commitRecoveryLocked(s, id, token, serial, p, q, ctx, approve)
+		return d.commitRecoveryLocked(s, job, id, token, serial, p, q, ctx, approve)
 	}
 	rec := fileReceipt{Attempt: q.Attempt, ID: q.ID, Binding: p.binding, Target: digest([]byte(q.Path)), Op: q.Op, Hash: q.Hash, Parent: q.Parent, At: b.now().UnixMilli(), State: filePending}
 	if q.Op == "replace" || q.Op == "rollback" {
@@ -694,7 +714,9 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	send, stopSend := withDispatch(op, p.until, func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		return d.session(id, token) == s && s.fileSerial == serial && p.live(b.now()) && p.binding == managedBinding(s) && focused() && approve.Err() == nil
+		return b.begins(s, job, func() bool {
+			return d.session(id, token) == s && s.fileSerial == serial && p.live(b.now()) && p.binding == managedBinding(s) && focused() && approve.Err() == nil
+		})
 	})
 	defer stopSend()
 	var result fileReply
@@ -702,10 +724,10 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 	if !dispatchValid(send) {
 		err = stale
 	} else if q.Stream {
-		result, err = streamFile(send, s.client, q, p.local, source, func(n int) { progress.Store(int64(n)) })
+		result, err = streamFile(send, client, q, p.local, source, func(n int) { progress.Store(int64(n)) })
 	} else if q.Op == "download" {
 		q.Deliver = true
-		result, err = d.run(send, s.client, q, nil)
+		result, err = d.run(send, client, q, nil)
 		defer clear(result.Body)
 		if err == nil && (result.Parent != q.Parent || len(result.Body) != q.Size || result.Size != q.Size || result.Version != p.review.Version || result.Hash != q.Hash || digest(result.Body) != q.Hash) {
 			err = fileops.ErrConflict
@@ -715,14 +737,14 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		}
 	} else {
 		q.Commit = true
-		result, err = d.run(send, s.client, q, p.body[q.Offset:])
+		result, err = d.run(send, client, q, p.body[q.Offset:])
 		if err == nil && (result.Parent != q.Parent || q.Op != "mkdir" && (result.Hash != q.Hash || result.Size != q.Size || !hexFile.MatchString(result.Version))) {
 			err = uncertainFile
 		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if d.session(id, token) != s || s.fileSerial != serial || op.Err() != nil || len(b.data.FileRecords) == 0 || b.data.FileRecords[0] != rec {
+	if (d.session(id, token) != s && !b.settled(s, job)) || s.fileSerial != serial || op.Err() != nil || len(b.data.FileRecords) == 0 || b.data.FileRecords[0] != rec {
 		return uncertainFile
 	}
 	if err == nil {
