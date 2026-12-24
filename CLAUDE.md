@@ -4,7 +4,7 @@
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 代码来源 | 从 [M8.8.1](https://github.com/Ymakercc/YamiVPS/commit/ff69dd917f5c9dd10be22c9e9a95bbfa43e05c8a) 接着开发，包含此前全部公开版本。开始前先核对 main 是否已更新到 M9.0 |
+| 代码来源 | 从 [M8.8.1](https://github.com/Ymakercc/YamiVPS/commit/ff69dd917f5c9dd10be22c9e9a95bbfa43e05c8a) 接着开发，包含此前全部公开版本。最新代码在 main，旧版本用 `archive/` 开头的标签保存 |
 | 最新开发版 | M9.0，Windows 文件版本 0.9.0.0，未正式签名。预览通道仍为 87，工作区改为 Preview-M90 |
 | 本轮修复 | [均衡与严格两种安全模式](docs/guides/m90.md)、界面锁定、自动重连和终端保留，以及放宽后的[文件管理与容器启停](docs/guides/m90-files.md)。授权规则集中在 [approval_windows.go](cmd/yamivps/approval_windows.go)。详见[更新记录](CHANGELOG.md) |
 | 上次验证 | M9.0 首个测试版（`7513c8f`）已在真实 Windows 上构建并通过自动测试。之后的改动只在 Wine 中测试过，见[当前状态](README.md#当前状态)。M8.8.1 的[自动化与真实隔离 Docker 验收](docs/development/M8.8.1-validation.md)通过。尚未走完真人 Windows Hello 到隔离目标机的桌面全流程 |
@@ -15,7 +15,7 @@
 1. 先核对 `git status -sb` 和 `git log -1 --oneline`，阅读本页、[安全说明](SECURITY.md)和[测试记录](docs/development/M8.8.1-validation.md)。先向维护者用简体中文说明当前状态、待核实项和验证计划。
 2. 先在干净的 Windows 工作副本里完成下方构建和本机回归。不要自行连接已保存的 VPS、加载真实密钥、修改服务器、重启电脑或调整其他长稳任务。不要把凭据、生产档案、IP、终端内容或原始测试日志提交到仓库。
 3. 首要剩余任务是真人桌面验收。由维护者确认时间与独立测试环境后再进行。Windows Hello 只能由本人在系统窗口操作，无需向开发者发送 PIN、密码或私钥。
-4. 暂不合并 main 或发布安装包。新增功能、改变授权/数据位置或引入运行依赖前先说明影响并取得确认。若验收失败，先记录复现条件、已确认事实和未知项，再给出最小修复计划。
+4. 合并到 main 或发布安装包前，先取得维护者确认。新增功能、改变授权/数据位置或引入运行依赖前先说明影响并取得确认。若验收失败，先记录复现条件、已确认事实和未知项，再给出最小修复计划。
 
 ## 工程地图
 
@@ -60,7 +60,7 @@ go mod verify
 
 直接运行 Go 测试需要 `cmd/yamivps/web/dist` 内嵌资源。桌面构建脚本从 `frontend/dist` 单独暂存资源。输出为 `build/YamiVPS-M9.0.exe`。若还需临时远程只读版，执行 `./scripts/host.ps1 -Desktop -Current -M87 -RemotePreview`。脚本会执行锁定启动检查。检查 Wails 或宿主策略哈希失败时，请先核对锁定依赖及换行符，保留安全校验。
 
-在自己的电脑上试用时，双击 [test-preview.cmd](scripts/test-preview.cmd)。它把本分支下载到 `%LOCALAPPDATA%\YamiVPS-Test`，运行检查并构建测试版程序，结果保存在同目录的 `results`。它不打开已有工作区，也不结束正在运行的 YamiVPS。需要 Git、PowerShell 7、Go 和 Node.js。仓库为私有时，由 Git 提示登录 GitHub，脚本不保存凭据。
+在自己的电脑上试用时，双击 [test-preview.cmd](scripts/test-preview.cmd)。它把 main 下载到 `%LOCALAPPDATA%\YamiVPS-Test`，运行检查并构建测试版程序，结果保存在同目录的 `results`。它不打开已有工作区，也不结束正在运行的 YamiVPS。需要 Git、PowerShell 7、Go 和 Node.js。仓库为私有时，由 Git 提示登录 GitHub，脚本不保存凭据。
 
 已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对。加 `-UI` 会运行三套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
 
