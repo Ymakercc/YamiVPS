@@ -64,7 +64,11 @@ func (e *recoveryUncertain) Error() string {
 // Commit replies are flat and small. Require exactly one outcome, known
 // fields and an echo of the per-attempt nonce (not the reusable part ID).
 func decodeCommit(raw []byte, q fileWire) (fileReply, error) {
-	if len(raw) > 8192 || !idPattern.MatchString(q.Attempt) {
+	limit := 2048
+	if siteWrite(q.Op) || composeWrite(q.Op) {
+		limit = 8192 // carries the checking tool's own message
+	}
+	if len(raw) > limit || !idPattern.MatchString(q.Attempt) {
 		return fileReply{}, uncertainFile
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))

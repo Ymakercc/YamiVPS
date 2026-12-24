@@ -16,7 +16,7 @@ func TestLayoutContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := reflect.TypeOf((*Backend)(nil))
-	// Check migration, archive and stale-transfer bindings separately from the M6 wire format.
+	// Check migration, archive, stale-transfer and portable backup bindings separately from the M6 wire format.
 	extensions := map[string]string{
 		"LockScreen":          "func(*main.Backend)",
 		"ArchiveUnknown":      "func(*main.Backend, string) error",
@@ -24,6 +24,8 @@ func TestLayoutContract(t *testing.T) {
 		"ForgetStaleTransfer": "func(*main.Backend, string, string) error",
 		"CancelM6":            "func(*main.Backend)", "HasM6": "func(*main.Backend) bool",
 		"PreviewM6": "func(*main.Backend) (main.MigrationReview, error)", "ImportM6": "func(*main.Backend, string, bool) error",
+		"ExportPortable": "func(*main.Backend) (string, error)", "CancelPortable": "func(*main.Backend)",
+		"PreviewPortable": "func(*main.Backend) (main.PortableReview, error)", "ImportPortable": "func(*main.Backend, string) (main.PortableReview, error)",
 	}
 	methods := ""
 	legacy := 0
