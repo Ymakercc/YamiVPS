@@ -120,6 +120,9 @@ func (m *Management) watch(s *managedSession, client *ssh.Client, heartbeat int)
 	if s.relaxed {
 		go keepAlive(s.ctx, client, time.Duration(heartbeat)*time.Second)
 	}
+	if m.collect != nil {
+		go m.collect(s, client)
+	}
 	go func() {
 		_ = client.Wait()
 		b := m.b
@@ -127,6 +130,9 @@ func (m *Management) watch(s *managedSession, client *ssh.Client, heartbeat int)
 		if s.client != client {
 			b.mu.Unlock()
 			return
+		}
+		if b.holds(s) {
+			b.linkLost(s)
 		}
 		if !s.recoverable() || !b.balanced() || !b.holds(s) || b.isolated[s.id] {
 			b.end(s)

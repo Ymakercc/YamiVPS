@@ -28,9 +28,10 @@ import (
 // never forwards, runs a shell, looks up a name or contacts the system Agent.
 type managedFixture struct {
 	sudoTries                                               atomic.Int32
-	secret                                                  string      // the sudo password this server asks for
-	patient                                                 bool        // for helpers that take longer than a few seconds
-	swap                                                    atomic.Bool // later connections meet another host key
+	secret                                                  string        // the sudo password this server asks for
+	patient                                                 bool          // for helpers that take longer than a few seconds
+	samples                                                 func() string // one line of the running collector
+	swap                                                    atomic.Bool   // later connections meet another host key
 	inputRead                                               chan int
 	beforeExec                                              func()
 	shellCount, resized, letters                            atomic.Int32
@@ -158,6 +159,19 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 			asked := strings.HasPrefix(q.Text, sudoAsk)
 			if asked {
 				q.Text = sudoPrefix + strings.Replace(strings.TrimPrefix(q.Text, sudoAsk), " -c 'import os;os.write(1,b\"YV+\\n\")\n", " -c '", 1)
+			}
+			if q.Text == collector && f.samples != nil {
+				req.Reply(true, nil)
+				go func() {
+					defer session.Close()
+					for {
+						if _, e := io.WriteString(session, f.samples()+"\n"); e != nil {
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+				}()
+				continue
 			}
 			switch q.Text {
 			case sudoProbe:

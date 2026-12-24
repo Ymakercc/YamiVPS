@@ -4,6 +4,7 @@ export const preview87=import.meta.env.VITE_YAMI_M87==='1'
 export const currentBuild=import.meta.env.VITE_YAMI_M73==='1'
 export const buildLabel=preview87?'M9.0':currentBuild?preview.trim():'M6.5.1'
 
+export type Observed=Pick<Host,'ID'|'Name'|'Address'|'Port'>&{Managed?:boolean}
 export type Host={SOCKS:boolean,ProxyPort:number,ID:string,Name:string,Address:string,Port:number,User:string,Identity:string,FilesUser:string,FilesKey:string,Admin:string,AdminKey:string,ServiceAccess:string,ContainerAccess:string,Favorite:boolean,Group:string}
 export const hasRootAccount=(h:Host)=>[h.User,h.FilesUser,h.Admin].includes('root')
 export const canManage=(h:Host)=>!!h.Admin&&!hasRootAccount(h)
@@ -11,7 +12,7 @@ export const legacyRootNotice='root 管理已停用，请在服务器选项中�
 export type Sample={At:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Size:number,Total:number,Uptime:number,System:string}
 export type FleetRow={Alerts:number,Level:number,ID:string,Status:string,Connection:number,Extended:boolean,Occupied:boolean,Fresh:boolean,Measuring:boolean,At:number,DiskAt:number,MeasuredAt:number,Latency:number,NextProbe:number,CPU:number,Memory:number,Disk:number,Up:number,Down:number,Swap?:{Total:number,Used:number}|null}
 export type DueSummary={Upcoming:number,Overdue:number,Review:number,Notice:string,SaveFailed:boolean}
-export type Fleet={Due:DueSummary,AlertCount:number,Locked:boolean,Current:string,At:number,Rows:FleetRow[]}
+export type Fleet={Due:DueSummary,AlertCount:number,Locked:boolean,Current:string,At:number,Rows:FleetRow[],Managed?:FleetRow[]|null}
 export type RecoveryInfo={Stage:string,Cause:string,ExitCode:number|null,UpstreamClosed:boolean,Truncated:boolean,Sampled:boolean}
 export type Tab={Recovery?:RecoveryInfo,RetryNumber?:number,RetryLimit?:number,SlowRetry?:boolean,Failure?:string,LastIssue?:string,Progress:string,Watching:boolean,Token:string,Status:string,Message:string,Next:number,Until:number,Samples:Sample[]|null}
 export type Action={Kind:string,Action:string,Target:string,Name?:string,Content?:string,Revision?:string,Ref?:string,Exclusive?:boolean}

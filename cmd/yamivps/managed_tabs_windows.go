@@ -21,6 +21,7 @@ func (b *Backend) managedOpen(id string) bool {
 
 func (b *Backend) endParked(id string) {
 	if s := b.parked[id]; s != nil {
+		b.endMonitor(s)
 		delete(b.parked, id)
 		s.dropAdmin()
 		s.shell.shutdown()
@@ -103,10 +104,12 @@ func (m *Management) CloseTab(id, instance string) error {
 		return stale
 	}
 	if s := b.managed; s != nil && s.id == id && s.instance == instance {
+		s.monitor.byUser = true
 		b.endFront()
 		return nil
 	}
 	if s := b.parked[id]; s != nil && s.instance == instance {
+		s.monitor.byUser = true
 		b.endParked(id)
 		return nil
 	}

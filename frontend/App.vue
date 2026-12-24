@@ -15,13 +15,12 @@ import Performance from './Performance.vue'
 import {ChartNoAxesCombined} from '@lucide/vue'
 const eventTime=ref(0)
 function viewHistory(id:string,at:number){
- const h=hosts.value.find(x=>x.ID===id)
- if(h){show('历史分析',h);eventTime.value=at}
+ if(observed.value.some(x=>x.ID===id)){show('历史分析');watched.value=id;eventTime.value=at}
 }
 const billing=ref<InstanceType<typeof Billing>>()
 const removal=ref<{Revision:string,HasBill:boolean,Transfers:number,Alerts:number}>()
 import {LayoutGrid,Bell,Wallet} from '@lucide/vue'
-import type {Fleet} from './types'
+import type {Fleet,Observed} from './types'
 import {defaults,type Prefs,type ViewCache} from './types'
 import {PanelLeft,PanelBottomClose} from '@lucide/vue'
 
@@ -123,6 +122,10 @@ const managementPanel=ref<InstanceType<typeof ManagementPanel>>()
 const nav=computed(()=>managementPanel.value?.navigation)
 const managedCatalog=computed(()=>nav.value?.hosts??[])
 const homeActive=computed(()=>management.value&&nav.value?.home)
+// History and alerts cover both kinds of profiles.
+const observed=computed<Observed[]>(()=>[...managedCatalog.value.map(h=>({ID:h.ID,Name:h.Name+(hosts.value.some(m=>m.Name===h.Name)?'（管理）':''),Address:h.Address,Port:h.Port,Managed:true})),...hosts.value])
+const watched=ref('')
+const focusHost=computed(()=>watched.value||target.value.ID||(management.value?nav.value?.current||nav.value?.selected||nav.value?.monitor:live.value?.ID||selected.value)||'')
 const managedCurrent=computed(()=>managedCatalog.value.find(h=>h.ID===nav.value?.current))
 async function enterMonitoring(){
  if(!management.value)return true
@@ -200,7 +203,7 @@ async function refresh(){
  const g=generation,n=++fetchID
  try{
   const s:State=await bridge().DesktopState()
-  const summary:Fleet|undefined=!s.Locked&&!s.Current&&s.Hosts?.length?await bridge().FleetSnapshot():undefined
+  const summary:Fleet|undefined=!s.Locked&&!s.Current&&(s.Hosts?.length||nav.value?.connected)?await bridge().FleetSnapshot():undefined
   if(g!==generation||n<applied)return
   if(summary?.Locked){reset();return}
   fleet.value=summary
@@ -240,7 +243,7 @@ function toggle(s:string){fold.value=fold.value.includes(s)?fold.value.filter(x=
 function close(){if(keyPending.value)return;clearCheck();evidence.value='';modal.value='';error.value='';search.value='';typed.value='';fingerprint.value='';target.value=blank();draft.value=blank();keys.value=[]}
 function show(name:string,h?:Host){
  if(keyPending.value)return
- close();eventTime.value=0;cursor.value=0;modal.value=name
+ close();eventTime.value=0;watched.value='';cursor.value=0;modal.value=name
  if(name==='费用与到期')void dismissDue()
  if(name==='移除档案'&&h){
   removal.value=undefined
@@ -436,7 +439,7 @@ onMounted(()=>{
    <button class="icon" title="添加服务器" :aria-label="preview87?'新建主机标签':'添加服务器'" @click="addHost"><Plus/></button>
   </nav>
   <div v-if="preview87" id="managed-confirmation"></div>
-  <ManagementPanel v-if="preview87" v-show="management" ref="managementPanel" :visible="management" :covered="!!modal" :filter="filter" :monitors="hosts" :readings="fleet?.Rows||[]" :status="statusOf" :balanced="state?.Settings?.Mode==='balanced'" @legacy="showMonitoring" @lock="lock" @migrate="show('迁移旧版配置')"/>
+  <ManagementPanel v-if="preview87" v-show="management" ref="managementPanel" :visible="management" :covered="!!modal" :filter="filter" :monitors="hosts" :readings="[...fleet?.Rows||[],...fleet?.Managed||[]]" :status="statusOf" :balanced="state?.Settings?.Mode==='balanced'" @legacy="showMonitoring" @lock="lock" @migrate="show('迁移旧版配置')"/>
   <template v-if="!management">
   <Workspace v-if="live&&current" :key="live.ID+current.Token" :host="live" :tab="current" :cached="views.get(live.ID)" @remember="remember" @consumed="views.delete($event)" :settings="settings" @adjust="adjust" @persist="persist" :transfers="state?.Transfers||[]" :changes="state?.Changes||[]" ref="workspace" @disconnect="disconnect(live.ID)" @retry="open(live)" @error="error=$event"/>
   <FleetOverview v-else-if="inFleet&&fleet" :fleet="fleet" :monitor-only="preview87" :hosts="hosts" :trust="state?.Trust||{}" :busy="busy"
@@ -462,9 +465,9 @@ onMounted(()=>{
  <section class="dialog" :class="{perfDialog:modal==='历史分析',costDialog:modal==='费用与到期',alertDialog:modal==='事件中心',safetyDialog:['安全中心','连接诊断','接入帮助','安全巡检'].includes(modal),setupDialog:inSetup,hostDialog:modal==='添加服务器'||modal==='编辑服务器'}" role="dialog" :aria-label="modal">
  <div class="dialoghead">{{modal}}<div class="row"><button v-if="inSetup||modal==='事件中心'||modal==='费用与到期'||modal==='历史分析'" class="icon" title="锁定工作区" aria-label="立即锁定工作区" @click="lock"><LockKeyhole/></button><button class="icon" aria-label="关闭对话框" :disabled="keyPending||busy" @click="close"><X/></button></div></div>
  <div class="dialogbody">
- <Performance v-if="modal==='历史分析'" :initial="target.ID||live?.ID||selected" :hosts="hosts" :at="eventTime"/>
+ <Performance v-if="modal==='历史分析'" :initial="focusHost" :hosts="observed" :at="eventTime"/>
  <Billing v-else-if="modal==='费用与到期'" ref="billing" :key="target.ID" :initial="target.ID" :hosts="hosts" @updated="refresh" @lock="lock"/>
- <AlertCenter v-else-if="modal==='事件中心'" @history="viewHistory" ref="alerts" :key="target.ID" :initial="target.ID" :hosts="hosts" @lock="lock"/>
+ <AlertCenter v-else-if="modal==='事件中心'" @history="viewHistory" ref="alerts" :key="target.ID" :initial="target.ID" :hosts="observed" @lock="lock"/>
  <Onboarding v-else-if="inSetup" :key="modal+target.ID" :manager="modal==='密钥管理'" :initial="target" :hosts="hosts" :busy="busy"
   @pending="keyPending=$event" @close="close" @save="finishSetup" @advanced="show($event.ID?'编辑服务器':'添加服务器',$event)" @edit="show('接入向导',$event)"/>
  <form v-else-if="modal==='添加服务器'||modal==='编辑服务器'" @submit.prevent="!runningCheck&&!report&&save()">

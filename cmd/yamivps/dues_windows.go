@@ -286,7 +286,7 @@ func (b *Backend) RemovalPreview(id string) (RemovalInfo, error) {
 		}
 	}
 	if t := b.tabs[id]; t != nil {
-		v.Alerts, _ = t.alertLevel()
+		v.Alerts, _ = t.engine.alertLevel()
 	}
 	return v, nil
 }

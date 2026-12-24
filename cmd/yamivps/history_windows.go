@@ -262,10 +262,22 @@ func (b *Backend) syncSeries() {
 	if p.Streams == nil {
 		p.Streams = map[string]string{}
 	}
-	for _, h := range b.data.Hosts {
-		if p.Streams[h.ID] == "" {
-			p.Streams[h.ID] = randomID()
+	b.fillSeries(p.Streams)
+}
+
+// The policy holds at most 200 series, so M9.0 can still read it. Monitoring
+// profiles come first, then management profiles in their saved order.
+func (b *Backend) fillSeries(streams map[string]string) {
+	add := func(id string) {
+		if streams[id] == "" && len(streams) < 200 {
+			streams[id] = randomID()
 		}
+	}
+	for _, h := range b.data.Hosts {
+		add(h.ID)
+	}
+	for _, h := range b.data.Managed {
+		add(h.ID)
 	}
 }
 func (b *Backend) historyRevision(id string) string {
@@ -277,7 +289,7 @@ func (b *Backend) historyRevision(id string) string {
 func (b *Backend) ChangeHistory(id, revision, action string, days int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.alive() || b.index(id) < 0 || b.busy || revision != b.historyRevision(id) || !slices.Contains([]int{0, 1, 7, 30}, days) {
+	if !b.alive() || !b.known(id) || b.busy || revision != b.historyRevision(id) || !slices.Contains([]int{0, 1, 7, 30}, days) {
 		return stale
 	}
 	p := b.data.Performance
@@ -318,7 +330,7 @@ func (b *Backend) ChangeHistory(id, revision, action string, days int) error {
 			if e != nil {
 				return unavailable
 			}
-			if !b.alive() || b.ctx != ctx || b.busy || revision != b.historyRevision(id) || b.index(id) < 0 {
+			if !b.alive() || b.ctx != ctx || b.busy || revision != b.historyRevision(id) || !b.known(id) {
 				return stale
 			}
 		}
@@ -330,11 +342,7 @@ func (b *Backend) ChangeHistory(id, revision, action string, days int) error {
 		if p.Streams == nil {
 			p.Streams = map[string]string{}
 		}
-		for _, h := range b.data.Hosts {
-			if p.Streams[h.ID] == "" {
-				p.Streams[h.ID] = randomID()
-			}
-		}
+		b.fillSeries(p.Streams)
 	}
 	d := b.data.book
 	d.Performance = p
@@ -360,7 +368,7 @@ func (b *Backend) ChangeHistory(id, revision, action string, days int) error {
 }
 func (b *Backend) PerformanceHistory(id string, hours int, focus int64) (PerformanceView, error) {
 	b.mu.Lock()
-	if !b.alive() || b.index(id) < 0 {
+	if !b.alive() || !b.known(id) {
 		b.mu.Unlock()
 		return PerformanceView{}, stale
 	}
@@ -466,7 +474,7 @@ func (b *Backend) PerformanceHistory(id string, hours int, focus int64) (Perform
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.alive() || b.index(id) < 0 || view.Revision != b.historyRevision(id) {
+	if !b.alive() || !b.known(id) || view.Revision != b.historyRevision(id) {
 		return PerformanceView{}, stale
 	}
 	if b.hist.problem == historyBroken && view.Problem != historyBroken {

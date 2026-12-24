@@ -24,7 +24,7 @@
 | 启动、单实例、工作区隔离 | [桌面入口](cmd/yamivps/main_windows.go)、[工作区检查](cmd/yamivps/current_windows.go)、[本地存储](internal/storage)、[系统验证](internal/winconsent) |
 | 首页主机、标签和连接 | [管理面板](frontend/ManagementPanel.vue)、[前台会话](frontend/ManagedSession.vue)、[标签](cmd/yamivps/managed_tabs_windows.go)、[SSH](cmd/yamivps/managed_ssh_windows.go) |
 | 权限与终端 | [管理员会话](cmd/yamivps/admin_windows.go)、[原生提示](cmd/yamivps/managed_prompt_windows.go)、[终端](cmd/yamivps/shell_windows.go)、[连接策略](docs/guides/m871.md) |
-| 监控、历史和诊断 | [监控模块](internal/monitoring)、[趋势](frontend/Performance.vue)、[内存健康](frontend/MemoryHealth.vue)。持续监控和交互管理有不同的身份与重连策略 |
+| 监控、历史和诊断 | [监控模块](internal/monitoring)、[趋势](frontend/Performance.vue)、[内存健康](frontend/MemoryHealth.vue)。持续监控和交互管理有不同的身份与重连策略。[管理连接的采样](cmd/yamivps/host_monitor_windows.go)沿用已打开的连接 |
 | 文件浏览、传输与恢复 | [文件界面](frontend/FileDesk.vue)、[操作与审批](cmd/yamivps/desk_windows.go)、[传输](cmd/yamivps/desk_transport_windows.go)、[回执](cmd/yamivps/file_outcome_windows.go)、[通用读写与上传](cmd/yamivps/host_files_windows.go)及其 [Linux 脚本](cmd/yamivps/scripts/host_files.py)、[YamiVPS 目录的隔离与整理](cmd/yamivps/scripts/managed_files.py) |
 | 服务、进程、日志和已有容器 | [运维界面](frontend/OpsDesk.vue)、[后台策略](cmd/yamivps/ops_windows.go)、[Linux 运维](cmd/yamivps/scripts/managed_ops.py) |
 | Nginx 站点 | [编辑界面](frontend/SiteConfig.vue)、[表单与模板](frontend/siteForm.ts)、[后台](cmd/yamivps/site_windows.go)、[站点脚本](cmd/yamivps/scripts/nginx_sites.py) |

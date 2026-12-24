@@ -327,7 +327,7 @@ func main() {
 	}
 	bindings := []interface{}{b}
 	if currentChannel == "87" {
-		bindings = append(bindings, &OpsDesk{b: b, front: terminalForeground, confirm: confirmOperation, password: nativeSudoSecret, run: runOperation}, &ShellDesk{b: b, front: terminalForeground, confirm: confirmShell}, &FileDesk{b: b, watch: watchRecovery, front: terminalForeground, confirm: confirmFileAction, run: runFileScript}, &Management{b: b, front: terminalForeground, approveAdmin: confirmAdmin, sudoPassword: nativeSudoSecret, confirm: confirmTarget, loginHooks: loginHooks{password: nativeSecret, signer: managementKey}})
+		bindings = append(bindings, &OpsDesk{b: b, front: terminalForeground, confirm: confirmOperation, password: nativeSudoSecret, run: runOperation}, &ShellDesk{b: b, front: terminalForeground, confirm: confirmShell}, &FileDesk{b: b, watch: watchRecovery, front: terminalForeground, confirm: confirmFileAction, run: runFileScript}, &Management{b: b, collect: b.monitor, front: terminalForeground, approveAdmin: confirmAdmin, sudoPassword: nativeSudoSecret, confirm: confirmTarget, loginHooks: loginHooks{password: nativeSecret, signer: managementKey}})
 	}
 	var ready, checking bool
 	var handle uintptr

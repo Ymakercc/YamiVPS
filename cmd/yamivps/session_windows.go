@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -195,7 +194,7 @@ func (b *Backend) stream(t *tab, boot *string, info *RecoveryInfo) (error, bool)
 			bad = monitoring.ErrFormat
 			break
 		}
-		a, c, e := monitoring.Parse(line, prev, now)
+		a, c, e := nextSample(line, prev, previousUp, now)
 		if e != nil {
 			bad = e
 			break
@@ -205,13 +204,6 @@ func (b *Backend) stream(t *tab, boot *string, info *RecoveryInfo) (error, bool)
 			break
 		}
 		*boot = c.Boot
-		if !prev.At.IsZero() && (a.Uptime <= previousUp || !now.After(prev.At)) {
-			bad = monitoring.ErrFormat
-			break
-		}
-		if !prev.At.IsZero() && (a.Uptime-previousUp > 10 || math.Abs(float64(now.UnixMilli()-prev.At.UnixMilli())-float64(now.Sub(prev.At).Milliseconds())) > 2000) {
-			a.CPU, a.Up, a.Down = -1, -1, -1
-		}
 		previousUp = a.Uptime
 		prev = c
 		watch.Reset(14 * time.Second)

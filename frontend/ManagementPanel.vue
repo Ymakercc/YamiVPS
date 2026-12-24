@@ -55,6 +55,9 @@ const cards=computed(()=>sessions.value.flatMap(s=>{
  return host?[{host,...s}]:[]
 }))
 const freshReadings=computed(()=>new Map(props.readings.filter(r=>r.Fresh).map(r=>[r.ID,r])))
+const alarms=computed(()=>new Map(props.readings.filter(r=>r.Alerts).map(r=>[r.ID,r.Alerts])))
+const percent=(n:number)=>n<0?'—':n.toFixed(1)+'%'
+const usage=(r:FleetRow)=>`CPU ${percent(r.CPU)}　内存 ${percent(r.Memory)}　磁盘 ${percent(r.Disk)}`
 const total=computed(()=>hosts.value.length+props.monitors.length)
 const match=(h:{Name:string,Address:string,Group:string})=>[h.Name,h.Address,h.Group].join(' ').toLowerCase().includes(props.filter.trim().toLowerCase())
 const managedRows=computed(()=>hosts.value.filter(match)),monitorRows=computed(()=>props.monitors.filter(match))
@@ -145,6 +148,14 @@ function viewMonitor(h:Monitor){
  void action(async()=>{
   saveDraft();await move()
   draft.value=blank();root.value=false;monitorID.value=h.ID;screen.value='monitor'
+ })
+}
+// Trust is not copied. The first management login still compares the fingerprint.
+function manageMonitor(h:Monitor){
+ void action(async()=>{
+  saveDraft();await move()
+  unsaved.value={...blank(),Name:h.Name,Group:h.Group,Address:h.Address,Port:h.Port,User:h.User,Method:'agent',Identity:h.Identity,SOCKS:h.SOCKS,ProxyPort:h.ProxyPort}
+  select()
  })
 }
 function legacy(id?:string,connect=false){
@@ -281,9 +292,10 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
     <div class="inventory">
      <div class="inventoryItem" v-for="h in managedRows" :key="h.ID">
      <button @click="$event.detail<2&&visit(h)">
-      <span class="row"><Server/><strong>{{h.Name}}</strong><span class="grow"/><small :class="{good:session(h.ID)}">{{h.Blocked?'指纹冲突':session(h.ID)?'已连接':'未连接'}}</small></span>
+      <span class="row"><Server/><strong>{{h.Name}}</strong><span class="grow"/><small v-if="alarms.get(h.ID)" class="alarm">{{alarms.get(h.ID)}} 条告警</small><small :class="{good:session(h.ID)}">{{h.Blocked?'指纹冲突':session(h.ID)?.Recovering?'重连中':session(h.ID)?'已连接':'未连接'}}</small></span>
       <small>{{h.User}}@{{h.Address}} · {{h.Port}}</small>
-      <span v-if="samples[h.ID]&&session(h.ID)" class="snapshot">上次采样　CPU {{samples[h.ID].CPU.toFixed(1)}}%　内存 {{samples[h.ID].Memory.toFixed(1)}}%</span>
+      <span v-if="session(h.ID)&&freshReadings.has(h.ID)" class="snapshot">{{usage(freshReadings.get(h.ID)!)}}</span>
+      <span v-else-if="samples[h.ID]&&session(h.ID)" class="snapshot">上次采样　CPU {{samples[h.ID].CPU.toFixed(1)}}%　内存 {{samples[h.ID].Memory.toFixed(1)}}%</span>
       <small v-else-if="quick(h)&&!session(h.ID)" class="quick">{{h.Method==='agent'?'SSH Agent':'输入密码'}}　·　单击连接</small>
       <small v-else>{{h.Method==='agent'?'SSH Agent':'单次密码'}}　·　{{h.Fingerprint?'指纹已核验':'首次连接需核对指纹'}}</small>
      </button>
@@ -292,7 +304,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
      <button v-for="h in monitorRows" :key="'monitor'+h.ID" @click="viewMonitor(h)">
       <span class="row"><Server/><strong>{{h.Name}}</strong><span class="grow"/><small>{{status(h.ID)||'未连接'}}</small></span>
       <small>{{h.Address}} · {{h.Port}}　·　持续监控</small>
-      <span v-if="freshReadings.has(h.ID)" class="snapshot">上次采样　CPU {{freshReadings.get(h.ID)?.CPU}}%　内存 {{freshReadings.get(h.ID)?.Memory}}%</span>
+      <span v-if="freshReadings.has(h.ID)" class="snapshot">{{usage(freshReadings.get(h.ID)!)}}</span>
       <small v-else>暂无有效采样</small>
      </button>
     </div>
@@ -301,7 +313,9 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
    </section>
    <section v-else-if="screen==='monitor'">
     <template v-if="monitor"><small>监控与双账户</small><h1>{{monitor.Name}}</h1><p>{{monitor.Address}} · {{monitor.Port}}　{{status(monitor.ID)||'未连接'}}</p>
-    <button class="primary" @click="legacy(monitor.ID,true)">打开监控会话 <ArrowRight/></button></template>
+    <button class="primary" @click="legacy(monitor.ID,true)">打开监控会话 <ArrowRight/></button>
+    <button v-if="!hosts.some(h=>h.Address===monitor!.Address&&h.Port===monitor!.Port)" @click="manageMonitor(monitor)">添加管理连接</button>
+    <p>添加管理连接后，可以使用文件、服务、终端和部署。连接期间同样有历史和告警。</p></template>
     <p v-else>该主机已移除</p>
    </section>
   <form v-else @submit.prevent="submit(true)" autocomplete="off">
@@ -397,6 +411,7 @@ dd{margin:0}
 .inventory strong{font-size:16px}
 .inventory svg{color:#97a8ff}
 .inventory .row small{flex-shrink:0}
+.inventory .alarm{color:#ffc18a;margin-right:8px}
 .snapshot,.good{color:#76debc;font-size:12px}
 .risk.row{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#332920;color:#ffcb9e}
 .host-pages>p{margin:6px 20px}

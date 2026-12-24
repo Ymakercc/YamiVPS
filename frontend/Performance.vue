@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import {ref,computed,watch,shallowRef,onBeforeUnmount} from 'vue'
 import {RefreshCw,Database,ChartNoAxesCombined,Clock3,ShieldCheck,TriangleAlert} from '@lucide/vue'
-import {bridge,date,type Host} from './types'
+import {bridge,date,type Observed} from './types'
 
 type Point={From:number,To:number,Mean:number[],Peak:number[]}
 type Gap={From:number,To:number,State:string,Recovered:boolean}
 type Report={From:number,To:number,Online:number,Lost:number,Step:number,Days:number,Revision:string,Problem:string,
  Coverage:number,Availability:number,Peaks:number[],PeakTimes:number[],Points:Point[]|null,Gaps:Gap[]|null,
  Marks:{At:number,Rule:string,Level:number}[]|null,Forecast:{Days:number,From:number,To:number,Daily:number,Remaining:number,DaysLeft:number}|null}
-const props=defineProps<{initial:string,hosts:Host[],at:number}>()
+const props=defineProps<{initial:string,hosts:Observed[],at:number}>()
 const id=ref(props.hosts.find(h=>h.ID===props.initial)?.ID||props.hosts[0]?.ID||'')
 const host=computed(()=>props.hosts.find(h=>h.ID===id.value))
 const focus=ref(props.at),hours=ref(1),metric=ref(0),view=shallowRef<Report>()
@@ -91,7 +91,7 @@ function locate(at:number){hours.value=1;focus.value=at}
  <template v-if="view">
   <section v-if="settings" class="box config">
    <h3><ShieldCheck/>本机加密历史 · {{view.Days?'保留 '+view.Days+' 天':'未开启'}}</h3>
-   <p>所有主机共用保留期，仅保存已有监控的聚合指标与告警类别、时间和级别。不会连接主机或恢复监控。锁定即停止，尚未提交的最后一分钟可能留空。</p>
+   <p>所有主机共用保留期，仅保存持续监控和管理连接期间的聚合指标与告警类别、时间和级别。不会连接主机或恢复监控。锁定即停止，尚未提交的最后一分钟可能留空。</p>
    <p>使用独立加密库，预算 256 MiB。索引可见时间和记录量。配置备份不含性能历史，恢复配置会关闭并清理历史。</p>
    <div v-if="!action" class="strip">
     <select aria-label="保留天数" v-model="days"><option :value="0">关闭并清除</option><option v-for="d in [1,7,30]" :value="d" :key="d">{{d}} 天{{d===7?' · 推荐':''}}</option></select>
@@ -135,6 +135,7 @@ function locate(at:number){hours.value=1;focus.value=at}
     </div>
     <div class="axis"><span>{{when(view.From)}}</span><span>{{when((view.From+view.To)/2)}}</span><span>{{when(view.To)}}</span></div>
    </section>
+   <p v-if="host?.Managed">管理主机在连接期间每 3 秒采样一次，切换标签或锁定界面时继续。断开后不采样。</p>
    <p>可用率仅反映监控连接，不能代表 VPS 服务 SLA。{{!view.Days?'未开启持久化，仅显示本次解锁后最近约 1 小时。':'没有历史的时段不会补采。'}}</p>
    <div class="lower">
     <section class="box"><h3><Clock3/>断线与观测缺口 · {{gaps.length}}</h3>

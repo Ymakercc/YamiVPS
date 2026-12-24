@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed,ref,onBeforeUnmount,watch} from 'vue'
 import {Bell,BellOff,Activity,History,SlidersHorizontal,Radio,Check,ShieldAlert,Clock3,ChevronLeft,ChevronRight,Info} from '@lucide/vue'
-import {bridge,type Host} from './types'
+import {bridge,type Observed} from './types'
 
 type Rule={Off:boolean,High:number,Low:number,Hold:number,Clear:number,Severe:number,Lower:number,Urgent:number}
 type Incident={ID:string,Host:string,Rule:string,Object:string,Evidence:string,State:string,Action:string,Level:number,Count:number,Seconds:number,First:number,Last:number,Changed:number,Muted:number,Peak:number,Ack:boolean}
-type Panel={Isolated:string[]|null,Revision:string,Status:string,Delivery:string,Rules:Record<string,Rule>,Overrides:string[]|null,Plan:{Services:string[]|null,Containers:string[]|null,SSH:boolean},Enabled:boolean,Notify:boolean,Connection:number,Unknown:string[]|null,Entries:Incident[]|null,Total:number,Active:number,Merged:number}
-const p=defineProps<{hosts:Host[],initial:string}>()
+type Panel={Isolated:string[]|null,Revision:string,Status:string,Delivery:string,Rules:Record<string,Rule>,Overrides:string[]|null,Plan:{Services:string[]|null,Containers:string[]|null,SSH:boolean},Enabled:boolean,Notify:boolean,Fresh?:boolean,Connection:number,Unknown:string[]|null,Entries:Incident[]|null,Total:number,Active:number,Merged:number}
+const p=defineProps<{hosts:Observed[],initial:string}>()
 const emit=defineEmits<{lock:[],history:[id:string,at:number]}>()
 const tabs=['当前告警','事件记录','告警规则','定期探测']
 const modes=[Activity,History,SlidersHorizontal,Radio]
@@ -121,7 +121,7 @@ function notify(){
   </article>
   <div class="empty62" v-if="!data.Total"><Activity/>{{tab===0?'当前没有已触发的告警':'本次解锁后暂无事件记录'}}<small>没有新样本的主机无法判定健康状态。选择单台主机查看采集缺口。</small></div>
   <div class="pages" v-if="data.Total>100"><button :disabled="busy||!page" @click="page--"><ChevronLeft/>上一页</button>{{page+1}} / {{Math.ceil(data.Total/100)}}<button :disabled="busy||(page+1)*100>=data.Total" @click="page++">下一页<ChevronRight/></button></div>
-  <div v-if="scope&&tab===0" class="gaps"><b>未知与未观测</b><p v-if="!data.Connection">暂无新鲜基础样本，请核对连接状态。</p><p v-for="s in data.Unknown" :key="s">{{unknown(s)}}</p><p v-if="data.Connection&&!data.Unknown?.length">已采集的指标暂无缺口。未授权的探测不会运行。</p></div>
+  <div v-if="scope&&tab===0" class="gaps"><b>未知与未观测</b><p v-if="!data.Fresh">暂无新鲜基础样本，请核对连接状态。</p><p v-for="s in data.Unknown" :key="s">{{unknown(s)}}</p><p v-if="data.Fresh&&!data.Unknown?.length">已采集的指标暂无缺口。未授权的探测不会运行。</p></div>
 
  </template>
  <div v-if="tab===2&&draft" class="rules">
@@ -148,6 +148,7 @@ function notify(){
  <div v-if="tab===3" class="schedule">
   <h3><Radio/>按主机授权只读探测</h3>
   <p v-if="!chosen">请先在右上角选择一台已连接的主机。没有授权时，不会发起额外请求。</p>
+  <p v-else-if="chosen.Managed">管理连接已有资源、断线和流量告警。定期探测 SSH 耗时、服务和容器暂时只用于持续监控档案。</p>
   <template v-else>
    <p>{{who}}　·　{{data.Enabled?'已启用':'未启用'}}　{{data.Status}}</p>
    <label class="toggle"><input v-model="ssh" type="checkbox">测量 SSH 响应耗时（含通道建立和认证）</label>

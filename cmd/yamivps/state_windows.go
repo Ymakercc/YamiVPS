@@ -238,12 +238,21 @@ func (b *Backend) lock() {
 	if b.cancelUnlock != nil {
 		b.cancelUnlock()
 	}
+	watched := make([]string, 0, 1+len(b.parked))
+	for s := range b.openSessions() {
+		if s.monitor.seen {
+			watched = append(watched, s.id)
+		}
+	}
 	b.endManaged()
 	b.migration = nil
 	if b.data != nil {
+		for id := range b.tabs {
+			watched = append(watched, id)
+		}
 		b.histLockedAt = b.now().UnixMilli()
 		b.histLocked = map[string]string{}
-		for id := range b.tabs {
+		for _, id := range watched {
 			if stream := b.data.Performance.Streams[id]; stream != "" {
 				b.histLocked[id] = stream
 			}
@@ -350,10 +359,12 @@ func (b *Backend) running() bool {
 			return false
 		}
 	}
-	for _, t := range b.tabs {
-		if last := t.engine.last; !last.IsZero() && now.Sub(last) > 10*time.Second {
-			b.cycle(t, now).gap("基础采样过期")
+	for id, e := range b.monitored() {
+		if last := e.last; !last.IsZero() && now.Sub(last) > 10*time.Second {
+			b.rules(id, e, now).gap("基础采样过期")
 		}
+	}
+	for _, t := range b.tabs {
 		if t.ticket != nil && t.ticket.Expired(now) {
 			t.cancelWork()
 		}
@@ -412,6 +423,9 @@ func (b *Backend) Unlock() error {
 	b.last = b.now()
 	b.helloAt = b.now()
 	b.tabs = make(map[string]*tab)
+	if b.data.Performance.valid() {
+		b.syncSeries() // management profiles saved before they had a history
+	}
 	if e := b.audit("", "解锁", "通过"); e != nil {
 		return e
 	}

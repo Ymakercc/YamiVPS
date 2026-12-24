@@ -47,7 +47,11 @@ const path=require('node:path'),assert=require('node:assert/strict')
  window.go={main:{Backend:{
  Unlock:async()=>{locked=false},Lock:async()=>{locked=true},LockScreen:async()=>{locked=true},Touch(){},
  DesktopState:async()=>({Locked:locked,Hosts:locked||!window.testMonitor?[]:[{ID:'mon',Name:'监控测试机',Group:'开发',Address:'192.0.2.65',Port:22,User:'observer'}],Tabs:{},Trust:{},History:[]}),
- FleetSnapshot:async()=>({Locked:locked,Current:'',At:Date.now(),Rows:[{ID:'mon',Status:'在线',Fresh:true,At:Date.now(),CPU:24,Memory:32,Disk:27,Down:0,Up:0,Alerts:0,Level:0,Occupied:true}]}),
+ FleetSnapshot:async()=>({Locked:locked,Current:'',At:Date.now(),Rows:[{ID:'mon',Status:'在线',Fresh:true,At:Date.now(),CPU:24,Memory:32,Disk:27,Down:0,Up:0,Alerts:0,Level:0,Occupied:true}],
+  Managed:state.Sessions.map(s=>({ID:s.ID,Status:'在线',Fresh:true,At:Date.now(),CPU:12.34,Memory:56,Disk:-1,Down:0,Up:0,Alerts:2,Level:2,Occupied:true}))}),
+ PerformanceHistory:async(id)=>{window.historyID=id;const To=Date.now(),From=To-3600000;return {From,To,Online:3600000,Lost:0,Step:60000,Days:0,Revision:'r',Problem:'',Coverage:100,Availability:100,Peaks:[1,2,3,4,5],PeakTimes:[To,To,To,To,To],
+  Points:Array.from({length:60},(_,i)=>({From:From+i*60000,To:From+i*60000+60000,Mean:[20+i%7,40,50,1,1],Peak:[30+i%9,42,50,1,1]})),Gaps:[],Marks:[],Forecast:null}},
+ AlertPanel:async(id)=>({Revision:'r',Rules:{},Plan:{},Enabled:false,Notify:false,Fresh:true,Connection:0,Entries:id==='mon'?[]:[{ID:'e1',Host:'1',Rule:'disk',Object:'',Evidence:'86.00%',State:'持续中',Action:'触发',Level:2,Count:3,Seconds:120,First:1,Last:Date.now(),Changed:Date.now(),Muted:0}],Total:id==='mon'?0:1}),
  Keys:async()=>[]
  },
  OpsDesk:{
@@ -545,6 +549,24 @@ const path=require('node:path'),assert=require('node:assert/strict')
  await page.locator('.dashboard').waitFor()
  await page.locator('.hostlist button').nth(1).dblclick()
  await btn('断开').waitFor()
+ await page.getByRole('button',{name:'历史分析'}).click()
+ await page.locator('.perf').getByText('管理主机在连接期间每 3 秒采样一次',{exact:false}).waitFor()
+ assert.equal(await page.evaluate(()=>window.historyID),'2')
+ await snap('managed-history')
+ await btn('关闭对话框').click()
+ await page.getByRole('button',{name:'事件中心'}).click()
+ await page.locator('.eventPane').getByText('演示主机',{exact:false}).last().waitFor()
+ await page.getByLabel('告警范围').selectOption('2')
+ await btn('定期探测').click()
+ await page.getByText('暂时只用于持续监控档案',{exact:false}).waitFor()
+ await btn('关闭对话框').click()
+ await btn('首页').click()
+ const card=page.locator('.inventory button').filter({hasText:'第二台主机'})
+ await card.getByText('CPU 12.3%　内存 56.0%　磁盘 —').waitFor()
+ await card.getByText('2 条告警').waitFor()
+ await snap('managed-readings')
+ await page.locator('.hostlist button').nth(1).click()
+ await btn('断开').waitFor()
  await btn('断开').click()
  await btn('确认断开').click()
  await btn('核对并连接').waitFor()
@@ -552,7 +574,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
  await btn('首页').click()
  await page.locator('.inventory button').nth(2).waitFor()
  assert.equal(await page.locator('.inventory button').count(),3)
- await page.locator('.inventory button').filter({hasText:'监控测试机'}).getByText(/CPU 24%/).waitFor()
+ await page.locator('.inventory button').filter({hasText:'监控测试机'}).getByText(/CPU 24\.0%/).waitFor()
  await page.locator('.tabs').getByRole('button',{name:'持续监控'}).click()
  await page.locator('.fleet h1').filter({hasText:'持续监控'}).waitFor()
  await checkShell()

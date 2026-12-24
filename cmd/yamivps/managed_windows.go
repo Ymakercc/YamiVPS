@@ -64,6 +64,7 @@ func validManaged(records []managedRecord) bool {
 }
 
 type managedSession struct {
+	monitor              hostMonitor
 	relaxed              bool // balanced rules, fixed for this session's lifetime
 	recovering           bool // the transport dropped and is being restored
 	lost, slow           int  // terminals ended by a drop, consecutive slow reads
@@ -97,6 +98,7 @@ func (b *Backend) endManaged() {
 }
 func (b *Backend) endFront() {
 	if s := b.managed; s != nil {
+		b.endMonitor(s)
 		s.ops.clear()
 		s.dropAdmin()
 		s.shell.shutdown()
@@ -168,6 +170,7 @@ type Management struct {
 	approveAdmin func(context.Context, ManagedProfile) bool
 	sudoPassword func(context.Context, ManagedProfile) ([]byte, error)
 	b            *Backend
+	collect      func(*managedSession, *ssh.Client) // feeds history and alerts
 	front        func() bool
 	confirm      func(context.Context, ManagedProfile, string, bool) bool
 	loginHooks
@@ -275,7 +278,13 @@ func (m *Management) Save(p ManagedProfile) (string, error) {
 	} else {
 		b.data.Managed = append(b.data.Managed, h)
 	}
-	return p.ID, b.audit(p.ID, "管理档案", "仅保存配置")
+	if i < 0 {
+		b.syncSeries()
+	}
+	if e = b.audit(p.ID, "管理档案", "仅保存配置"); e == nil && i < 0 && b.data.Performance.Days > 0 {
+		b.startHistory() // also retains the new series
+	}
+	return p.ID, e
 }
 func (m *Management) Remove(id string) error {
 	b := m.b
@@ -306,12 +315,23 @@ func (m *Management) Remove(id string) error {
 		}
 	}
 	b.data.Managed = slices.Delete(b.data.Managed, i, i+1)
-	return b.audit(id, "移除管理档案", "已移除")
+	b.forgetSeries(id)
+	b.forgetAlerts(id)
+	if e := b.audit(id, "移除管理档案", "已移除"); e != nil {
+		return e
+	}
+	if b.data.Performance.File != "" {
+		b.startHistory()
+	}
+	return nil
 }
 func (m *Management) Disconnect() {
 	b := m.b
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for s := range b.openSessions() {
+		s.monitor.byUser = true
+	}
 	b.endManaged()
 }
 func (m *Management) Connect(id string, allowRoot bool) error {

@@ -19,7 +19,7 @@ type AlertPanel struct {
 	Rules                      Rules
 	Overrides                  []string
 	Plan                       WatchPlan
-	Enabled, Notify            bool
+	Enabled, Notify, Fresh     bool
 	Connection                 uint64
 	Unknown                    []string
 	Entries                    []Incident
@@ -27,8 +27,7 @@ type AlertPanel struct {
 }
 
 func (b *Backend) cycle(t *tab, now time.Time) *cycle {
-	t.engine.host = t.ID
-	return &cycle{engine: &t.engine, cfg: b.data.Alerts, now: now}
+	return b.rules(t.ID, &t.engine, now)
 }
 func (b *Backend) commit(c *cycle) {
 	for _, tr := range c.changes {
@@ -57,9 +56,9 @@ func (b *Backend) forgetAlerts(id string) {
 	b.alerts.recent = slices.DeleteFunc(b.alerts.recent, func(i Incident) bool { return i.Host == id })
 	b.alerts.revision = ""
 }
-func (t *tab) alertLevel() (int, int) {
+func (e *engine) alertLevel() (int, int) {
 	count, level := 0, 0
-	for _, s := range t.engine.tracks {
+	for _, s := range e.tracks {
 		if i := s.active; i != nil {
 			count++
 			level = max(level, i.Level)
@@ -69,8 +68,8 @@ func (t *tab) alertLevel() (int, int) {
 }
 func (b *Backend) alertCount() int {
 	n := 0
-	for _, t := range b.tabs {
-		v, _ := t.alertLevel()
+	for _, e := range b.monitored() {
+		v, _ := e.alertLevel()
 		n += v
 	}
 	for _, i := range b.alerts.recent {
@@ -86,7 +85,7 @@ func (b *Backend) AlertPanel(id string, page int, history bool) (AlertPanel, err
 	if !b.alive() {
 		return AlertPanel{}, locked
 	}
-	if page < 0 || page > 6 || id != "" && b.index(id) < 0 {
+	if page < 0 || page > 6 || id != "" && !b.known(id) {
 		return AlertPanel{}, stale
 	}
 	if b.alerts.revision == "" {
@@ -105,28 +104,36 @@ func (b *Backend) AlertPanel(id string, page int, history bool) (AlertPanel, err
 			p.Isolated = append(p.Isolated, h.ID)
 		}
 	}
+	for _, h := range b.data.Managed {
+		if b.isolated[h.ID] {
+			p.Isolated = append(p.Isolated, h.ID)
+		}
+	}
 	var entries []Incident
 	if id != "" {
 		p.Plan = cfg.Choices[id].clone()
 	}
-	for host, t := range b.tabs {
+	for host, e := range b.monitored() {
 		if id != "" && id != host {
 			continue
 		}
+		fresh, connection := b.freshness(host)
 		if id == host {
-			p.Enabled = t.watching
-			p.Status = t.checkStatus
-			if t.fresh(b.now()) {
-				p.Connection = t.connection
+			p.Fresh = fresh
+			if fresh {
+				p.Connection = connection
+			}
+			if t := b.tabs[host]; t != nil {
+				p.Enabled, p.Status = t.watching, t.checkStatus
 			}
 		}
-		for k, s := range t.engine.tracks {
+		for k, s := range e.tracks {
 			if id == host && s.unknown != "" {
 				p.Unknown = append(p.Unknown, k.rule+"|"+k.object+"|"+s.unknown)
 			}
 			if s.active != nil && !history {
 				v := *s.active
-				if v.Rule != "link" && !t.fresh(b.now()) {
+				if v.Rule != "link" && !fresh {
 					v.State = "待复核"
 				}
 				entries = append(entries, v)
@@ -166,8 +173,8 @@ func (b *Backend) AlertAction(host, id, action string, stamp int64) error {
 		return locked
 	}
 	now := b.now()
-	if t := b.tabs[host]; t != nil {
-		for _, s := range t.engine.tracks {
+	if e := b.engineOf(host); e != nil {
+		for _, s := range e.tracks {
 			i := s.active
 			if i == nil || i.ID != id || i.Changed != stamp {
 				continue
@@ -187,7 +194,7 @@ func (b *Backend) AlertAction(host, id, action string, stamp int64) error {
 			default:
 				return denied
 			}
-			c := b.cycle(t, now)
+			c := b.rules(host, e, now)
 			c.record(i, action)
 			b.commit(c)
 			return nil
@@ -224,7 +231,7 @@ func (b *Backend) SaveRule(id, key, revision string, r Rule, inherit bool) error
 	if !b.alive() {
 		return locked
 	}
-	if revision == "" || revision != b.alerts.revision || id != "" && b.index(id) < 0 {
+	if revision == "" || revision != b.alerts.revision || id != "" && !b.known(id) {
 		return stale
 	}
 	if !validRule(key, r) || inherit && id == "" {
@@ -257,12 +264,17 @@ func (b *Backend) SaveRule(id, key, revision string, r Rule, inherit bool) error
 	if e := b.saveAlerts(cfg); e != nil {
 		return e
 	}
-	for host, t := range b.tabs {
+	for host, e := range b.monitored() {
 		if old.rule(host, key) == cfg.rule(host, key) {
 			continue
 		}
-		c := b.cycle(t, b.now())
+		c := b.rules(host, e, b.now())
 		c.closeRule(key, "规则已更改")
+		t := b.tabs[host]
+		if t == nil {
+			b.commit(c)
+			continue
+		}
 		if key == "ssh" {
 			t.cancelProbe()
 		}
@@ -339,9 +351,10 @@ func (b *Backend) deliver(i Incident) {
 		b.mu.Lock()
 		valid := ctx != nil && ctx.Err() == nil && b.ctx == ctx && b.running() && b.data.Alerts.Notify && rev == b.alerts.revision
 		if valid && i.Action != "恢复" && i.Rule != "oom" {
-			valid = false
-			if t := b.tabs[i.Host]; t != nil {
-				s := t.engine.tracks[alarmKey{i.Rule, i.Object}]
+			// A management connection that cannot reconnect is gone by now.
+			valid = i.Rule == "link" && b.index(i.Host) < 0 && !b.managedOpen(i.Host)
+			if e := b.engineOf(i.Host); e != nil {
+				s := e.tracks[alarmKey{i.Rule, i.Object}]
 				valid = s != nil && s.active != nil && s.active.ID == i.ID && s.active.Changed == i.Changed && !s.active.Ack && s.active.Muted <= b.now().UnixMilli()
 			}
 		}

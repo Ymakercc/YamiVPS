@@ -27,7 +27,31 @@ type Fleet struct {
 	Locked     bool
 	Current    string
 	At         int64
-	Rows       []FleetRow
+	Rows       []FleetRow // monitoring profiles
+	Managed    []FleetRow // open management connections
+}
+
+func (r *FleetRow) read(a Sample, now int64, online bool) {
+	r.At = a.At
+	r.Fresh = online && a.At <= now && now-a.At <= 10000
+	if !r.Fresh {
+		return
+	}
+	r.CPU, r.Memory, r.Up, r.Down = a.CPU, a.Memory, a.Up, a.Down
+	r.DiskAt = a.DiskAt
+	if a.DiskAt <= now && now-a.DiskAt <= 65000 {
+		r.Disk = a.Disk
+	}
+	if a.Swap != nil {
+		v := *a.Swap
+		r.Swap = &v
+	}
+}
+func (r *FleetRow) count(facts map[string]int) {
+	if n := facts[r.ID]; n > 0 {
+		r.Alerts += n
+		r.Level = 3
+	}
 }
 
 // No network, signing, activity refresh, authority tokens, raw errors or time series.
@@ -50,7 +74,7 @@ func (b *Backend) FleetSnapshot() Fleet {
 		if b.isolated[h.ID] {
 			r.Status = "身份异常"
 		} else if t := b.tabs[h.ID]; t != nil {
-			r.Alerts, r.Level = t.alertLevel()
+			r.Alerts, r.Level = t.engine.alertLevel()
 			r.Status = t.Status
 			r.Connection = t.connection
 			r.Occupied = true
@@ -65,29 +89,29 @@ func (b *Backend) FleetSnapshot() Fleet {
 			}
 			if n := len(t.Samples); n > 0 {
 				a := t.Samples[n-1]
-				r.At = a.At
-				r.Fresh = t.Status == "在线" && a.At <= f.At && f.At-a.At <= 10000
-				if r.Fresh {
-					r.CPU, r.Memory, r.Up, r.Down = a.CPU, a.Memory, a.Up, a.Down
-					r.DiskAt = a.DiskAt
-					if a.DiskAt <= f.At && f.At-a.DiskAt <= 65000 {
-						r.Disk = a.Disk
-					}
-					if a.Swap != nil {
-						v := *a.Swap
-						r.Swap = &v
-					}
-				}
+				r.read(a, f.At, t.Status == "在线")
 			}
 			if t.Status == "在线" && !r.Fresh {
 				r.Status = "数据过期"
 			}
 		}
-		if n := facts[h.ID]; n > 0 {
-			r.Alerts += n
-			r.Level = 3
-		}
+		r.count(facts)
 		f.Rows = append(f.Rows, r)
+	}
+	for s := range b.openSessions() {
+		if s.client == nil && !s.recovering {
+			continue
+		}
+		r := FleetRow{ID: s.id, Status: "在线", Connection: s.monitor.connection, Extended: true, Occupied: true, CPU: -1, Memory: -1, Disk: -1, Up: -1, Down: -1}
+		if s.recovering {
+			r.Status = "重连中"
+		}
+		r.Alerts, r.Level = s.monitor.engine.alertLevel()
+		if s.monitor.last != nil {
+			r.read(*s.monitor.last, f.At, s.client != nil)
+		}
+		r.count(facts)
+		f.Managed = append(f.Managed, r)
 	}
 	return f
 }
