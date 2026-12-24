@@ -13,7 +13,7 @@ interface API{
  Focus(id:string,token:string,view:string,key:string,revision:number):Promise<string>
  Open(id:string,token:string,view:string,parent:string,cols:number,rows:number):Promise<string>
  Close(id:string,token:string,key:string):Promise<void>
- Read(id:string,token:string,view:string,key:string):Promise<Frame>
+ Next(id:string,token:string,view:string,key:string):Promise<Frame>
  Send(id:string,token:string,view:string,key:string,focus:string,seq:number,text:string,paste:boolean):Promise<void>
  Resize(id:string,token:string,view:string,key:string,seq:number,cols:number,rows:number):Promise<void>
 }
@@ -71,6 +71,7 @@ async function page(){
   if(props.relaxed&&!panes.value.length)await restore(v)
   if(!alive||revision!==n||!shown())return
   view.value=v
+  resume()
   await nextTick()
   for(const p of panes.value)resize(p)
  }catch{
@@ -161,12 +162,18 @@ async function paste(p:Pane,event:ClipboardEvent){
  }catch(e){explain(String(e)+'。未自动重发，请先核对远端状态。')}
  finally{target='';pasting.value=false}
 }
+// One request per terminal is open at a time. The backend answers when there is
+// output, or after a second without any, so an idle terminal costs almost nothing.
 async function poll(p:Pane){
- if(!has(p)||!view.value||!shown()||p.reading)return
- const owner=view.value
+ if(p.reading)return
  p.reading=true
+ try{while(has(p)&&view.value&&shown())await next(p)}
+ finally{p.reading=false}
+}
+async function next(p:Pane){
+ const owner=view.value,asked=performance.now()
  try{
-  const r=await api().Read(id,props.token,owner,p.key)
+  const r=await api().Next(id,props.token,owner,p.key)
   if(!has(p))return
   if(r.End){
    drop(p,'终端 '+p.num+(r.Failed?' 连接异常结束。':' 已退出。')+'远端任务可能继续运行。',true)
@@ -177,10 +184,10 @@ async function poll(p:Pane){
    if(r.Sequence!==p.received+1){if(props.relaxed)detach('终端内容不连续，正在重新读取。');else drop(p,'输出序号异常，已关闭此终端。');return}
    p.received=r.Sequence
    await new Promise<void>(done=>p.term.write(Uint8Array.from(atob(r.Data),x=>x.charCodeAt(0)),done))
-  }
+  }else if(performance.now()-asked<20)await new Promise(r=>setTimeout(r,20)) // never spin
  }catch{if(view.value===owner&&has(p)&&props.relaxed)detach('终端页面已更新，正在重新读取。');else if(view.value===owner&&has(p))drop(p,'无法读取此终端，已停止输入。远端任务可能继续运行。')}
- finally{p.reading=false}
 }
+const resume=()=>panes.value.forEach(p=>void poll(p))
 async function resize(p:Pane){
  if(!has(p)||!shown()||!view.value||!p.root?.clientWidth)return
  if(p.sizing){p.resizeAgain=true;return}
@@ -246,6 +253,7 @@ async function open(){
   const p=build(key,first?.num===1?2:1)
   panes.value=[...panes.value,p]
   emit('count',panes.value.length)
+  void poll(p)
   await nextTick()
   opening.value=false
   if(view.value===owner)requestFocus(p)
@@ -265,7 +273,7 @@ onMounted(()=>{
  window.addEventListener('blur',windowBlur)
  window.addEventListener('focus',refocus)
  document.addEventListener('visibilitychange',page)
- timer=window.setInterval(()=>panes.value.forEach(p=>void poll(p)),50)
+ timer=window.setInterval(resume,500) // only restarts a reader that stopped
 })
 onBeforeUnmount(()=>{
  release();alive=false;clearInterval(timer)

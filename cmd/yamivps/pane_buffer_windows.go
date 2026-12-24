@@ -22,12 +22,26 @@ type paneBuffer struct {
 	next          int // first byte the page has not read
 	visible       bool
 	closed, dropt bool
+	news          chan struct{} // closed when a waiting page should look again
 }
 
 func newPaneBuffer() *paneBuffer {
-	b := &paneBuffer{visible: true}
+	b := &paneBuffer{visible: true, news: make(chan struct{})}
 	b.wake = sync.NewCond(&b.mu)
 	return b
+}
+
+// announce ends every wait. The caller holds b.mu.
+func (b *paneBuffer) announce() {
+	close(b.news)
+	b.news = make(chan struct{})
+}
+
+// pending reports the unread size and what to wait for when there is none.
+func (b *paneBuffer) pending() (int, <-chan struct{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.data) - b.next, b.news
 }
 func (b *paneBuffer) Write(p []byte) (int, error) {
 	n := 0
@@ -43,6 +57,7 @@ func (b *paneBuffer) Write(p []byte) (int, error) {
 		size := min(len(p), paneChunk)
 		b.data = append(b.data, p[:size]...)
 		p, n = p[size:], n+size
+		b.announce() // before this writer can block on a page that is waiting
 		// Trim in larger steps so that a busy terminal is not copied each time.
 		if len(b.data) > paneKeep+paneUnread {
 			cut := len(b.data) - paneKeep
@@ -77,6 +92,7 @@ func (b *paneBuffer) show(visible bool) {
 	defer b.mu.Unlock()
 	b.visible = visible
 	b.wake.Broadcast()
+	b.announce()
 }
 
 // rewind replays what is still kept, for a page that was rebuilt.
@@ -92,4 +108,5 @@ func (b *paneBuffer) close() {
 	clear(b.data)
 	b.data, b.next = nil, 0
 	b.wake.Broadcast()
+	b.announce()
 }

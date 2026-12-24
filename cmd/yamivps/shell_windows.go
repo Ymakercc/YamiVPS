@@ -431,6 +431,45 @@ func (d *ShellDesk) Close(id, token, key string) {
 		s.shell.remove(key)
 	}
 }
+
+const (
+	frameWait   = time.Second          // an idle terminal is asked about once a second
+	frameGather = 4 * time.Millisecond // output that arrives together is shown together
+)
+
+// Next waits for output instead of being asked every few milliseconds. It holds
+// no workspace lock while it waits. Hiding, locking, switching and closing end
+// the wait, and Read then checks the session, page and terminal again before it
+// hands out anything.
+func (d *ShellDesk) Next(id, token, view, key string) (ShellFrame, error) {
+	d.b.mu.Lock()
+	s := d.current(id, token)
+	if s == nil || view == "" || s.shell.view != view || s.shell.panes[key] == nil {
+		d.b.mu.Unlock()
+		return ShellFrame{}, shellEnded
+	}
+	p := s.shell.panes[key]
+	size, news := p.output.pending()
+	d.b.mu.Unlock()
+	if size == 0 {
+		limit := time.NewTimer(frameWait)
+		defer limit.Stop()
+		select {
+		case <-news:
+		case <-p.done:
+		case <-p.stop:
+		case <-limit.C:
+		}
+		size, _ = p.output.pending()
+	}
+	if size > 0 && size < paneChunk && !p.exited() {
+		select {
+		case <-time.After(frameGather):
+		case <-p.stop:
+		}
+	}
+	return d.Read(id, token, view, key)
+}
 func (d *ShellDesk) Read(id, token, view, key string) (ShellFrame, error) {
 	d.b.mu.Lock()
 	defer d.b.mu.Unlock()

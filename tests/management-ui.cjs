@@ -95,7 +95,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
   shell.log.push([k,text,seq])
  },
  Resize:async(_,t,v,k,seq,x,y)=>{requirePane(t,v,k);shell.layout.push([x,y])},
- Read:async(_,t,v,k)=>{requirePane(t,v,k);const Data=shell.output[k];delete shell.output[k];return {Data,Sequence:1}},
+ Next:async(_,t,v,k)=>{requirePane(t,v,k);if(!shell.output[k])await new Promise(r=>setTimeout(r,30));requirePane(t,v,k);const Data=shell.output[k];delete shell.output[k];return {Data,Sequence:1}},
  Close:async()=>{shell.closed++}
  },FileDesk:{
  Propose:async(id,t,r)=>{

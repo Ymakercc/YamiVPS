@@ -60,7 +60,7 @@ const path=require('node:path'),assert=require('node:assert/strict')
    Attach:async(i,k,v)=>{need(k);if(v!==t.view)throw Error('view');log('attach');if(!t.pane)return [];t.pane.at=0;return [{Key:'pty1',Name:'终端 1',Sent:t.pane.sent,Received:t.pane.received,Layout:t.pane.layout}]},
    Focus:async(i,k,v,key,n)=>{need(k);if(key)t.focus='f'+n;else t.focus='';return t.focus},
    Open:async(i,k,v)=>{need(k);log('open');t.pane={out:['$ kept output\r\n'],at:0,sent:0,received:0,layout:0};return 'pty1'},
-   Read:async(i,k,v,key)=>{need(k);if(v!==t.view)throw Error('view');const p=t.pane;if(p.at>=p.out.length)return {Data:'',Sequence:0};return {Data:btoa(p.out[p.at++]),Sequence:++p.received}},
+   Next:async(i,k,v,key)=>{need(k);if(t.pane.at>=t.pane.out.length)await new Promise(r=>setTimeout(r,30));need(k);if(v!==t.view)throw Error('view');const p=t.pane;if(p.at>=p.out.length)return {Data:'',Sequence:0};return {Data:btoa(p.out[p.at++]),Sequence:++p.received}},
    Send:async(i,k,v,key,f,seq,text,paste)=>{need(k);if(f!==t.focus||seq!==t.pane.sent+1)throw Error('focus');t.pane.sent=seq;log('send',JSON.stringify(text),paste);if(paste&&text.includes('\n'))log('native-paste')},
    Resize:async(i,k,v,key,seq)=>{need(k);if(seq<=t.pane.layout)throw Error('layout');t.pane.layout=seq},
    Close:async()=>{log('close');t.pane=null}
