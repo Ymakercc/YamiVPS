@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"slices"
@@ -24,10 +25,11 @@ var opProgram string
 var opCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(opProgram, "'", "'\"'\"'") + "' \"$SSH_CONNECTION\""
 
 type OpsDesk struct {
-	b       *Backend
-	front   func() bool
-	confirm func(context.Context, ManagedProfile, OpReview) bool
-	run     func(context.Context, *ssh.Client, opWire) (opReply, error)
+	b        *Backend
+	front    func() bool
+	confirm  func(context.Context, ManagedProfile, OpReview) bool
+	password func(context.Context, ManagedProfile) ([]byte, error) // for sudo
+	run      func(context.Context, *ssh.Client, opWire) (opReply, error)
 }
 type opWire struct {
 	sudo                                                    bool
@@ -145,7 +147,6 @@ func runOperation(ctx context.Context, c *ssh.Client, q opWire) (opReply, error)
 		if q.User != "root" || q.UID != "0" || q.Mode == "inspect" {
 			return reply, stale
 		}
-		program = sudoPrefix + program
 	}
 	payload, e := json.Marshal(q)
 	if e != nil || len(payload) > 4094 || ctx.Err() != nil {
@@ -155,9 +156,13 @@ func runOperation(ctx context.Context, c *ssh.Client, q opWire) (opReply, error)
 	defer hard.Stop()
 	out := &limited{n: 1 << 20}
 	defer func() { clear(out.buf.Bytes()) }()
-	input := bytes.NewReader(append(payload, '\n'))
+	var answer io.Writer = out
+	var input io.Reader = bytes.NewReader(append(payload, '\n'))
+	if q.sudo {
+		program, input, answer = elevated(ctx, program, input, answer)
+	}
 	if q.Mode == "commit" {
-		e = runApproved(ctx, c, program, input, out)
+		e = runApproved(ctx, c, program, input, answer)
 		if e == stale {
 			return opReply{}, opExpired
 		}
@@ -178,7 +183,7 @@ func runOperation(ctx context.Context, c *ssh.Client, q opWire) (opReply, error)
 	stop := onCancel(ctx, c, func() { ch.Close() })
 	defer stop()
 	ch.Stdin = input
-	ch.Stdout = out
+	ch.Stdout = answer
 	if ctx.Err() != nil {
 		return reply, stale
 	}
@@ -731,7 +736,7 @@ func (d *OpsDesk) Elevate(id, token, key, action string) (OpElevated, error) {
 		return out, opAccess
 	}
 	s.ops.plan = nil
-	e := b.openAdmin(s, id, token, d.front, func(context.Context) bool { return true }, "以管理员身份"+opLabels[action]+" "+row.Name)
+	e := b.openAdmin(s, id, token, d.front, d.password, func(context.Context) bool { return true }, "以管理员身份"+opLabels[action]+" "+row.Name)
 	if e != nil {
 		return out, e
 	}

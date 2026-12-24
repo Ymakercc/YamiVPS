@@ -230,6 +230,47 @@ func TestToolTicket(t *testing.T) {
 	}
 }
 
+// A direct root login uses the same pages without sudo, and is verified every
+// time also in balanced mode.
+func TestToolRootLogin(t *testing.T) {
+	m, _, id := mockManaged(t, "desk", "root", "agent")
+	b := m.b
+	b.mu.Lock()
+	b.data.Settings.Mode, b.data.Settings.Idle = modeBalanced, 60
+	b.mu.Unlock()
+	check(t, m.Connect(id, true))
+	t.Cleanup(m.Disconnect)
+	st, e := m.Status()
+	check(t, e)
+	tok, old, text, hello, calls := st.Token, "listen 80;\n", "listen 8080;\n", 0, 0
+	b.verify = func(context.Context) bool { hello++; return true }
+	d := FileDesk{b: b, front: func() bool { return true }, watch: mockRecoveryFocus,
+		confirm: func(_ context.Context, h ManagedProfile, v FileReview, _ string) bool {
+			return h.User == "root" && !v.sudo
+		},
+		run: func(_ context.Context, _ *ssh.Client, q fileWire, raw []byte) (fileReply, error) {
+			if q.sudo || q.User != "root" || q.UID != "0" || !q.asRoot() {
+				t.Error("identity", q.Op, q.User, q.UID, q.sudo)
+			}
+			if q.Commit {
+				calls++
+				return fileReply{Parent: q.Parent, Hash: q.Hash, Size: q.Size, Version: digest([]byte("new"))}, nil
+			}
+			return fileReply{Parent: digest(nil), Version: digest([]byte("v")), Hash: digest([]byte(old)), Size: len(old), Body: []byte(old)}, nil
+		}}
+	for n := 1; n <= 2; n++ {
+		v, e := d.Site(id, tok, SiteDraft{Op: "siteEdit", Path: sitePath, Version: digest([]byte("v")), Text: text})
+		check(t, e)
+		if b.managed.filePlan.until.After(b.managed.until) {
+			t.Fatal("outlives the session")
+		}
+		check(t, d.Apply(id, tok, v.Ticket))
+		if calls != n || hello != n {
+			t.Fatal("verification", calls, hello)
+		}
+	}
+}
+
 func TestToolReply(t *testing.T) {
 	q := fileWire{Op: "siteEdit", Attempt: randomID()}
 	raw := fmt.Sprintf(`{"Attempt":"%s","Error":"siteTest","Message":"unknown directive in /etc/x:3\u202e","Partial":false,"NotCommitted":false}`, q.Attempt)

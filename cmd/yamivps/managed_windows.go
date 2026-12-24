@@ -166,6 +166,7 @@ func (b *Backend) managedIndex(id string) int {
 
 type Management struct {
 	approveAdmin func(context.Context, ManagedProfile) bool
+	sudoPassword func(context.Context, ManagedProfile) ([]byte, error)
 	b            *Backend
 	front        func() bool
 	confirm      func(context.Context, ManagedProfile, string, bool) bool

@@ -52,6 +52,8 @@ jobs:
           sudo systemctl stop nginx
           sudo python3 -E -s -B tests/nginx_sites.py
           sudo python3 -E -s -B tests/compose_projects.py
+          # Creates and removes one made-up account and one sudo rule.
+          sudo python3 -E -s -B tests/sudo_input.py
       - name: npm advisories
         if: ${{ !cancelled() }}
         run: npm audit --prefix frontend --package-lock-only

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import {RefreshCw, ShieldCheck, Plus, X, ArrowRight} from '@lucide/vue'
-const props=defineProps<{id:string,token:string,principal:string}>()
+const props=defineProps<{id:string,token:string,principal:string,admin?:boolean}>()
 const api=()=>(window as any).go.main.FileDesk
 const target=()=>[props.id,props.token]
 const modes=[['deployOne','新建容器'],['deployStack','Compose 部署'],['deployPull','镜像'],['deployVolume','数据卷']]
@@ -102,7 +102,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);window.removeEventListen
 </script>
 <template>
 <section class="deploy">
- <header><div><h2>Docker 部署</h2><small>{{principal}}　·　sudo</small></div><button :disabled="!!busy||!!review" @click="load"><RefreshCw/>刷新资源</button></header>
+ <header><div><h2>Docker 部署</h2><small>{{principal}}{{admin?'　·　sudo':''}}</small></div><button :disabled="!!busy||!!review" @click="load"><RefreshCw/>刷新资源</button></header>
  <div class="modes"><button v-for="[key,title] in modes" :key="key" :aria-pressed="mode===key" :disabled="!!busy||!!review" @click="switchTo(key)">{{title}}<small v-if="!['deployOne','deployStack'].includes(key)"> {{key==='deployPull'?images.length:volumes.length}}</small></button></div>
  <p role="status" v-if="busy||notice" class="good">{{busy||notice}}</p>
  <p role="alert" v-if="error">{{error}} {{!ready?'请先刷新资源再继续。':''}}</p>

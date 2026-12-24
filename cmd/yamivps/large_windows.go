@@ -187,7 +187,6 @@ func streamFile(ctx context.Context, c *ssh.Client, q fileWire, local string, so
 		if q.User != "root" || q.UID != "0" {
 			return reply, stale
 		}
-		program = sudoPrefix + program
 	}
 	q.Deliver = q.Op == "download"
 	q.Commit = !q.Deliver
@@ -195,7 +194,7 @@ func streamFile(ctx context.Context, c *ssh.Client, q fileWire, local string, so
 	if e != nil || len(hdr) > 16000 {
 		return reply, stale
 	}
-	header := bytes.NewReader(append(hdr, '\n'))
+	var header io.Reader = bytes.NewReader(append(hdr, '\n'))
 	if q.Deliver {
 		if q.Offset != 0 || source != nil {
 			return reply, stale
@@ -204,6 +203,9 @@ func streamFile(ctx context.Context, c *ssh.Client, q fileWire, local string, so
 		err := receiveLarge(gate.receipt, local, q, func(child context.Context, w io.Writer) error {
 			ack, end := withDispatch(child, deadline, func() bool { return dispatchValid(ctx) })
 			defer end()
+			if q.sudo {
+				program, header, w = elevated(ctx, program, header, w)
+			}
 			return runApproved(ack, c, program, header, w)
 		}, notify)
 		if err != nil {
@@ -219,7 +221,12 @@ func streamFile(ctx context.Context, c *ssh.Client, q fileWire, local string, so
 	}
 	data := &counted{r: io.LimitReader(source, int64(q.Size-q.Offset)), n: q.Offset, notify: notify}
 	output := &limited{n: 2048}
-	e = runApproved(ctx, c, program, io.MultiReader(header, data), output)
+	input := io.MultiReader(header, data)
+	var answer io.Writer = output
+	if q.sudo {
+		program, input, answer = elevated(ctx, program, input, answer)
+	}
+	e = runApproved(ctx, c, program, input, answer)
 	if e == stale {
 		return reply, stale
 	}

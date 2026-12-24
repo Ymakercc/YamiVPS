@@ -127,7 +127,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	if q.Stream && (q.Commit || q.Deliver || remoteBuild == "1" || remotePreviewActive()) || (recoveryOp(q.Op) || pairOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || len(raw) > 0 || q.Deliver || q.Op == "bin" && q.Commit) {
 		return r, remoteRestricted
 	}
-	if (siteOp(q.Op) || composeOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream) || siteOp(q.Op) && !q.sudo {
+	if (siteOp(q.Op) || composeOp(q.Op)) && (remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream) || siteOp(q.Op) && !q.asRoot() {
 		return r, remoteRestricted
 	}
 	program := q.command()
@@ -135,7 +135,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 		return r, remoteRestricted
 	}
 	if deployOp(q.Op) || q.Deployment != nil {
-		if q.Deployment == nil || !q.sudo || remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream || len(raw) > 0 || q.Commit && !deployWrite(q.Op) || q.Op != q.Deployment.Op || !q.Deployment.valid(q.ServerPort) {
+		if q.Deployment == nil || !q.asRoot() || remoteBuild == "1" || remotePreviewActive() || q.Deliver || q.Stream || len(raw) > 0 || q.Commit && !deployWrite(q.Op) || q.Op != q.Deployment.Op || !q.Deployment.valid(q.ServerPort) {
 			return r, remoteRestricted
 		}
 		program = deployCommand
@@ -144,7 +144,6 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 		if q.User != "root" || q.UID != "0" {
 			return r, stale
 		}
-		program = sudoPrefix + program
 	}
 	hdr, e := json.Marshal(q)
 	if e != nil || len(hdr) > 16000 || len(raw) > transferLimit || ctx.Err() != nil {
@@ -163,8 +162,12 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 	output := &limited{n: limit}
 	defer func() { clear(output.buf.Bytes()) }()
 	input := io.MultiReader(bytes.NewReader(append(hdr, '\n')), bytes.NewReader(raw))
+	var answer io.Writer = output
+	if q.sudo {
+		program, input, answer = elevated(ctx, program, input, answer)
+	}
 	if q.Commit || q.Deliver {
-		e = runApproved(ctx, c, program, input, output)
+		e = runApproved(ctx, c, program, input, answer)
 		if e == stale {
 			return fileReply{}, stale
 		}
@@ -184,7 +187,7 @@ func runFileScript(ctx context.Context, c *ssh.Client, q fileWire, raw []byte) (
 		// must not keep the approval lane occupied indefinitely.
 		stop := onCancel(ctx, c, func() { s.Close() })
 		defer stop()
-		s.Stdout = output
+		s.Stdout = answer
 		s.Stdin = input
 		if ctx.Err() != nil {
 			return r, stale

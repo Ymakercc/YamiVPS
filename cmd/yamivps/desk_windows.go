@@ -517,10 +517,10 @@ func (d *FileDesk) Apply(id, token, ticket string) error {
 		b.busy = false
 		b.mu.Unlock()
 	}()
-	if deployWrite(p.wire.Op) && (!p.wire.sudo || p.wire.Deployment == nil || p.review.New != p.wire.Deployment.summary()) {
+	if deployWrite(p.wire.Op) && (!p.wire.asRoot() || p.wire.Deployment == nil || p.review.New != p.wire.Deployment.summary()) {
 		return deployRejected
 	}
-	if siteWrite(p.wire.Op) && !p.wire.sudo {
+	if siteWrite(p.wire.Op) && !p.wire.asRoot() {
 		return siteRejected
 	}
 	if risk && (remoteBuild == "1" || p.wire.Op == "bin" || p.review.Op != p.wire.Op) {

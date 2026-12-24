@@ -56,7 +56,7 @@ func (m *Management) Read(id, token, view, path string) (ManagedView, error) {
 	s.discardPlan()
 	s.reading = true
 	ctx, done := context.WithTimeout(s.ctx, 12*time.Second)
-	readCtx, cancelRead := context.WithCancel(softContext(ctx, s))
+	readCtx, cancelRead := context.WithCancel(softContext(s.withSudo(ctx), s))
 	defer cancelRead()
 	if view == "files" {
 		s.fileCancel = cancelRead

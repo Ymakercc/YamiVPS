@@ -14,6 +14,8 @@
 - 常见 Docker 容器都可以启停，包括 Compose 网络、目录挂载和未发布端口的容器。服务器网络、特权和 VPN 类容器每次验证。修正管理员模式下所有容器都只能查看的问题。
 - [Nginx 站点](docs/guides/m90-sites.md)可以打开和编辑任何写法的配置，也可以新建、启用、停用和重载。保存后自动运行 `nginx -t`，不通过时恢复原文件并显示出错的行。
 - 新增 [Compose 项目](docs/guides/m90-sites.md)页，可以整体启停项目，编辑 Compose 文件和 `.env`，检查后拉取镜像并更新。不会删除数据卷。
+- 管理员模式支持[需要密码的 sudo](docs/guides/m90.md#需要密码的-sudo)。密码由系统窗口输入，只在授权期间保存在内存中。
+- 直接用 root 登录时也可以管理 Nginx 站点、Compose 项目和部署容器，每次更改都要 Windows Hello。
 - 提速：概览刷新时点击其他页面不再丢失，打开目录和连接已核对的主机时减少与服务器的往返，终端输出到达后立即显示。
 - 新增 [test-preview.cmd](scripts/test-preview.cmd)，在 Windows 上一步完成下载、测试和构建。
 - 使用独立的 Preview-M90 工作区，可从 M8.8 导入主机、指纹、账单和记录。旧工作区不变。

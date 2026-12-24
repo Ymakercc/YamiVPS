@@ -219,3 +219,10 @@ func nativeSecret(ctx context.Context, h ManagedProfile) ([]byte, error) {
 	}
 	return p.value, nil
 }
+func nativeSudoSecret(ctx context.Context, h ManagedProfile) ([]byte, error) {
+	p := credentialPrompt{ctx: ctx, heading: "sudo 密码", body: h.summary() + "\r\n\r\n服务器要求输入此账户的 sudo 密码。只在本次管理员模式的内存中使用，不会保存。退出管理员模式、断开或锁定后清除。", label: "输入该账户的 sudo 密码，最多 256 个 UTF-16 单元。请勿输入 Windows PIN。", entry: true, secret: true, action: "开启管理员模式"}
+	if !p.show() {
+		return nil, errInput
+	}
+	return p.value, nil
+}

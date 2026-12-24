@@ -18,7 +18,7 @@ const volumeHelper = "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b
 
 var deployName = regexp.MustCompile("^[a-z][a-z0-9-]{0,23}$")
 var deployRef = regexp.MustCompile("^(?:[a-z0-9]+(?:[-_][a-z0-9]+)*/)?[a-z0-9]+(?:[-_][a-z0-9]+)*@sha256:[0-9a-f]{64}$")
-var deployRejected = errors.New("请在本机开启 sudo，检查名称、镜像摘要、端口和专用卷。")
+var deployRejected = errors.New("请在本机开启管理员模式或使用 root 登录，并检查名称、镜像摘要、端口和专用卷。")
 var deployUnknown = errors.New("Docker 结果待核对。可能保留了容器或未初始化的卷。请核对状态，勿重复提交或启动残留的辅助容器。")
 
 // Field order matches the canonical JSON hashed by the isolated helper.
@@ -131,7 +131,7 @@ func (d *FileDesk) Deploy(id, token string, r DeployDraft) (DeployView, error) {
 	b := d.b
 	b.mu.Lock()
 	s := d.session(id, token)
-	if s == nil || !r.valid(s.host.Port) || s.admin == nil || s.uid == "0" || s.host.User == "root" || s.reading || b.busy || s.operationContext().Err() != nil {
+	if s == nil || !r.valid(s.host.Port) || !s.asRoot() || s.reading || b.busy || s.operationContext().Err() != nil {
 		b.mu.Unlock()
 		return empty, deployRejected
 	}
@@ -143,7 +143,7 @@ func (d *FileDesk) Deploy(id, token string, r DeployDraft) (DeployView, error) {
 	s.fileCancel = cancel
 	s.reading = true
 	r.Services = append([]DeployService(nil), r.Services...)
-	q := fileWire{Op: r.Op, Deployment: &r, ServerPort: s.host.Port, ID: randomID(), Binding: recoveryBinding(s), sudo: true, User: "root", UID: "0"}
+	q := fileWire{Op: r.Op, Deployment: &r, ServerPort: s.host.Port, ID: randomID(), Binding: recoveryBinding(s), sudo: s.admin != nil, User: "root", UID: "0"}
 	p := &pendingFile{binding: managedBinding(s)}
 	b.mu.Unlock()
 	defer func() { cancel(); b.mu.Lock(); s.fileCancel = nil; s.reading = false; b.mu.Unlock() }()
@@ -168,7 +168,7 @@ func (d *FileDesk) Deploy(id, token string, r DeployDraft) (DeployView, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if d.session(id, token) != s || s.admin == nil || s.fileSerial != serial || ctx.Err() != nil || q.Binding != recoveryBinding(s) || !d.front() || remoteBuild == "1" || remotePreviewActive() {
+	if d.session(id, token) != s || !s.asRoot() || s.fileSerial != serial || ctx.Err() != nil || q.Binding != recoveryBinding(s) || !d.front() || remoteBuild == "1" || remotePreviewActive() {
 		return empty, stale
 	}
 	if r.Op == "deployList" {
@@ -185,7 +185,7 @@ func (d *FileDesk) Deploy(id, token string, r DeployDraft) (DeployView, error) {
 	p.until = s.limitReview(b.now().Add(90 * time.Second))
 	out := DeployView{Summary: r.summary(), Ticket: randomID(), Hash: q.Hash, Until: p.until.UnixMilli()}
 	p.wire = q
-	p.review = FileReview{sudo: true, Verify: true, Confirm: true, Ticket: out.Ticket, Op: q.Op, Path: "Docker Engine", New: out.Summary, Hash: q.Hash, Size: q.Size, Until: out.Until}
+	p.review = FileReview{sudo: q.sudo, Verify: true, Confirm: true, Ticket: out.Ticket, Op: q.Op, Path: "Docker Engine", New: out.Summary, Hash: q.Hash, Size: q.Size, Until: out.Until}
 	s.filePlan = p
 	keep = true
 	return out, nil

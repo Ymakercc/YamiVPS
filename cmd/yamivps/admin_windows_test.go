@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"golang.org/x/crypto/ssh"
+	"strings"
 	"testing"
 	"time"
 )
@@ -270,5 +271,73 @@ func TestAdminFileConfirm(t *testing.T) {
 	}
 	if writes != 1 || confirms != 2 || f.hello.Load() != count {
 		t.Fatal("confirmation binding", writes, confirms)
+	}
+}
+
+// The password goes to sudo only, once per command, and is gone with the grant.
+func TestAdminPassword(t *testing.T) {
+	m, f, id, token := fixtureAdmin(t, "admin")
+	f.secret = "密码 'x"
+	b := m.b
+	asked, value := 0, "wrong"
+	m.sudoPassword = func(_ context.Context, h ManagedProfile) ([]byte, error) {
+		asked++
+		if value == "" {
+			return nil, errInput
+		}
+		return []byte(value), nil
+	}
+	if e := m.SetAdmin(id, token, true); e != badSudo || f.sudoTries.Load() != 1 || asked != 1 {
+		t.Fatal("wrong password", e, f.sudoTries.Load(), asked)
+	}
+	value = ""
+	if e := m.SetAdmin(id, token, true); e != errInput || f.sudoTries.Load() != 1 {
+		t.Fatal("cancelled", e)
+	}
+	value = f.secret
+	check(t, m.SetAdmin(id, token, true))
+	st, e := m.Status()
+	check(t, e)
+	tok := st.Token
+	if !st.Sessions[0].Admin || asked != 3 {
+		t.Fatal("not enabled")
+	}
+	// Reads, listings and changes all pass the fixture's own check of the line.
+	v, e := m.Read(id, tok, "files", "")
+	check(t, e)
+	if v.Files.Path != "/root" {
+		t.Fatal("listing")
+	}
+	d := OpsDesk{b: b, run: runOperation, front: m.front, confirm: func(context.Context, ManagedProfile, OpReview) bool { return true }}
+	op, e := d.List(id, tok, "services")
+	check(t, e)
+	plan, e := d.Review(id, tok, op.Rows[0].Key, "allow")
+	check(t, e)
+	_, e = d.Apply(id, tok, plan.Ticket)
+	check(t, e)
+	op, e = d.List(id, tok, "services")
+	check(t, e)
+	plan, e = d.Review(id, tok, op.Rows[0].Key, "restart")
+	check(t, e)
+	_, e = d.Apply(id, tok, plan.Ticket)
+	check(t, e)
+	if asked != 3 {
+		t.Fatal("asked again")
+	}
+	b.mu.Lock()
+	secret := b.managed.admin.secret
+	saved, _ := json.Marshal(b.data)
+	b.mu.Unlock()
+	line := secret.line
+	if strings.Contains(string(saved), f.secret) {
+		t.Fatal("password reached the workspace")
+	}
+	check(t, m.SetAdmin(id, tok, false))
+	if secret.line != nil || strings.Trim(string(line), "\x00") != "" {
+		t.Fatal("password kept in memory")
+	}
+	// Without a grant only the form that cannot ask is used.
+	if program, _, _ := elevated(context.Background(), "x", nil, nil); program != sudoPrefix+"x" {
+		t.Fatal(program)
 	}
 }

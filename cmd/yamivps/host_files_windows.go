@@ -575,9 +575,6 @@ func sendBatch(ctx context.Context, c *ssh.Client, q fileWire, manifest []byte, 
 		return fileReply{}, stale
 	}
 	program := q.command()
-	if q.sudo {
-		program = sudoPrefix + program
-	}
 	q.Commit = true
 	hdr, e := json.Marshal(q)
 	if e != nil || len(hdr) > 16000 {
@@ -592,7 +589,11 @@ func sendBatch(ctx context.Context, c *ssh.Client, q fileWire, manifest []byte, 
 	}
 	input := io.MultiReader(bytes.NewReader(append(hdr, '\n')), bytes.NewReader(manifest), &counted{r: io.MultiReader(content...), notify: notify})
 	output := &limited{n: 4096}
-	e = runApproved(ctx, c, program, input, output)
+	var answer io.Writer = output
+	if q.sudo {
+		program, input, answer = elevated(ctx, program, input, answer)
+	}
+	e = runApproved(ctx, c, program, input, answer)
 	if e == stale {
 		return fileReply{}, stale
 	}

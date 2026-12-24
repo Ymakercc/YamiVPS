@@ -16,7 +16,6 @@ import (
 var composeProgram string
 var composeCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(programPart(opProgram)+composeProgram, "'", "'\"'\"'") + "' \"$SSH_CONNECTION\""
 
-var composeRejected = errors.New("直接用 root 登录时暂不支持管理 Compose 项目。请用普通账户登录，需要时开启管理员模式。")
 var composeUnknown = errors.New("没有收到完整结果，更新可能仍在服务器上继续。请稍后刷新核对容器，不要重复提交。")
 var composeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,100}$`)
 
@@ -75,7 +74,7 @@ func (d *FileDesk) Compose(id, token string, r ComposeDraft) (ComposeView, error
 		return view, errors.New(numbers["path"])
 	}
 	q := fileWire{Op: r.Op, Path: r.Path, Project: r.Project, Pull: r.Pull}
-	v, review, e := d.toolReview(id, token, q, []byte(r.Text), composeRejected, func(q *fileWire, v fileReply, out *FileReview) error {
+	v, review, e := d.toolReview(id, token, q, []byte(r.Text), func(q *fileWire, v fileReply, out *FileReview) error {
 		if !v.composeReply.valid() {
 			return stale
 		}

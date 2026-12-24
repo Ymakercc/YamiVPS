@@ -17,7 +17,7 @@ import (
 var siteProgram string
 var siteCommand = "/usr/bin/python3 -I -S -B -c '" + strings.ReplaceAll(programPart(hostProgram)+siteProgram, "'", "'\"'\"'") + "'"
 
-var siteRejected = errors.New("请先用普通账户登录并开启管理员模式，再管理 Nginx 站点。直接用 root 登录时暂不支持。")
+var siteRejected = errors.New("请先开启管理员模式，再管理 Nginx 站点。")
 var siteUnknown = errors.New("没有收到完整结果。请刷新站点，核对内容和历史版本，暂时不要重载 Nginx。")
 
 type SiteDraft struct{ Op, Path, Version, Ref, Text string }
@@ -104,7 +104,7 @@ func shownText(s string) string {
 
 // toolReview runs one read or prepares one change of a site or a Compose project.
 // build checks the reply, fills the review and completes the request.
-func (d *FileDesk) toolReview(id, token string, q fileWire, body []byte, refused error, build func(*fileWire, fileReply, *FileReview) error) (fileReply, FileReview, error) {
+func (d *FileDesk) toolReview(id, token string, q fileWire, body []byte, build func(*fileWire, fileReply, *FileReview) error) (fileReply, FileReview, error) {
 	var none fileReply
 	var out FileReview
 	if remoteBuild == "1" || remotePreviewActive() {
@@ -122,9 +122,9 @@ func (d *FileDesk) toolReview(id, token string, q fileWire, body []byte, refused
 		b.mu.Unlock()
 		return none, out, stale
 	}
-	if s.uid == "0" || s.host.User == "root" || siteOp(q.Op) && s.admin == nil {
+	if siteOp(q.Op) && !s.asRoot() {
 		b.mu.Unlock()
-		return none, out, refused
+		return none, out, siteRejected
 	}
 	s.ops.leave()
 	s.shell.hide()
@@ -203,7 +203,7 @@ func (d *FileDesk) Site(id, token string, r SiteDraft) (SiteView, error) {
 		body = []byte(r.Text)
 		q.Hash, q.Size = digest(body), len(body)
 	}
-	v, review, e := d.toolReview(id, token, q, body, siteRejected, func(q *fileWire, v fileReply, out *FileReview) error {
+	v, review, e := d.toolReview(id, token, q, body, func(q *fileWire, v fileReply, out *FileReview) error {
 		if r.Op == "siteList" {
 			return validSites(v)
 		}

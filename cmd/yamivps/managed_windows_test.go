@@ -27,6 +27,8 @@ import (
 // Two independent handshakes, one loopback socket per handshake. This fixture
 // never forwards, runs a shell, looks up a name or contacts the system Agent.
 type managedFixture struct {
+	sudoTries                                               atomic.Int32
+	secret                                                  string      // the sudo password this server asks for
 	patient                                                 bool        // for helpers that take longer than a few seconds
 	swap                                                    atomic.Bool // later connections meet another host key
 	inputRead                                               chan int
@@ -153,16 +155,33 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 				continue
 			}
 			out := ""
+			asked := strings.HasPrefix(q.Text, sudoAsk)
+			if asked {
+				q.Text = sudoPrefix + strings.Replace(strings.TrimPrefix(q.Text, sudoAsk), " -c 'import os;os.write(1,b\"YV+\\n\")\n", " -c '", 1)
+			}
 			switch q.Text {
 			case sudoProbe:
-				if f.mode != "admin" {
+				if f.mode != "admin" || asked != (f.secret != "") {
 					req.Reply(false, nil)
 					continue
 				}
 				out = "1\n"
+				if asked {
+					req.Reply(true, nil)
+					f.sudoTries.Add(1)
+					if input, _ := io.ReadAll(session); string(input) != f.secret+"\n" {
+						session.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{1}))
+						session.Close()
+						continue
+					}
+					io.WriteString(session, out)
+					session.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
+					session.Close()
+					continue
+				}
 			case sudoPrefix + deployCommand, sudoPrefix + siteCommand, sudoPrefix + composeCommand, composeCommand, fileCommand, hostCommand, sudoPrefix + hostCommand, opCommand, inspectCommand, sudoPrefix + fileCommand, sudoPrefix + opCommand:
 				privileged := strings.HasPrefix(q.Text, sudoPrefix)
-				if (privileged && f.mode != "admin") || (!privileged && f.mode != "desk") || f.fileRunner == nil {
+				if privileged && asked != (f.secret != "") || (privileged && f.mode != "admin") || (!privileged && f.mode != "desk") || f.fileRunner == nil {
 					req.Reply(false, nil)
 					continue
 				}
@@ -170,6 +189,16 @@ func (f *managedFixture) serve(c net.Conn, host ssh.Signer) {
 					f.beforeExec()
 				}
 				req.Reply(true, nil)
+				if asked {
+					// Like sudo-rs, take everything that has already arrived.
+					line := make([]byte, 8192)
+					time.Sleep(20 * time.Millisecond)
+					n, _ := session.Read(line)
+					if string(line[:n]) != f.secret+"\n" {
+						return
+					}
+					io.WriteString(session, started)
+				}
 				input, err := io.ReadAll(io.LimitReader(session, 20<<20))
 				if f.inputRead != nil {
 					f.inputRead <- len(input)

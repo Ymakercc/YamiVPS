@@ -4,7 +4,7 @@ import {FileCheck2,History,Plus,Power,RefreshCw,RotateCcw,ShieldCheck} from '@lu
 import {desk,size,useChange,type Copy,type Plan} from './change'
 import {domain,fields,readForm,template,writeField} from './siteForm'
 import TextDiff from './TextDiff.vue'
-const props=defineProps<{id:string,token:string,principal:string,relaxed?:boolean}>()
+const props=defineProps<{id:string,token:string,principal:string,admin?:boolean,relaxed?:boolean}>()
 type Row={Path:string,Link:string,Enabled:boolean,Loaded:boolean,Fixed:boolean}
 type View=Plan&{Sites:Row[]|null,Broken:string,Running:boolean,Folder:string,Body:string,Locked:string,Version:string,Copies:Copy[]|null}
 const {args,busy,error,notice,plan,left,run,show,abandon,apply,gone}=useChange<View>(props)
@@ -89,7 +89,7 @@ onMounted(refresh)
 
  <section v-if="plan" class="panel">
   <h3><ShieldCheck/>{{names[plan.Op]}}</h3>
-  <small>{{principal}}　·　sudo → root</small><code v-if="plan.Path">{{plan.Path}}</code>
+  <small>{{principal}}{{admin?'　·　sudo → root':''}}</small><code v-if="plan.Path">{{plan.Path}}</code>
   <TextDiff v-if="['siteEdit','siteUndo','siteNew'].includes(plan.Op)" :old="plan.Old" :next="plan.New"/>
   <p v-if="plan.Op==='siteReload'">先检查整套配置，通过后重载。已有连接不会中断。</p>
   <p v-else>先备份并写入，再检查整套配置，出错时自动恢复。检查只需片刻，如果 Nginx 恰好在这时重启，可能读到未通过检查的内容。重载前网站继续使用当前配置。</p>

@@ -33,7 +33,8 @@ const active=computed(()=>props.online.ID),token=computed(()=>props.token),until
 const unavailable=computed(()=>props.admin?'':props.localOnly?'远程查看期间仅可浏览，请用本机标准版开启管理员模式':!props.hasSudo?'服务器缺少 sudo 或 Python 3':shellCount.value&&!props.relaxed?'请先关闭交互终端':'')
 const area=ref<HTMLElement>(),now=ref(Date.now()),reading=ref(false),error=ref(''),busy=ref(false)
 const chart=ref<Sample[]>([]),sample=computed(()=>chart.value.at(-1))
-const tabs=computed(()=>[['overview','概览'],['shell','终端'],['files','文件目录'],['services','服务状态'],['process','进程'],['docker','Docker'],...(!props.remote&&!props.localOnly&&props.online.User!=='root'?[['compose','Compose 项目']]:[]),['logs','日志'],['network','网络与系统'],['disk','磁盘'],...(props.admin&&!props.remote&&!props.localOnly&&props.online.User!=='root'?[['deploy','Docker 部署'],['config','Nginx 站点']]:[])])
+const asRoot=computed(()=>props.admin||props.online.User==='root')
+const tabs=computed(()=>[['overview','概览'],['shell','终端'],['files','文件目录'],['services','服务状态'],['process','进程'],['docker','Docker'],...(!props.remote&&!props.localOnly?[['compose','Compose 项目']]:[]),['logs','日志'],['network','网络与系统'],['disk','磁盘'],...(asRoot.value&&!props.remote&&!props.localOnly?[['deploy','Docker 部署'],['config','Nginx 站点']]:[])])
 const fields=['CPU','Memory','Disk','Down'] as const
 const labels=['处理器','内存','根分区','下载']
 const pane=ref('overview'),fileDesk=ref<InstanceType<typeof FileDesk>>(),text=ref('')
@@ -143,9 +144,9 @@ onBeforeUnmount(()=>{disposed=true;revision++;clearInterval(timer)})
     <button class="failure-card" @click="visit('services','',true)" :disabled="reading&&!sampling"><ShieldAlert/>异常服务　{{failures===undefined?'点击检查':'上次检查 '+failures+' 项'+(partial?'（部分）':'')}} <ArrowRight/></button>
     <p>{{admin&&remote?'临时只读。可浏览系统目录和服务状态，无法查看文件内容或更改服务器。':admin?'可浏览系统目录。切换主机保留授权，断开或锁定时撤销。':'文件管理操作需要单独授权。'}}{{shellCount?'后台终端已暂停输入。':'未开启终端。'}}{{relaxed&&online.Method==='agent'?'断线后自动重连，终端需重新开启。':'断线后需手动重新连接。'}}</p>
    </template>
-   <DeployDesk v-if="visible&&pane==='deploy'&&admin&&!remote&&!localOnly&&online.User!=='root'" ref="deploy" :id="online.ID" :token="token" :key="token" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
-   <SiteConfig v-if="visible&&pane==='config'&&admin&&!remote&&!localOnly&&online.User!=='root'" ref="config" :id="online.ID" :token="token" :key="token" :relaxed="relaxed" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
-   <ComposeDesk v-if="visible&&pane==='compose'&&!remote&&!localOnly&&online.User!=='root'" ref="compose" :id="online.ID" :token="token" :key="token" :relaxed="relaxed" :admin="admin" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
+   <DeployDesk :admin="admin" v-if="visible&&pane==='deploy'&&asRoot&&!remote&&!localOnly" ref="deploy" :id="online.ID" :token="token" :key="token" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
+   <SiteConfig :admin="admin" v-if="visible&&pane==='config'&&asRoot&&!remote&&!localOnly" ref="config" :id="online.ID" :token="token" :key="token" :relaxed="relaxed" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
+   <ComposeDesk v-if="visible&&pane==='compose'&&!remote&&!localOnly" ref="compose" :id="online.ID" :token="token" :key="token" :relaxed="relaxed" :admin="admin" :principal="online.User+'@'+online.Address+' · '+online.Port"/>
    <FileDesk :principal="online.User+'@'+online.Address+' · '+online.Port" :remote="remote" :admin="admin" v-if="filesVisited" v-show="pane==='files'" :host="online.ID" :token="token" ref="fileDesk" :relaxed="relaxed" :key="String(relaxed&&admin)"/>
    <NetworkDesk v-if="visible&&pane==='network'" ref="network" :key="token" :id="online.ID" :token="token" :port="online.Port" :host="online.User+'@'+online.Address"/>
    <OpsDesk :relaxed="relaxed" :outcome="outcome" :remote="remote" :admin="admin" v-else-if="visible&&(opsKind(pane)||pane==='logs')" :memory="filters" ref="ops" :key="token+pane+source" :id="online.ID" :token="token" :kind="pane==='logs'?source:pane" :logs-only="pane==='logs'" :failed-only="failedOnly" @summary="serviceSummary" @source="read('logs',$event)"/>
