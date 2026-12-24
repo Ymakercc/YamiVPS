@@ -174,6 +174,8 @@ type Backend struct {
 	managed        *managedSession
 	parked         map[string]*managedSession
 	migration      *migrationTicket
+	portable       portableHooks
+	pendingImport  *portableTicket
 	hist           historySession
 	histIO         sync.Mutex
 	histLockedAt   int64
@@ -246,6 +248,7 @@ func (b *Backend) lock() {
 	}
 	b.endManaged()
 	b.migration = nil
+	b.pendingImport = nil
 	if b.data != nil {
 		for id := range b.tabs {
 			watched = append(watched, id)
@@ -317,6 +320,7 @@ func (b *Backend) lockScreen() {
 	b.lockSerial++
 	b.helloAt = time.Time{}
 	b.migration = nil
+	b.pendingImport = nil
 	if b.cancelPrompt != nil {
 		b.cancelPrompt()
 	}

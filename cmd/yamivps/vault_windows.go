@@ -37,8 +37,11 @@ type Event struct {
 	Result string
 }
 type book struct {
-	FileRecords []fileReceipt               `json:",omitempty"`
-	Managed     []managedRecord             `json:",omitempty"`
+	FileRecords []fileReceipt   `json:",omitempty"`
+	Managed     []managedRecord `json:",omitempty"`
+	// Host keys from an imported backup, by profile ID. They are compared on the
+	// first connection and are not trust. M9.0 builds before this ignore the field.
+	Expected    map[string]string           `json:",omitempty"`
 	Performance historyPolicy               `json:",omitempty"`
 	Inspections map[string]inspectionRecord `json:",omitempty"`
 	KeyDates    map[string]int64            `json:",omitempty"`

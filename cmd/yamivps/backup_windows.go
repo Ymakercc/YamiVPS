@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,7 +25,10 @@ import (
 )
 
 // Portable between installations under the same Windows account only.
+// Version 3 adds management profiles. A workspace without them still writes
+// version 1 or 2, which older builds can read.
 type snapshot struct {
+	Managed     []managedCopy         `json:",omitempty"`
 	Bills       map[string]billRecord `json:",omitempty"`
 	GlobalRules Rules
 	HostRules   map[string]Rules
@@ -33,6 +37,10 @@ type snapshot struct {
 	Hosts       []Profile
 	Favorites   []string
 	Shortcuts   []Shortcut
+}
+type managedCopy struct {
+	ManagedProfile
+	HostKey string `json:",omitempty"`
 }
 type BackupInfo struct {
 	Invalid bool
@@ -44,7 +52,7 @@ type envelope struct{ Wrapped, Body []byte }
 var corrupt = errors.New("备份不可用、已损坏或属于其他 Windows 账户。当前档案已保留")
 
 func snapshotOf(d book) snapshot {
-	x := snapshot{GlobalRules: d.Alerts.Global, HostRules: d.Alerts.Hosts, Version: 1, Settings: d.Settings, Favorites: d.Favorites}
+	x := snapshot{GlobalRules: d.Alerts.Global, HostRules: map[string]Rules{}, Version: 1, Settings: d.Settings, Favorites: d.Favorites}
 	if x.Settings == (Preferences{}) {
 		x.Settings = defaults()
 	}
@@ -56,6 +64,21 @@ func snapshotOf(d book) snapshot {
 		keep[p.ID] = true
 		x.Hosts = append(x.Hosts, p)
 	}
+	if len(d.Managed) > 0 {
+		x.Version = 3
+	}
+	for _, h := range d.Managed {
+		c := managedCopy{h.ManagedProfile, h.Pin}
+		if c.HostKey == "" {
+			c.HostKey = d.Expected[h.ID]
+		}
+		x.Managed = append(x.Managed, c)
+	}
+	for id, r := range d.Alerts.Hosts {
+		if keep[id] || x.Version == 3 && slices.ContainsFunc(d.Managed, func(h managedRecord) bool { return h.ID == id }) {
+			x.HostRules[id] = r
+		}
+	}
 	for _, q := range d.Shortcuts {
 		if keep[q.Host] {
 			q.Disabled = true
@@ -64,14 +87,39 @@ func snapshotOf(d book) snapshot {
 	}
 	return x
 }
+func backupOf(d book, bills bool) snapshot {
+	x := snapshotOf(d)
+	if bills && len(d.Bills) > 0 {
+		x.Version = max(x.Version, 2)
+		x.Bills = maps.Clone(d.Bills)
+	}
+	return x
+}
+
+// validVersion accepts only the exact shape each version is written in.
+func (x snapshot) validVersion() bool {
+	switch x.Version {
+	case 1:
+		return x.Bills == nil && x.Managed == nil
+	case 2:
+		return len(x.Bills) > 0 && x.Managed == nil
+	case 3:
+		return len(x.Managed) > 0
+	}
+	return false
+}
+
+// restore replaces the monitoring profiles. Management profiles are merged,
+// so a restore never removes one or changes its trust.
 func (x snapshot) restore(d book) (book, error) {
-	if (x.Version != 1 && x.Version != 2) || x.Version == 1 && x.Bills != nil || x.Version == 2 && len(x.Bills) == 0 || !x.Settings.valid() || len(x.Hosts) > 200 || len(x.Shortcuts) > 100 || len(x.Favorites) > len(queries) {
+	if !x.validVersion() || !x.Settings.valid() || len(x.Hosts) > 200 || len(x.Shortcuts) > 100 || len(x.Favorites) > len(queries) {
 		return book{}, corrupt
 	}
-	d.Alerts = AlertConfig{Global: x.GlobalRules, Hosts: x.HostRules}
-	if !d.Alerts.valid() {
+	if !(AlertConfig{Global: x.GlobalRules, Hosts: x.HostRules}).valid() {
 		return book{}, corrupt
 	}
+	local := d.Alerts.Hosts
+	d.Alerts = AlertConfig{Global: x.GlobalRules, Hosts: map[string]Rules{}}
 	d.Settings = x.Settings
 	// Restored profiles have no trusted pin or registration provenance.
 	d.Inspections, d.KeyDates = nil, nil
@@ -82,17 +130,32 @@ func (x snapshot) restore(d book) (book, error) {
 	managedIDs := map[string]bool{}
 	for _, h := range d.Managed {
 		managedIDs[h.ID] = true
+		if r := local[h.ID]; len(r) > 0 {
+			d.Alerts.Hosts[h.ID] = r
+		}
+	}
+	incomingIDs := map[string]bool{}
+	records := make([]managedRecord, 0, len(x.Managed))
+	for _, h := range x.Managed {
+		incomingIDs[h.ID] = true
+		records = append(records, managedRecord{h.ManagedProfile, h.HostKey})
+	}
+	if !validManaged(records) {
+		return book{}, corrupt
 	}
 	seen := map[string]bool{}
 	for _, p := range x.Hosts {
 		v, e := normalizeStored(p)
-		if e != nil || v != p || !idPattern.MatchString(p.ID) || managedIDs[p.ID] || seen[p.ID] || p.ServiceAccess != "" || p.ContainerAccess != "" {
+		if e != nil || v != p || !idPattern.MatchString(p.ID) || managedIDs[p.ID] || incomingIDs[p.ID] || seen[p.ID] || p.ServiceAccess != "" || p.ContainerAccess != "" {
 			return book{}, corrupt
 		}
 		seen[p.ID] = true
 		d.Hosts = append(d.Hosts, saved{Profile: p})
+		if r := x.HostRules[p.ID]; len(r) > 0 {
+			d.Alerts.Hosts[p.ID] = r
+		}
 	}
-	if x.Version == 2 {
+	if len(x.Bills) > 0 {
 		d.Bills = maps.Clone(x.Bills)
 	} else if len(d.Bills) > 0 {
 		d.Bills = maps.Clone(d.Bills)
@@ -117,7 +180,7 @@ func (x snapshot) restore(d book) (book, error) {
 		return book{}, corrupt
 	}
 	for id := range x.HostRules {
-		if !seen[id] {
+		if !seen[id] && !incomingIDs[id] {
 			return book{}, corrupt
 		}
 	}
@@ -136,7 +199,8 @@ func (x snapshot) restore(d book) (book, error) {
 	}
 	d.Shortcuts = x.Shortcuts
 	d.Favorites = x.Favorites
-	return d, nil
+	var review PortableReview
+	return d, x.mergeManaged(&d, &review)
 }
 func backupDir(dir string) string { return dataFolder(dir, "Backups") }
 func legacyPath(dir, id string) string {
@@ -198,11 +262,7 @@ func (b *Backend) Backups() ([]BackupInfo, error) {
 func writeSnapshot(dir string, d book) (string, error) { return writeBackup(dir, d, false) }
 func writeBackup(dir string, d book, include bool) (string, error) {
 	id := randomID()
-	x := snapshotOf(d)
-	if include && len(d.Bills) > 0 {
-		x.Version = 2
-		x.Bills = maps.Clone(d.Bills)
-	}
+	x := backupOf(d, include)
 	if _, e := x.restore(book{}); e != nil {
 		return "", e
 	}
@@ -421,11 +481,16 @@ func decryptSnapshot(pack envelope, label string, legacy bool) (snapshot, error)
 		d.Alerts = AlertConfig{}
 		x = snapshotOf(d)
 	} else {
-		dec := json.NewDecoder(bytes.NewReader(plain))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&x) != nil || !json.Valid(plain) {
-			return snapshot{}, corrupt
-		}
+		return parseSnapshot(plain)
+	}
+	return x, nil
+}
+func parseSnapshot(plain []byte) (snapshot, error) {
+	var x snapshot
+	dec := json.NewDecoder(bytes.NewReader(plain))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&x) != nil || !json.Valid(plain) {
+		return snapshot{}, corrupt
 	}
 	return x, nil
 }
@@ -454,10 +519,15 @@ type BackupReview struct {
 	Revision          string
 	IncludesBills     bool
 	Current, Incoming int
+	Managed           PortableReview // what the merge of management profiles would do
 }
 
 func (b *Backend) backupReview(id string, x snapshot) (BackupReview, error) {
 	if _, e := x.restore(b.data.book); e != nil {
+		return BackupReview{}, e
+	}
+	d, merged := b.data.book, PortableReview{}
+	if e := x.mergeManaged(&d, &merged); e != nil {
 		return BackupReview{}, e
 	}
 	raw, e := json.Marshal(x)
@@ -465,7 +535,7 @@ func (b *Backend) backupReview(id string, x snapshot) (BackupReview, error) {
 		return BackupReview{}, corrupt
 	}
 	defer clear(raw)
-	return BackupReview{b.billVersion("restore:" + id + ":" + digest(raw)), x.Version == 2, len(b.data.Bills), len(x.Bills)}, nil
+	return BackupReview{b.billVersion("restore:" + id + ":" + digest(raw)), len(x.Bills) > 0, len(b.data.Bills), len(x.Bills), merged}, nil
 }
 func (b *Backend) PreviewRestore(id string) (BackupReview, error) {
 	b.mu.Lock()
@@ -538,7 +608,7 @@ func (b *Backend) restoreReviewed(id, rev string) error {
 	}
 	// A backup never changes how this workspace is protected.
 	d.Settings.Mode, d.Settings.Idle = b.data.Settings.Mode, b.data.Settings.Idle
-	d.Events = append([]Event{{b.now().UnixMilli(), "", "恢复配置", "已清除监控信任和写入名单，管理档案及其隔离状态保留"}}, d.Events...)
+	d.Events = append([]Event{{b.now().UnixMilli(), "", "恢复配置", "已清除监控信任和写入名单，管理档案合并，原有的保持不变"}}, d.Events...)
 	if b.data.save(d) != nil {
 		b.lock()
 		return unavailable

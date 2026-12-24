@@ -192,11 +192,19 @@ func (p *credentialPrompt) show() bool {
 	}
 	return true
 }
+
+// recordedKey marks a first connection whose live key equals the one in an
+// imported backup. The person still confirms it, but does not retype it.
+type recordedKey struct{}
+
 func confirmTarget(ctx context.Context, h ManagedProfile, fp string, first bool) bool {
 	p := credentialPrompt{ctx: ctx, publicTarget: h.Method == "agent" && h.User != "root", heading: "确认管理连接", body: h.summary() + "\r\n\r\nED25519   " + fp,
 		label: "已与本机记录匹配。继续后需要 Windows Hello 验证。", action: "继续验证", entry: first}
 	if first {
 		p.label = "请从服务商控制台等可信来源独立核对，并输入完整 SHA256 指纹。请勿在这里输入密码。"
+	}
+	if ctx.Value(recordedKey{}) != nil {
+		p.label = "与导入的备份记录一致，本机首次连接。请核对后继续，需要 Windows Hello 验证。"
 	}
 	if h.User == "root" {
 		p.heading = "高权限连接 · root"

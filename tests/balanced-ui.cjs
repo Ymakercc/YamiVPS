@@ -36,6 +36,9 @@ const path=require('node:path'),assert=require('node:assert/strict')
    Lock:async()=>{log('lock');t.locked=true;t.held=false;connected=false},
    LockScreen:async()=>{log('screen');t.locked=true;t.held=true;t.serial++;t.rev=0;t.view='';s.Admin=false},
    Touch(){},Keys:async()=>['SHA256:x'],StaleTransfers:async()=>[],Backups:async()=>[],
+   ExportPortable:async()=>{log('export');return 'YamiVPS-20280101.yvx'},CancelPortable:async()=>{log('forget')},
+   PreviewPortable:async()=>({Ticket:'file1',Managed:3,Hosts:1,Bills:1,Same:2,Different:1}),
+   ImportPortable:async k=>{log('import',k);return {Managed:3,Hosts:1,Bills:1}},
    SavePreferences:async p=>{log('save',p.Mode,p.Idle);Object.assign(settings,p)},
    DesktopState:async()=>t.locked?{Locked:true,Held:t.held}:{Locked:false,Settings:{...settings},Hosts:[],Tabs:{},Trust:{},History:[]},
    FleetSnapshot:async()=>({Locked:t.locked,Current:'',Rows:[]})
@@ -258,6 +261,22 @@ const path=require('node:path'),assert=require('node:assert/strict')
  assert.equal(await page.getByRole('radio',{name:/严格/}).isChecked(),true)
  await btn('保存设置').click()
  await page.waitForFunction(()=>window.fixture.calls.includes('save  5'))
+ // Moving to another computer. A preview is shown before anything is added.
+ await page.getByTitle('设置',{exact:true}).click()
+ await btn('备份与恢复').click()
+ await snap('portable')
+ await btn('导出文件').click()
+ await page.getByText(/已导出 YamiVPS-20280101\.yvx/).waitFor()
+ await btn('导入文件').click()
+ await page.getByText(/将新增 3 台管理主机/).waitFor()
+ await page.getByText(/1 台主机的指纹与本机记录不同/).waitFor()
+ await snap('portable-review')
+ await btn('取消').click()
+ await btn('导入文件').click()
+ await btn('确认导入').click()
+ await page.getByText('导入完成',{exact:true}).waitFor()
+ assert.deepEqual((await calls()).filter(c=>/^(export|import|forget)/.test(c)),['export','forget','import file1'])
+ await btn('返回工作区').click()
  // Leaving everything closed is one click on the lock screen.
  await page.getByTitle('锁定工作区').click()
  await btn('断开全部并锁定').click()

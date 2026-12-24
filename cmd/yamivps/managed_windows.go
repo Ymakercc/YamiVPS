@@ -179,6 +179,7 @@ type ManagedItem struct {
 	ManagedProfile
 	Fingerprint string
 	Blocked     bool
+	Imported    bool // a backup recorded its host key, not yet compared
 }
 type ManagedStatus struct {
 	Sessions      []ManagedTab
@@ -199,7 +200,7 @@ func (m *Management) Status() (ManagedStatus, error) {
 		return v, locked
 	}
 	for _, h := range b.data.Managed {
-		v.Hosts = append(v.Hosts, ManagedItem{h.ManagedProfile, fingerprint(h.Pin), b.isolated[h.ID]})
+		v.Hosts = append(v.Hosts, ManagedItem{h.ManagedProfile, fingerprint(h.Pin), b.isolated[h.ID], b.data.Expected[h.ID] != ""})
 	}
 	for _, h := range v.Hosts {
 		s := b.parked[h.ID]
@@ -315,6 +316,7 @@ func (m *Management) Remove(id string) error {
 		}
 	}
 	b.data.Managed = slices.Delete(b.data.Managed, i, i+1)
+	delete(b.data.Expected, id)
 	b.forgetSeries(id)
 	b.forgetAlerts(id)
 	if e := b.audit(id, "移除管理档案", "已移除"); e != nil {
@@ -431,11 +433,24 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 		b.mu.Unlock()
 		return route.ErrHost
 	}
+	matches := false
+	if want := b.data.Expected[id]; h.Pin == "" && want != "" {
+		if want != pin {
+			b.quarantine(saved{Profile: h.target()})
+			_ = b.audit(id, "与备份中的主机指纹不同", "阻断")
+			b.mu.Unlock()
+			return route.ErrHost
+		}
+		matches = true
+	}
 	s.host.Pin = pin // evidence for concurrent probes, not persisted trust
 	b.mu.Unlock()
 	// Full fingerprint comparison is native, never a value copied by the bridge.
 	approval, finish := context.WithTimeout(ctx, 90*time.Second)
 	defer finish()
+	if matches {
+		approval = context.WithValue(approval, recordedKey{}, true)
+	}
 	outcome := "本人已确认"
 	if quick || known {
 		if pin != h.Pin || !m.front() {
@@ -449,7 +464,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 		if !stage("target") {
 			return stale
 		}
-		if !m.confirm(approval, h.ManagedProfile, fingerprint(pin), h.Pin == "") || approval.Err() != nil {
+		if !m.confirm(approval, h.ManagedProfile, fingerprint(pin), h.Pin == "" && !matches) || approval.Err() != nil {
 			return errors.New("主机确认已取消、超时或指纹不符。远程操作请使用临时远程测试版。")
 		}
 		if !stage("hello") {
@@ -517,6 +532,7 @@ func (m *Management) Connect(id string, allowRoot bool) error {
 		return route.ErrHost
 	}
 	b.data.Managed[i].Pin = pin
+	delete(b.data.Expected, id)
 	b.adoptFileRecords(b.data.Managed[i], uid)
 	if e = b.audit(id, "管理登录", "身份已核对"); e != nil {
 		return e

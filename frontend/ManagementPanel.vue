@@ -297,7 +297,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
       <span v-if="session(h.ID)&&freshReadings.has(h.ID)" class="snapshot">{{usage(freshReadings.get(h.ID)!)}}</span>
       <span v-else-if="samples[h.ID]&&session(h.ID)" class="snapshot">上次采样　CPU {{samples[h.ID].CPU.toFixed(1)}}%　内存 {{samples[h.ID].Memory.toFixed(1)}}%</span>
       <small v-else-if="quick(h)&&!session(h.ID)" class="quick">{{h.Method==='agent'?'SSH Agent':'输入密码'}}　·　单击连接</small>
-      <small v-else>{{h.Method==='agent'?'SSH Agent':'单次密码'}}　·　{{h.Fingerprint?'指纹已核验':'首次连接需核对指纹'}}</small>
+      <small v-else>{{h.Method==='agent'?'SSH Agent':'单次密码'}}　·　{{h.Fingerprint?'指纹已核验':h.Imported?'首次连接会比对备份中的指纹':'首次连接需核对指纹'}}</small>
      </button>
      <button v-if="quick(h)&&!session(h.ID)" class="details" :aria-label="'主机设置 '+h.Name" @click="choose(h)">主机设置</button>
      </div>
@@ -325,7 +325,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer);pages.clear()})
     <dl>
      <dt>认证方式</dt><dd>{{selected.Method==='agent'?'Windows SSH Agent':'单次密码'}}</dd>
      <dt>连接路径</dt><dd>{{selected.SOCKS?'本机 SOCKS5 · '+selected.ProxyPort:'直连'}}</dd>
-     <dt>主机身份</dt><dd>{{selected.Blocked?'已隔离':selected.Fingerprint?'指纹已核验':'待首次核对'}}</dd>
+     <dt>主机身份</dt><dd>{{selected.Blocked?'已隔离':selected.Fingerprint?'指纹已核验':selected.Imported?'已从备份导入，首次连接时比对':'待首次核对'}}</dd>
      <template v-if="selected.Group"><dt>分组</dt><dd>{{selected.Group}}</dd></template>
     </dl>
     <p>连接后可查看实时资源、文件目录和服务状态。</p>
