@@ -146,6 +146,14 @@ func legacyGuard(product string, user *windows.SID) (windows.Handle, error) {
 	return 0, err
 }
 
+// Folder name used by this edition's installer, see installer/current/Edition.cs.
+func installName() string {
+	if currentChannel == "87" {
+		return "YamiVPS-Preview"
+	}
+	return "YamiVPS"
+}
+
 // Called under the per-user maintenance mutex, before opening any data.
 func maintenanceSettled(base string) bool {
 	programs := filepath.Join(base, "Programs")
@@ -155,7 +163,7 @@ func maintenanceSettled(base string) bool {
 	if _, err := os.Lstat(programs); os.IsNotExist(err) {
 		return true
 	}
-	path := filepath.Join(programs, "YamiVPS.pending")
+	path := filepath.Join(programs, installName()+".pending")
 	if !fileops.LocalSafe(path) {
 		return false
 	}
@@ -174,7 +182,7 @@ func hasUpgradeStage(base string) bool {
 		return false
 	}
 	for _, entry := range entries {
-		if id, ok := strings.CutPrefix(entry.Name(), "YamiVPS.stage-"); ok && idPattern.MatchString(id) {
+		if id, ok := strings.CutPrefix(entry.Name(), installName()+".stage-"); ok && idPattern.MatchString(id) {
 			return true
 		}
 	}

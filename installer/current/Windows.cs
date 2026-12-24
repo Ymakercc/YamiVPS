@@ -13,24 +13,24 @@ using System.Collections.Generic;
 internal sealed class Layout {
     internal readonly string Root,App,Remove,Menu,Desk,Receipt,Data,Lock,Helper,LockFile;
     internal Layout(string local,string menu,string desk,string product) {
-        Root=Path.Combine(local,"Programs","YamiVPS");
-        Data=Path.Combine(local,"YamiVPS","Stable");
+        Root=Path.Combine(local,"Programs",Edition.Name);
+        Data=Path.Combine(local,"YamiVPS",Edition.Workspace);
         App=Path.Combine(Root,"YamiVPS.exe");
         Remove=Path.Combine(Root,"Uninstall.exe");
-        Menu=Path.Combine(menu,"YamiVPS.lnk");
-        Desk=Path.Combine(desk,"YamiVPS.lnk");
+        Menu=Path.Combine(menu,Edition.Title+".lnk");
+        Desk=Path.Combine(desk,Edition.Title+".lnk");
         Receipt=Path.Combine(Root,"install.sha256");
         Helper=HelperFor(Package.Hash);
         LockFile=Path.Combine(local,product+".lock");
         Lock=@"Global\"+product+"."+Files.User;
     }
     internal string HelperFor(string digest){
-        return Path.Combine(Path.GetDirectoryName(Root),"YamiVPS-Maintenance-"+digest+".exe");
+        return Path.Combine(Path.GetDirectoryName(Root),Edition.Name+"-Maintenance-"+digest+".exe");
     }
     internal static Layout Current() {
         return new Layout(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"YamiVPS.M7");
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Edition.Lock);
     }
     static bool OurOwner(SafeWaitHandle h){
         var owner=Owner(h);
@@ -99,7 +99,7 @@ internal interface Registration {
     void Remove(Dictionary<string,string> values);
 }
 internal sealed class CurrentUser : Registration {
-    const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\YamiVPS";
+    const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\"+Edition.Name;
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
     static extern int RegCreateKeyEx(IntPtr root,string name,int reserved,string kind,int options,int rights,IntPtr attr,out IntPtr key,out int disposition);
     [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
@@ -188,7 +188,7 @@ internal static class Platform {
         return Process.Start(info);
     }
     internal static bool Smoke(string path) {
-        using(var child=Start(path,"--smoke"))return WaitSmoke(child,25000);
+        using(var child=Start(path,Edition.Smoke))return WaitSmoke(child,25000);
     }
     internal static bool WaitSmoke(Process child,int timeout) {
         if(child.WaitForExit(timeout))return child.ExitCode==0;

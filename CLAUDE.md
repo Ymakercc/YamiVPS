@@ -30,6 +30,7 @@
 | 服务、进程、日志和已有容器 | [运维界面](frontend/OpsDesk.vue)、[后台策略](cmd/yamivps/ops_windows.go)、[Linux 运维](cmd/yamivps/scripts/managed_ops.py) |
 | Nginx 站点 | [编辑界面](frontend/SiteConfig.vue)、[表单与模板](frontend/siteForm.ts)、[后台](cmd/yamivps/site_windows.go)、[站点脚本](cmd/yamivps/scripts/nginx_sites.py) |
 | Compose 项目 | [界面](frontend/ComposeDesk.vue)、[后台](cmd/yamivps/compose_windows.go)、[项目脚本](cmd/yamivps/scripts/compose_projects.py) |
+| 安装、升级与卸载 | [两个版本的差别](installer/current/Edition.cs)、[安装与卸载](installer/current/Product.cs)、[升级与恢复](installer/current/Upgrade.cs)、[测试](installer/current/Tests.cs) |
 | Docker 新部署 | [部署表单](frontend/DeployDesk.vue)、[计划与摘要](cmd/yamivps/deploy_windows.go)、[提交与审计](cmd/yamivps/recovery_windows.go)、[Engine 调用](cmd/yamivps/scripts/docker_deploy.py) |
 
 ## Windows 上复现预览版
@@ -64,7 +65,7 @@ go mod verify
 
 在自己的电脑上试用时，双击 [test-preview.cmd](scripts/test-preview.cmd)。它把 main 下载到 `%LOCALAPPDATA%\YamiVPS-Test`，运行检查并构建测试版程序，结果保存在同目录的 `results`。它不打开已有工作区，也不结束正在运行的 YamiVPS。需要 Git、PowerShell 7、Go 和 Node.js。仓库为私有时，由 Git 提示登录 GitHub，脚本不保存凭据。
 
-已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对。加 `-UI` 会运行三套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
+已提交的源码也可用 `./scripts/pipeline.ps1 -Action preview` 在隔离目录中完成测试、构建、许可清单和产物核对，同时生成未签名、因此拒绝安装的[预览版安装包](docs/development/build.md#构建-m90-预览版安装包)。加 `-UI` 会运行三套管理界面测试，需要自备 Playwright。[自动检查](.github/workflows/checks.yml)不运行界面测试、WSL 夹具和真人 Windows Hello。
 
 预览版使用 `%LOCALAPPDATA%\YamiVPS\Preview-M90\Workspace` 和同系列单实例锁。不要覆盖 Stable、并行打开共用档案的旧预览版，或为了测试关闭他人的工作窗口。[RC1 安装包流程](docs/development/build.md)是另一个构建目标。
 

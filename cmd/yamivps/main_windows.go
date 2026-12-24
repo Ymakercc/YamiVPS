@@ -259,6 +259,14 @@ func main() {
 			return
 		}
 		defer release()
+		// An installed preview may have an unfinished upgrade.
+		if !maintenanceSettled(base) {
+			previewNotice("预览版有未完成的升级，工作区保持关闭。请从 Windows 已安装的应用打开维护程序，核验并恢复。")
+			return
+		}
+		if hasUpgradeStage(base) {
+			previewNotice("检测到升级暂存文件，当前版本仍可使用。请退出后从 Windows 已安装的应用打开维护程序核验并清理。")
+		}
 		if remoteBuild == "1" && !consentRemotePreview() {
 			return
 		}

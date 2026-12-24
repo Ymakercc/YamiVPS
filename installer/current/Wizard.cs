@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyProduct("YamiVPS")]
 [assembly: AssemblyTitle("YamiVPS Setup")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion(Edition.Version)]
 
 static class Entry {
     [DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
@@ -83,7 +83,7 @@ internal sealed partial class Wizard:Form {
     internal Wizard(Product p,bool uninstall) {
         product=p;remove=uninstall;
         steps=remove?new[]{"维护选项","执行维护","完成"}:new[]{"安装说明","检查环境","安装选项","安装","完成"};
-        Text=remove?"YamiVPS   ·   卸载程序":"YamiVPS   ·   安装向导";
+        Text=Edition.Title+(remove?"   ·   卸载程序":"   ·   安装向导");
         Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.FromArgb(186,206,231);ForeColor=ink;
@@ -297,15 +297,15 @@ internal sealed partial class Wizard:Form {
     }
     internal void Welcome() {
         if(remove && product.Interrupted){
-            updating=true;Text="YamiVPS · 恢复";
+            updating=true;Text=Edition.Title+" · 恢复";
             Page(0,"检测到未完成的升级","核验并恢复",()=>ApplyUpdate(null));
             Row("已独占维护工作区。将核对程序、数据快照、收据和快捷方式。",muted);
             Row("已提交的升级只核对结果。未提交的升级将尝试恢复上一版，无法核对时保留材料并阻止启动。",ink);
             cancel.Focus();return;
         }
         if(remove) {
-            updating=false;Text="YamiVPS · 维护";
-            Page(0,"维护 YamiVPS","卸载并保留数据",()=>Run(true));
+            updating=false;Text=Edition.Title+" · 维护";
+            Page(0,"维护 "+Edition.Title,"卸载并保留数据",()=>Run(true));
             primary.Enabled=false;confirm.Checked=false;
             var update=new Button{AutoSize=true,Text="选择本地升级包…",FlatStyle=FlatStyle.Flat,
                 ForeColor=ink,BackColor=Color.Transparent,Margin=new Padding(0,0,0,Px(16))};
@@ -321,12 +321,12 @@ internal sealed partial class Wizard:Form {
             body.Controls.Add(confirm);
             cancel.Focus();return;
         }
-        Page(0,"安装 YamiVPS","检查环境",Check);
+        Page(0,"安装 "+Edition.Title,"检查环境",Check);
         Row("先检查安装包签名和系统环境，再确认安装选项。",muted,11.25f,16);
         var summary=new InstallSummary(this){Font=new Font(Font.FontFamily,11.25f)};
         body.Controls.Add(summary);
         summary.Add("安装范围","仅为当前用户安装，无需管理员权限。","创建开始菜单快捷方式，不设置开机启动。");
-        summary.Add("旧版数据","保留旧版工作区，新版使用独立目录。","安装时不读取旧档案，也不连接 VPS。");
+        summary.Add("旧版数据","保留其他版本的工作区，此版本使用独立目录。","安装时不读取旧档案，也不连接 VPS。");
         summary.Add("首次启动","工作区默认锁定，使用 Windows Hello 解锁。","安装向导不收集密码或 PIN。");
         summary.Fit(BodyWidth);
     }
@@ -338,7 +338,7 @@ internal sealed partial class Wizard:Form {
             if(picker.ShowDialog(this)!=DialogResult.OK)return;
             file=picker.FileName;
         }
-        updating=true;Text="YamiVPS · 升级";running=true;commit=false;stop=false;
+        updating=true;Text=Edition.Title+" · 升级";running=true;commit=false;stop=false;
         Page(0,"核验升级包","核验中",null);
         Row("正在核对已安装程序、发布者、版本及载荷摘要。",muted);
         try{
@@ -423,7 +423,7 @@ internal sealed partial class Wizard:Form {
                     if(i==2 && !stop){commit=true;cancel.Enabled=false;hint.Text="正在提交更改，完成或回退后才能关闭。";}
                 })),()=>stop);
             });
-            Page(steps.Length-1,uninstall?"卸载完成":"安装完成",uninstall?"关闭":"打开 YamiVPS",()=>{
+            Page(steps.Length-1,uninstall?"卸载完成":"安装完成",uninstall?"关闭":"打开 "+Edition.Title,()=>{
                 if(!uninstall)try{product.Launch();}catch(Exception e){Fail(e);return;}
                 Close();
             });

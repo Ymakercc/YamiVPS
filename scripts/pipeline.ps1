@@ -86,9 +86,10 @@ try {
     if ($Action -eq 'package') { $outputs += 'YamiVPS-M6.5.1-Setup.exe' }
     $version='6.5.1.0'
     if ($preview) {
-        # Unsigned internal preview. It has no installer.
+        # Unsigned internal preview. The installer keeps refusing unsigned packages.
         $version='0.9.0.0'
-        $outputs=@('YamiVPS-M9.0.exe','dependencies/inventory.csv','dependencies/notices.txt')
+        & ./installer/current/build.ps1 -Preview
+        $outputs=@('YamiVPS-M9.0.exe','YamiVPS-M9.0-Setup.exe','dependencies/inventory.csv','dependencies/notices.txt')
     } elseif ($current) {
         $version='1.0.0.0'
         & ./installer/current/build.ps1

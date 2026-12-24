@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 internal sealed partial class Product {
-    internal const string Version="1.0.0.0";
+    internal const string Version=Edition.Version;
     internal readonly Layout Paths;
     readonly Policy policy;
     readonly Registration registration;
@@ -99,7 +99,7 @@ internal sealed partial class Product {
     }
     Dictionary<string,string> Values(string receipt) {
         return new Dictionary<string,string> {
-            {"DisplayName","YamiVPS"},{"DisplayVersion",Version},{"Publisher",Publisher},
+            {"DisplayName",Edition.Title},{"DisplayVersion",Version},{"Publisher",Publisher},
             {"InstallLocation",Paths.Root},{"DisplayIcon","\""+Paths.App+"\",0"},
             {"UninstallString","\""+Paths.Remove+"\""},{"ReceiptSHA256",receipt}
         };
@@ -249,7 +249,7 @@ internal sealed partial class Product {
     internal bool HelperRetained,HelperDeferred,OtherRetained;
     // A damaged receipt for one payload must not occupy the slot for another.
     internal string Retirement {get{return Path.ChangeExtension(Paths.Helper,".retire");}}
-    internal string LegacyRetirement {get{return Path.Combine(Path.GetDirectoryName(Paths.Helper),"YamiVPS-Maintenance.retire");}}
+    internal string LegacyRetirement {get{return Path.Combine(Path.GetDirectoryName(Paths.Helper),Edition.Name+"-Maintenance.retire");}}
     static string RetirementBody(FileStream f,string app,string setup){
         return String.Join("\n","YamiVPS/maintenance/1",app,setup,Files.Identity(f.SafeFileHandle),Files.PathOf(f));
     }
@@ -323,10 +323,10 @@ internal sealed partial class Product {
             if(!Files.Exists(parent))return current;
             if(!SweepReceipt(LegacyRetirement,true))OtherRetained=true;
             int left=32;
-            foreach(var slot in Directory.EnumerateFiles(parent,"YamiVPS-Maintenance-*.retire")){
+            foreach(var slot in Directory.EnumerateFiles(parent,Edition.Name+"-Maintenance-*.retire")){
                 if(String.Equals(slot,Retirement,StringComparison.OrdinalIgnoreCase))continue;
                 if(left--==0){OtherRetained=true;break;}
-                if(!Regex.IsMatch(Path.GetFileName(slot),@"\AYamiVPS-Maintenance-[A-F0-9]{64}\.retire\z"))continue;
+                if(!Regex.IsMatch(Path.GetFileName(slot),@"\A"+Edition.Name+@"-Maintenance-[A-F0-9]{64}\.retire\z"))continue;
                 if(!SweepReceipt(slot,false))OtherRetained=true;
             }
         }catch{OtherRetained=true;}

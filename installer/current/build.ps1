@@ -1,20 +1,26 @@
-# Internal M7.3 build only. No vendor key is supplied by environment or CLI.
+# Internal build only. No vendor key is supplied by environment or CLI, so the
+# result refuses to install until a separately reviewed signed release exists.
+param([switch]$Preview)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $dir=(Resolve-Path 'build').Path
-$app=(Resolve-Path 'build/YamiVPS.exe').Path
+# Keep in step with Edition.cs. The test package only has to be newer.
+$edition=if($Preview){@{App='YamiVPS-M9.0.exe';Setup='YamiVPS-M9.0-Setup.exe';Version='0.9.0.0';Next='0.9.1.0';Release='YamiVPS|preview|x64|preview-m90-workspace1|desktop'}}
+    else{@{App='YamiVPS.exe';Setup='YamiVPS-Setup.exe';Version='1.0.0.0';Next='1.0.1.0';Release='YamiVPS|stable|x64|stable-workspace1|desktop'}}
+$app=(Resolve-Path (Join-Path 'build' $edition.App)).Path
 $version=(Get-Item -LiteralPath $app).VersionInfo
-if ($version.FileVersion -cne '1.0.0.0' -or $version.FileDescription -cne 'YamiVPS Desktop') {throw 'Wrong payload'}
+if ($version.FileVersion -cne $edition.Version -or $version.FileDescription -cne 'YamiVPS Desktop') {throw 'Wrong payload'}
 $hash=(Get-FileHash -LiteralPath $app).Hash
 $meta=Join-Path $dir 'CurrentPackage.cs'
-$preview=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'preview.txt') -Raw).Trim()
-if($preview -cnotmatch '\A1\.0 RC[1-9][0-9]*\z'){throw 'Invalid internal preview label'}
-"static class Package { internal const string Preview=""$preview""; internal static readonly string Hash=""$hash"", Pin=""""; }" | Set-Content -LiteralPath $meta -Encoding ascii
+$label=if($Preview){'M9.0'}else{(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'preview.txt') -Raw).Trim()}
+if($label -cnotmatch '\A(1\.0 RC[1-9][0-9]*|M9\.0)\z'){throw 'Invalid internal preview label'}
+"static class Package { internal const string Preview=""$label""; internal static readonly string Hash=""$hash"", Pin=""""; }" | Set-Content -LiteralPath $meta -Encoding ascii
 $descriptor=Join-Path $dir 'release.txt'
-[IO.File]::WriteAllText($descriptor,"YamiVPS|stable|x64|stable-workspace1|desktop|1.0.0.0|$((Get-Item $app).Length)|$hash",[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($descriptor,"$($edition.Release)|$($edition.Version)|$((Get-Item $app).Length)|$hash",[Text.Encoding]::ASCII)
 $common=@('/reference:System.Security.dll',"/resource:$descriptor,ReleaseInfo",'/nologo','/utf8output','/codepage:65001','/platform:x64','/optimize+','/warnaserror+',"/resource:$app,Desktop",$meta,(Join-Path $PSScriptRoot '../Trust.cs'))
-foreach($source in 'Files.cs','Windows.cs','Product.cs','Upgrade.cs','Glass.cs','TitleBar.cs','Wizard.cs'){$common+=Join-Path $PSScriptRoot $source}
+if($Preview){$common+='/define:PREVIEW'}
+foreach($source in 'Edition.cs','Files.cs','Windows.cs','Product.cs','Upgrade.cs','Glass.cs','TitleBar.cs','Wizard.cs'){$common+=Join-Path $PSScriptRoot $source}
 # Give only this fresh test directory a private DACL. Never modify the parent.
 $stage=Join-Path $dir ([Guid]::NewGuid().ToString('N'))
 $acl=[Security.AccessControl.DirectorySecurity]::new()
@@ -35,8 +41,8 @@ $next=Join-Path $stage 'next.exe'
 $spec=Join-Path $stage 'test.txt'
 [IO.File]::WriteAllText($stub,'public sealed class Fixture {}')
 & $compiler /target:library /nologo /platform:x64 "/out:$fixture" $stub
-[IO.File]::WriteAllText($spec,"YamiVPS|stable|x64|stable-workspace1|desktop|1.0.1.0|$((Get-Item $fixture).Length)|$((Get-FileHash $fixture).Hash)",[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($spec,"$($edition.Release)|$($edition.Next)|$((Get-Item $fixture).Length)|$((Get-FileHash $fixture).Hash)",[Text.Encoding]::ASCII)
 & $compiler /target:library /nologo /platform:x64 "/out:$next" "/resource:$fixture,Desktop" "/resource:$spec,ReleaseInfo" $stub
 & $test $setup
 if((Get-FileHash -LiteralPath $app).Hash -cne $hash){throw 'Payload changed'}
-Copy-Item -LiteralPath $setup -Destination (Join-Path $dir 'YamiVPS-Setup.exe')
+Copy-Item -LiteralPath $setup -Destination (Join-Path $dir $edition.Setup)

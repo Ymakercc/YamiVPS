@@ -24,6 +24,26 @@ func TestChannelPaths(t *testing.T) {
 	}
 }
 
+func TestPreviewIgnoresStableMaintenance(t *testing.T) {
+	old := currentChannel
+	t.Cleanup(func() { currentChannel = old })
+	base := t.TempDir()
+	programs := filepath.Join(base, "Programs")
+	for _, tc := range []struct{ channel, name, other string }{{"87", "YamiVPS-Preview", "1"}, {"1", "YamiVPS", "87"}} {
+		pending, stage := filepath.Join(programs, tc.name+".pending"), filepath.Join(programs, tc.name+".stage-"+randomID())
+		check(t, os.MkdirAll(pending, 0700))
+		check(t, os.Mkdir(stage, 0700))
+		if currentChannel = tc.channel; maintenanceSettled(base) || !hasUpgradeStage(base) {
+			t.Fatal("own maintenance missed", tc.name)
+		}
+		if currentChannel = tc.other; !maintenanceSettled(base) || hasUpgradeStage(base) {
+			t.Fatal("other edition's maintenance blocks", tc.name)
+		}
+		check(t, os.Remove(pending))
+		check(t, os.Remove(stage))
+	}
+}
+
 func TestPendingUpgradeBlocksWorkspace(t *testing.T) {
 	base := t.TempDir()
 	if !maintenanceSettled(base) {

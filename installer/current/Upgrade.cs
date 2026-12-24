@@ -28,7 +28,7 @@ internal sealed class Release {
     internal static void Newer(string text){
         Version version;
         Files.Require(System.Version.TryParse(text,out version) && version.Revision>=0 &&
-            version.ToString(4)==text && version.Major==1 && version>new Version(Product.Version),"VERSION");
+            version.ToString(4)==text && version.Major==Edition.Major && version>new Version(Product.Version),"VERSION");
     }
     // Reflection-only assemblies cannot be loaded twice into this AppDomain.
     // Reuse metadata only after a fresh signer check and byte-for-byte hash.
@@ -61,7 +61,7 @@ internal sealed class Release {
             using(var manifest=assembly.GetManifestResourceStream("ReleaseInfo")){
                 Files.Require(desktop!=null && manifest!=null && manifest.Length<=512 && desktop.Length>0,"PAYLOAD");
                 release.AppHash=Trust.Hash(desktop);
-                string expected="YamiVPS|stable|x64|stable-workspace1|desktop|"+version+"|"+
+                string expected=Edition.Release+version+"|"+
                     desktop.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)+"|"+release.AppHash;
                 using(var reader=new StreamReader(manifest,Encoding.ASCII,false))
                     Files.Require(reader.ReadToEnd()==expected,"PAYLOAD");
@@ -475,8 +475,8 @@ internal sealed partial class Product {
             string parent=Path.GetDirectoryName(Paths.Root);
             Files.Local(parent);
             if(!Directory.Exists(parent))return;
-            foreach(string stage in Directory.EnumerateFileSystemEntries(parent,"YamiVPS.stage-*")){
-                if(!Regex.IsMatch(Path.GetFileName(stage),@"\AYamiVPS\.stage-[a-f0-9]{32}\z"))continue;
+            foreach(string stage in Directory.EnumerateFileSystemEntries(parent,Edition.Name+".stage-*")){
+                if(!Regex.IsMatch(Path.GetFileName(stage),@"\A"+Edition.Name+@"\.stage-[a-f0-9]{32}\z"))continue;
                 try {
                     SourceCheck();Audit();
                     CheckStage(stage,Files.Hash(Paths.Receipt),StageAction.Discard);

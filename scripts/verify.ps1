@@ -17,7 +17,7 @@ $files = @($app,'M6.5.1-dependencies/inventory.csv','M6.5.1-dependencies/notices
 if ($manifest.action -eq 'package') { $files += 'YamiVPS-M6.5.1-Setup.exe' }
 if ($preview) {
     $app='YamiVPS-M9.0.exe'
-    $files=@($app,'dependencies/inventory.csv','dependencies/notices.txt')
+    $files=@($app,'YamiVPS-M9.0-Setup.exe','dependencies/inventory.csv','dependencies/notices.txt')
 } elseif ($current) {
     $app='YamiVPS.exe'
     $files=@($app,'YamiVPS-Setup.exe','dependencies/inventory.csv','dependencies/notices.txt')

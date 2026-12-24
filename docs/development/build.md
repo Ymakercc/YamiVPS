@@ -16,6 +16,30 @@
 
 成功后在终端打印的独立目录中核对 `manifest.json` 的 `action=current`、`version=1.0.0.0` 和 `channel=internal`。桌面程序为 `YamiVPS.exe`。`YamiVPS-Setup.exe` 没有签名，环境检查拒绝安装属于预期行为。禁止关闭系统保护或跳过签名校验。
 
+## 构建 M9.0 预览版安装包
+
+```powershell
+./scripts/pipeline.ps1 -Action preview
+```
+
+输出目录包含 `YamiVPS-M9.0.exe` 和 `YamiVPS-M9.0-Setup.exe`，清单为 `action=preview`、`version=0.9.0.0`。安装包没有签名，会在“检查环境”停止，这是预期行为。自用时直接运行 `YamiVPS-M9.0.exe`。
+
+预览版和正式版的差别集中在 [Edition.cs](../../installer/current/Edition.cs)，两者可以同时安装，互不识别对方的升级包、暂存和恢复材料。
+
+| | 预览版 | 正式版 |
+| --- | --- | --- |
+| 程序目录 | `%LOCALAPPDATA%\Programs\YamiVPS-Preview` | `%LOCALAPPDATA%\Programs\YamiVPS` |
+| 工作区 | `Preview-M90`，与直接运行的预览版相同 | `Stable` |
+| 名称 | YamiVPS 预览版 | YamiVPS |
+| 可接受的升级 | 0.x 中更高的版本 | 1.x 中更高的版本 |
+
+发布前仍要完成：
+
+1. 取得代码签名证书和时间戳服务。先签名桌面程序，再构建安装包，因为安装包内嵌程序摘要。最后签名安装包。
+2. 审查并加入发布者证书的 SHA-256。当前构建脚本固定留空，不接受从命令行或环境传入。
+3. 每个发布版使用新的文件版本，同步修改 [Edition.cs](../../installer/current/Edition.cs)、[Stamp.cs](../../installer/Stamp.cs) 及构建和核对脚本。同版本不能互相升级。
+4. 在真实 Windows 上用签名包验收安装、升级、断电恢复、卸载，以及真人 Windows Hello。
+
 ### Windows 临时目录使用短路径时
 
 若存储测试报告 `workspace file identity unavailable`，请先核对当前 PowerShell 的 `$env:TEMP` 和 `$env:TMP`。当系统返回带 `~1` 的 8.3 短路径时，测试目录的字面路径可能与 Windows 根据句柄返回的完整路径不一致。经确认出现此情况，可在单独的 PowerShell 窗口仅为本次构建指定当前用户真实、已存在的本地临时目录。
@@ -36,7 +60,7 @@ $env:TMP = $env:TEMP
 | --- | --- |
 | 前端类型检查、Go 测试、Vet | `./scripts/test.ps1` |
 | 增加 100% 与 150% 缩放离线界面测试 | `./scripts/test.ps1 -UI` |
-| 构建并核对未签名的 M8 预览版 | `./scripts/pipeline.ps1 -Action preview` |
+| 构建并核对未签名的 M9.0 预览版和安装包 | `./scripts/pipeline.ps1 -Action preview` |
 | 维护旧版 6.5.1 桌面程序 | `./scripts/build.ps1` |
 | 维护旧版 6.5.1 安装器 | `./scripts/package.ps1` |
 | 对照本地源码与产物清单 | `./scripts/verify.ps1 -Directory $dir` |

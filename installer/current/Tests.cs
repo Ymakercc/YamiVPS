@@ -8,6 +8,8 @@ using System.Reflection;
 using System.Threading;
 
 internal sealed class Lab : Policy,Registration {
+    // Same constant as the inert package in build.ps1.
+    internal const string Next=Edition.Major==0?"0.9.1.0":"1.0.1.0";
     internal bool FailSmoke,FailRegistration,FailRemove,NoSpace;
     internal int Runs;
     internal string NextApp,NextSetup;
@@ -15,7 +17,7 @@ internal sealed class Lab : Policy,Registration {
     internal override string VerifyRelease(FileStream f,bool app){
         string digest=Trust.Hash(f);
         Files.Require(digest==(app?NextApp:NextSetup),"SIGNATURE");
-        return "1.0.1.0";
+        return Next;
     }
     internal Dictionary<string,string> Registry;
     internal override string Publisher {get{return "Isolated fixture";}}
@@ -280,7 +282,7 @@ static class Tests {
             Assert(Files.PathOf(f)==next);
             Release.CheckMachine(f);
         }
-        foreach(var v in new[]{"1.0.0.0","0.9.0.0","6.5.1.0","1.0.1","1.00.1.0"})
+        foreach(var v in new[]{"1.0.0.0","0.9.0.0","0.8.9.0","6.5.1.0","1.0.1","0.9.1","1.00.1.0","0.09.1.0"})
             Expect("VERSION",()=>Release.Newer(v));
         Expect("SIGNATURE",()=>Release.Read(next,new Signed(),null));
         p.Install(true,_=>{},()=>false);
@@ -310,7 +312,7 @@ static class Tests {
         catch(OperationCanceledException){original();}
         Expect("STAGE",()=>p.Upgrade(release,i=>{
             if(i!=2)return;
-            string stage=Directory.GetDirectories(Path.GetDirectoryName(l.Root),"YamiVPS.stage-*")[0];
+            string stage=Directory.GetDirectories(Path.GetDirectoryName(l.Root),Edition.Name+".stage-*")[0];
             foreach(string entry in Directory.GetFiles(stage))
                 if(Path.GetFileName(entry)!="prepared")File.Delete(entry);
         },()=>false));
@@ -552,7 +554,7 @@ static class Tests {
             } else Assert(cut==5);
         }
         if(cut<=2){
-            string stage=Directory.GetDirectories(Path.GetDirectoryName(l.Root),"YamiVPS.stage-*")[0];
+            string stage=Directory.GetDirectories(Path.GetDirectoryName(l.Root),Edition.Name+".stage-*")[0];
             string active=Path.Combine(l.Data,"Workspace","workspace.db");
             string old=Files.Hash(active),receipt=Files.Hash(l.Receipt);
             using(l.Enter())Expect("BUSY",p.ReconcileStages);
@@ -573,7 +575,7 @@ static class Tests {
                     Expect("RECOVERY",()=>p.Recover());
                     Assert(p.Interrupted && lab.Runs==0 && Files.Hash(l.App)==lab.NextApp &&
                         Files.Hash(l.Remove)==lab.NextSetup && Files.Hash(l.Receipt)==receipt &&
-                        lab.Registry["DisplayVersion"]=="1.0.1.0" && Files.Hash(active)==data &&
+                        lab.Registry["DisplayVersion"]==Lab.Next && Files.Hash(active)==data &&
                         Directory.Exists(Path.Combine(p.Pending,"prior")) && !Files.Exists(Path.Combine(p.Pending,"failed")));
                 }
                 foreach(string tag in phases)File.Move(Path.Combine(root,tag),Path.Combine(p.Pending,tag));
@@ -582,11 +584,21 @@ static class Tests {
             Assert(p.Recover()==(cut==8));
         }
         Assert(!p.Interrupted && Files.Hash(l.App)==(cut==8?lab.NextApp:Package.Hash));
-        Assert(lab.Registry["DisplayVersion"]==(cut==8?"1.0.1.0":Product.Version));
+        Assert(lab.Registry["DisplayVersion"]==(cut==8?Lab.Next:Product.Version));
         Console.WriteLine("PASS fresh process recovery after forced exit "+cut);
         Files.Local(root);
         Assert(Path.GetDirectoryName(root)==parent && Path.GetFileName(root)==id);
         Directory.Delete(root,true);
+    }
+    // Paths of one edition must never be discovery hints for the other.
+    static void CheckEdition(Layout l){
+        bool preview=Edition.Major==0;
+        string other=preview?"YamiVPS":"YamiVPS-Preview",name=Path.GetFileName(l.Root);
+        Assert(name==(preview?"YamiVPS-Preview":"YamiVPS") && Path.GetFileName(l.Menu)==(preview?"YamiVPS 预览版.lnk":"YamiVPS.lnk"));
+        Assert(Path.GetFileName(l.HelperFor("0")).StartsWith(name+"-Maintenance-",StringComparison.Ordinal));
+        foreach(string suffix in new[]{".pending",".stage-","-Maintenance-"})Assert(!(other+suffix).StartsWith(name+suffix,StringComparison.Ordinal));
+        Assert(Edition.Release.Contains(preview?"|preview|":"|stable|") && Edition.Lock!=(preview?"YamiVPS.M7":"YamiVPS.M90"));
+        Console.WriteLine("PASS edition "+name);
     }
     static void TimestampTests(string unsignedSetup) {
         // A missing pin rejects even earlier. Exercise WinTrust directly as well.
@@ -622,7 +634,8 @@ static class Tests {
             File.WriteAllText(keep,"preserve");
             var lab=new Lab();
             var p=new Product(l,lab,lab);
-            Assert(l.Data==Path.Combine(root,"YamiVPS","Stable") && p.ReserveEntry()==null);
+            Assert(l.Data==Path.Combine(root,"YamiVPS",Edition.Workspace) && p.ReserveEntry()==null);
+            CheckEdition(l);
             string oldData=Path.Combine(root,"YamiVPS","Workspace");
             Directory.CreateDirectory(oldData);
             string oldFile=Path.Combine(oldData,"workspace.db");
