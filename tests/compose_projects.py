@@ -179,7 +179,7 @@ class Projects(unittest.TestCase):
         self.file.write_text(FILE.replace("  data:\n", "  data:\n    labels: {a: b}\n"))
         docker("exec", NAME + "-db-1", "sh", "-c", "echo kept > /data/row")
         commit(request("composeUpdate"))
-        self.assertEqual(docker("run", "--rm", "-v", "yvtest_data:/d", BASE, "cat", "/d/row"), "kept")
+        self.assertEqual(docker("run", "--rm", "-v", "yvtest_data:/d", "yvtest-db:1", "cat", "/d/row"), "kept")
 
     def test_same_project_keeps_its_version(self):
         self.up()  # The database has a folder and a volume, which Docker lists in random order.
