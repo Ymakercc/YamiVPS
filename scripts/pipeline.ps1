@@ -37,11 +37,9 @@ try {
     # The preview shares the RC1 licence checks and host policy, never its channel or workspace.
     $preview = $Action -eq 'preview'
     $current = $preview -or $Action -eq 'current'
-    $uiTests = @(if ($preview) { 'tests/management-ui.cjs','tests/connection-ui.cjs','tests/balanced-ui.cjs' } else { 'tests/ui-test.cjs' })
-    $paths = git ls-files -- go.mod go.sum frontend cmd internal scripts installer @uiTests
-    if ($current) {
-        $paths += @(git ls-files -- LICENSE NOTICE 'licenses/*.txt')
-    }
+    $paths = @(& "$PSScriptRoot/inputs.ps1" -Action $Action)
+    # The same check runs on the finished record. Fail here before spending time on a build.
+    & "$PSScriptRoot/check-inputs.ps1" -Action $Action -Path $paths
     foreach ($path in $paths) {
         if ($path -notmatch '^[a-zA-Z0-9_./-]+$' -or $path -match '(^|/)(\.{1,2}|node_modules|dist|build)(/|$)') {
             throw "Unexpected build input $path"
@@ -69,7 +67,7 @@ try {
     go test -tags production -count=1 ./internal/... ./cmd/yamivps
     go vet -tags production ./internal/... ./cmd/yamivps
     if ($UI -and $preview) {
-        foreach ($test in $uiTests) { node $test }
+        foreach ($test in $paths -like 'tests/*.cjs') { node $test }
     } elseif ($UI) {
         foreach ($scale in '1','1.5') {
             $env:YAMI_SCALE=$scale

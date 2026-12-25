@@ -46,9 +46,8 @@ if ($current) {
         if ([string]::IsNullOrWhiteSpace($text) -or !$notices.Contains($text)) { throw "Missing notice $file" }
     }
 }
+& "$PSScriptRoot/check-inputs.ps1" -Action $manifest.action -Path @($manifest.inputs.Keys)
 foreach ($file in $manifest.inputs.Keys) {
-    if (($file -cnotin $licenseInputs -and $file -cnotmatch '^(go\.(mod|sum)|(cmd|frontend|installer|internal|scripts)/[a-zA-Z0-9_./-]+|tests/(ui-test|management-ui|connection-ui)\.cjs)$') -or
-        $file -match '(^|/)\.{1,2}(/|$)') { throw 'Unexpected input path' }
     if ((Get-FileHash -LiteralPath (Join-Path $root $file)).Hash -cne $manifest.inputs[$file]) { throw "Input mismatch $file" }
 }
 $binary = Get-Item -LiteralPath (Join-Path $dir $app)

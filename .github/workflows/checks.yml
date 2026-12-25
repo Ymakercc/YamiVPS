@@ -33,6 +33,9 @@ jobs:
           node-version: 22.22.1
       - name: Tracked paths and local Markdown links
         run: python3 -I .github/check_docs.py
+      - name: Build inputs that the preview check accepts
+        shell: pwsh
+        run: ./tests/build-inputs.ps1
       - name: Remote scripts as an unprivileged fixture user
         run: |
           set -euo pipefail
@@ -126,7 +129,6 @@ jobs:
   preview:
     name: Preview pipeline
     # Builds and checks the unsigned preview, then discards it. Nothing is uploaded or released.
-    if: github.event_name == 'push'
     needs: [linux, windows]
     runs-on: windows-2025
     timeout-minutes: 45
