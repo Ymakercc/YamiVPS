@@ -77,3 +77,5 @@ try {
     Pop-Location
     Remove-Item -LiteralPath $temp.FullName -Recurse -Force
 }
+# The rejected placeholder leaves a non-zero $LASTEXITCODE, which GitHub Actions would report.
+exit 0
