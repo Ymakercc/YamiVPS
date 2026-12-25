@@ -1,85 +1,71 @@
-# ![YamiVPS](docs/images/yamivps.svg)
+<p align="center"><img src="docs/images/yamivps.svg" alt="YamiVPS"></p>
 
-**在 Windows 桌面管理 Linux VPS。** 查看资源、编辑文件，管理服务、Docker 和 Nginx 站点，需要时再打开终端。服务器上不用安装专门的客户端。
+<p align="center"><b>在 Windows 桌面上管理你的 Linux VPS</b><br>
+资源监控、文件、终端、Docker 和 Nginx，都在一个窗口里完成</p>
 
-[English](README_EN.md) · [安全模式](docs/guides/m90.md) · [文件与容器](docs/guides/m90-files.md) · [站点与项目](docs/guides/m90-sites.md) · [更新记录](CHANGELOG.md) · [安全](SECURITY.md) · [隐私](PRIVACY.md)
+<p align="center">
+<a href="LICENSE"><img alt="许可证 MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-7c83f7"></a>
+<img alt="平台 Windows 11 x64" src="https://img.shields.io/badge/platform-Windows%2011%20x64-3a86c8">
+<img alt="状态 预览版" src="https://img.shields.io/badge/status-preview-d9903d">
+</p>
 
-> **M9.0 开发预览 · Windows 11 x64 · 简体中文界面 · 未签名**
->
-> 这是供测试的源码，没有正式发布，也没有可用的安装包。请先用可以随时重建的测试服务器，不要直接管理业务服务器。已验证和未验证的内容见[当前状态](#当前状态)。
+<p align="center"><b>简体中文</b> · <a href="README_EN.md">English</a> · <a href="docs/README.md">文档</a> · <a href="CHANGELOG.md">更新记录</a></p>
 
 ![主机概览，显示处理器、内存、根分区和近期趋势](docs/images/overview.png)
+
+YamiVPS 通过 SSH 连接服务器，把常用的运维操作做成图形界面。服务器上不用安装客户端，主机信息加密保存在你自己的电脑上。
+
+> [!NOTE]
+> 目前是 0.9.0 预览版，还没有签名的安装包，需要从源码构建。请先在测试服务器上使用，已验证的范围见[测试状态](docs/development/testing.md#测试状态)。
+
+## 功能
+
+- **资源监控**　处理器、内存、磁盘和流量的实时数据、历史曲线与告警
+- **文件管理**　浏览、编辑、上传和下载，支持整个文件夹。覆盖前自动备份，随时可以恢复
+- **SSH 终端**　多标签和分屏，切换页面后内容不丢失
+- **Docker**　启停容器和 Compose 项目，编辑 Compose 文件，拉取镜像并更新
+- **Nginx**　新建和编辑站点，保存时自动检查配置，出错时恢复原文件
+- **服务与进程**　查看日志，启动、停止和重启服务，结束进程
+- **备份与迁移**　导出用口令加密的配置，在另一台电脑上导入
 
 | 文件管理 | Docker 容器 | Nginx 站点 |
 | --- | --- | --- |
 | [![浏览目录、预览文件并编辑文本](docs/images/files.png)](docs/images/files.png) | [![查看容器状态、端口和资源占用](docs/images/docker.png)](docs/images/docker.png) | [![编辑站点的域名、上传大小和配置文本](docs/images/nginx.png)](docs/images/nginx.png) |
 
-截图来自 M9.0 界面测试，主机和读数都是虚构的。
+## 快速开始
 
-## 可以做什么
+需要 Windows 11 x64、[Git](https://git-scm.com)、[PowerShell 7.3+](https://learn.microsoft.com/powershell/)、[Go](https://go.dev) 和 [Node.js](https://nodejs.org)。
 
-| 任务 | 功能 |
+1. 下载 [test-preview.cmd](scripts/test-preview.cmd) 并双击运行。它会下载源码、运行自动测试并构建程序。
+2. 打开 `%LOCALAPPDATA%\YamiVPS-Test\results` 里最新的文件夹，运行 `YamiVPS-M9.0.exe`。
+3. 按[入门指南](docs/guides/getting-started.md)添加第一台服务器。
+
+也可以克隆仓库后[手动构建](docs/development/build.md)。
+
+## 安全
+
+- 首次连接时核对主机指纹，之后指纹有变化就停止连接。
+- 登录密码不保存，私钥留在 Windows SSH Agent 中。
+- 重启、停止和覆盖文件前会确认，高风险操作需要 Windows Hello。
+- 没有云端账号，也不会上传你的主机信息。
+
+详见[安全模式](docs/guides/security-modes.md)和[数据与隐私](PRIVACY.md)。发现漏洞请[私密报告](SECURITY.md)。
+
+## 文档
+
+| 使用 | 开发 |
 | --- | --- |
-| 连接服务器 | 用 Windows SSH Agent 中的密钥，或每次输入密码。首次连接核对主机指纹。最多保存 200 台主机，同时连接 4 台。支持本机 SOCKS5 代理。 |
-| 查看运行情况 | 处理器、内存、根分区、网络和近期趋势，以及进程、日志、磁盘和网络诊断。连接期间记录历史并按规则告警。 |
-| 使用终端 | 多标签和分屏。切换页面后内容保留。 |
-| 管理文件 | 浏览、预览、编辑、上传和下载，支持多选和整个文件夹。管理员模式可以修改 `/etc`、`/var/www` 等目录。覆盖前自动备份，每个文件保留最近 20 份，可以恢复。 |
-| 管理服务和进程 | 启动、停止、重启、重载和设置开机启动，结束进程。 |
-| 管理 Docker | 启停容器和 Compose 项目，编辑 Compose 文件和 `.env`，拉取镜像并更新。也可以通过表单部署 1 到 4 个服务的新项目。 |
-| 管理 Nginx 站点 | 编辑、新建、启用和停用站点，包括反向代理和带证书的站点。保存后自动运行 `nginx -t`，不通过时恢复原文件。 |
-| 备份和换电脑 | 本机加密备份，以及用口令加密、可以在另一台电脑导入的备份。不含密码和私钥。 |
+| [入门指南](docs/guides/getting-started.md) | [从源码构建](docs/development/build.md) |
+| [文件管理](docs/guides/files.md) | [代码结构](docs/development/architecture.md) |
+| [Docker 与 Compose](docs/guides/docker.md) | [测试](docs/development/testing.md) |
+| [Nginx 站点](docs/guides/nginx.md) | [参与贡献](CONTRIBUTING.md) |
+| [监控与告警](docs/guides/monitoring.md) | |
+| [备份与换电脑](docs/guides/backup.md) | |
 
-按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索主机、命令和设置。
+## 参与贡献
 
-## 安全设计
+欢迎[提交问题](https://github.com/Ymakercc/YamiVPS/issues/new/choose)、改进文档或发起拉取请求。开始前请看[贡献指南](CONTRIBUTING.md)。
 
-- **连接**　主机指纹与保存的不一致时停止连接并隔离该主机。登录密码不保存，私钥留在 Windows SSH Agent。
-- **数据**　主机档案加密保存在本机。程序没有自己的云端服务，不上传你的档案。
-- **操作**　默认的均衡模式不打断日常操作。重启、停止和覆盖确认一次，高风险操作每次都要 Windows Hello。需要更严格时，可以在设置中切换到严格模式。
-- **管理员模式**　使用服务器上已有的 sudo 权限，不修改 sudo 配置。需要密码时由系统窗口输入，只在授权期间保存在内存中。断线后不自动恢复授权。
+## 许可证
 
-均衡模式锁定界面后仍保持连接，部分数据留在内存中。详见[安全模式](docs/guides/m90.md)。
-
-## 目前的限制
-
-- 编辑文件和管理员模式要求服务器已有 Python 3.8 或更高版本。Docker 部署要求 Docker Engine 28 或更高版本。
-- 管理员模式不支持要求验证码等第二步验证的 sudo。
-- 费用提醒只用于「持续监控」主机，不包括通过「添加服务器」加入的主机。
-- 只在连接期间记录历史和告警。历史默认不长期保存，可以在「历史设置」中开启。
-- 在 `YamiVPS` 目录以外，不能重命名、移动或删除文件。SSH、账户、网络等关键配置只能查看。
-- 占用当前 SSH 端口，或端口无法核实的容器只能查看。
-- Nginx 站点保存后需要手动点「重载 Nginx」才生效。新建站点使用 80 端口，不申请证书。
-- Compose 更新失败时不会自动退回旧镜像，也不会重新构建本地镜像。只显示已创建过容器的项目。
-- 表单部署不支持私有镜像仓库。
-
-## 当前状态
-
-| 内容 | 状态 |
-| --- | --- |
-| M9.0 首个测试版（提交 `7513c8f`） | 已在一台 Windows 11 x64 电脑上构建。自动测试 222 项通过，0 项失败，10 项因缺少测试环境而跳过 |
-| 之后的全部改动，包括提速、文件、Docker、Nginx、sudo 密码、历史告警和可携带备份 | 只在云端用虚构数据测试，其中 Nginx、Docker Compose 和 sudo 使用了真实程序。在模拟 Windows 的环境中，Go 测试 218 项通过，10 项跳过，11 项失败。这 11 项在修改前的同一环境中同样失败。尚未在真实 Windows 上复测 |
-| Windows Hello、真实服务器和长时间运行 | M9.0 尚未验证 |
-| ARM64 服务器 | 尚未验证 |
-| 安装包 | 可以自行构建，但没有签名，因此会拒绝安装。安装窗口尚未测试 |
-
-## 试用
-
-需要 Windows 11 x64、Git、PowerShell 7.3 或更高版本、Go、Node.js 和 WebView2。
-
-下载并双击 [test-preview.cmd](scripts/test-preview.cmd)。它会下载代码、运行自动测试并构建程序，结果和 `YamiVPS-M9.0.exe` 保存在 `%LOCALAPPDATA%\YamiVPS-Test\results`。测试过程不连接服务器，也不打开已有工作区。
-
-程序未签名，Windows 可能提示来源未知。请只运行自己构建的程序，不要为此关闭系统保护。
-
-M9.0 使用独立的工作区。首次打开时为空，可以选择「从旧版导入」。旧版数据不会改动，见[数据与隐私](PRIVACY.md)。
-
-手动构建的步骤和代码结构见[开发说明](CLAUDE.md)。
-
-## 更多资料
-
-[文档目录](docs/README.md) · [Docker 部署](docs/guides/m88.md) · [安全边界](docs/security/README.md) · [参与和反馈](CONTRIBUTING.md) · [历史记录](docs/archive/README.md)
-
-## 开源与分发
-
-本项目的原创源码及原创文档按 [Mozilla Public License 2.0](LICENSE) 提供，范围见 [NOTICE](NOTICE)。可以使用、修改和商用。对外分发可执行程序时，请告知接收者如何获取对应版本受许可的源码，包括已分发的修改。保留原有许可和署名，独立第三方组件遵循各自条款。
-
-[第三方许可](THIRD_PARTY_NOTICES.md) · [名称与标志](BRANDING.md) · [私密报告漏洞](https://github.com/Ymakercc/YamiVPS/security/advisories/new)
+[MPL-2.0](LICENSE)。可以使用、修改和商用，分发修改过的程序时需要提供相应源码。另见[第三方许可](THIRD_PARTY_NOTICES.md)和[名称与标志](BRANDING.md)。

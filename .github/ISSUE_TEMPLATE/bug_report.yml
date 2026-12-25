@@ -1,27 +1,36 @@
-name: 使用问题或回归
-description: 仅限不含敏感信息的普通问题
-title: "[RC1] "
+name: 报告问题
+description: 功能异常、崩溃或与说明不符
+labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        安全问题请走 [GitHub 私密报告](https://github.com/Ymakercc/YamiVPS/security/advisories/new)，不要公开细节。
-        请使用模拟数据，不要上传密钥、真实地址、指纹、终端记录或数据库。
+        安全漏洞请走[私密报告](https://github.com/Ymakercc/YamiVPS/security/advisories/new)，不要在这里公开。
+        请使用示例地址，不要上传密钥、真实地址、指纹、终端记录或数据库。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 程序右下角显示的版本。自己构建时，请附上提交号
+      placeholder: M9.0，提交 e700e72
+    validations:
+      required: true
   - type: input
     id: environment
     attributes:
-      label: 分支、提交号、Windows 版本与缩放比例
+      label: 环境
+      placeholder: Windows 11 24H2，缩放 150%，服务器 Debian 12
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 最小复现步骤
+      label: 复现步骤
     validations:
       required: true
   - type: textarea
     id: result
     attributes:
-      label: 预期结果与实际结果
+      label: 预期结果和实际结果
     validations:
       required: true

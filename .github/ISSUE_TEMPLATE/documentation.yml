@@ -1,10 +1,11 @@
 name: 文档反馈
 description: 报告说明不清、链接失效或步骤过时
+labels: [documentation]
 body:
   - type: input
     id: location
     attributes:
-      label: 分支和文档路径
+      label: 页面链接或文件路径
     validations:
       required: true
   - type: textarea
