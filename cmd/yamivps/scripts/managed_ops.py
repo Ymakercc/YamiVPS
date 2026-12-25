@@ -391,6 +391,8 @@ def container(line, server, ssh_port=0):
     fields = line.split("|")
     need(len(fields) in (15, 17))
     cid, name, state, start, end, health, image, priv, net, pidmode, ipc, caps, mounts, devices = fields[:14]
+    # Docker lists the mounts in a different order each time.
+    fields[12] = " ".join(sorted(mounts.split()))
     need(image and image == clean(image, 200))
     need(health in ("healthy", "unhealthy", "starting", "unknown", "none"))
     if health == "unknown" and state in ("created", "exited"):

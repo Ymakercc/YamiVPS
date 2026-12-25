@@ -262,6 +262,15 @@ class Operations(unittest.TestCase):
             for k, v in before.items():
                 setattr(self, k, v)
 
+    def test_mount_order_is_not_a_change(self):
+        # Docker reports bind mounts and volumes in a different order from call to call.
+        self.mount = "bind volume "
+        first = self.row()["Version"]
+        self.mount = "volume bind "
+        self.assertEqual(self.row()["Version"], first)
+        self.mount = "volume "
+        self.assertNotEqual(self.row()["Version"], first)
+
     def test_cautious_containers(self):
         for change, code in ((dict(net="host"), "hostnet"), (dict(net="container:"+"b"*64), "hostnet"),
                              (dict(priv="true"), "privileged"), (dict(caps="1"), "privileged"), (dict(pidmode="host"), "privileged"),

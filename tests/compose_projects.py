@@ -181,6 +181,10 @@ class Projects(unittest.TestCase):
         commit(request("composeUpdate"))
         self.assertEqual(docker("run", "--rm", "-v", "yvtest_data:/d", BASE, "cat", "/d/row"), "kept")
 
+    def test_same_project_keeps_its_version(self):
+        self.up()  # The database has a folder and a volume, which Docker lists in random order.
+        self.assertEqual(len({call(request("composeStop"))["Version"] for _ in range(12)}), 1)
+
     def test_failures_are_reported(self):
         self.up()
         self.env.write_text("TAG=none\nDB_PASSWORD=x\n")

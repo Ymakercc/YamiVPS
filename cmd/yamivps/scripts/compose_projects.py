@@ -167,7 +167,7 @@ def moves(rows, service, volumes):
         if m["Type"] == "bind" and now.get(target) and os.path.realpath(now[target]) == os.path.realpath(old):
             continue
         result.append([clean(target, 200), clean(old, 200), clean(now.get(target, ""), 200)])
-    return result
+    return sorted(result)  # Docker lists them in a different order each time
 
 
 def plan(view, listed, env, rows, server, port):
