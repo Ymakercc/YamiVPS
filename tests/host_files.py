@@ -210,8 +210,11 @@ class Writing(Case):
     def test_inherited_acl_is_not_added(self):
         if not shutil.which("setfacl"):
             self.skipTest("acl tools")
+        # The home directory may already hand out an ACL, as on GitHub's machines.
+        subprocess.run(["setfacl", "-b", str(self.dir), str(self.file)], check=True)
         subprocess.run(["setfacl", "-d", "-m", "u:nobody:rw", str(self.dir)], check=True)
-        save(self.file, b"port = 2\n")
+        self.assertEqual(os.listxattr(self.file), [])
+        self.assertNotIn("Error", save(self.file, b"port = 2\n"))
         self.assertEqual(os.listxattr(self.file), [])
 
     def test_stale_or_changed(self):

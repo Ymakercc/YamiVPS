@@ -40,6 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo useradd --create-home --user-group yvfixture
+          # The runner image hands out an ACL below /home. The YamiVPS folder refuses files with one.
+          sudo setfacl -R -b -k /home/yvfixture
           sudo install -d -o yvfixture -g yvfixture -m 700 /home/yvfixture/src
           git archive HEAD cmd/yamivps/scripts tests | sudo -u yvfixture tar -x -C /home/yvfixture/src
           for name in host_files m82_files m84_ops m85_inspect m875_files m88_deploy; do
