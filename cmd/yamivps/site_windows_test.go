@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +97,34 @@ func toolFixture(t *testing.T, relaxed bool) (*Management, string, string) {
 		m.b.mu.Unlock()
 	}
 	return m, id, st.Token
+}
+
+var auditID = regexp.MustCompile(`\b([0-9a-f]{32}|[0-9a-f]{16})\b`)
+
+// auditText returns the saved audit without its times and random IDs, which can
+// hold any digits by chance.
+func auditText(events []Event) string {
+	events = append([]Event(nil), events...)
+	for i := range events {
+		events[i].At = 0
+	}
+	raw, _ := json.Marshal(events)
+	return auditID.ReplaceAllString(string(raw), "ID")
+}
+
+func TestAuditText(t *testing.T) {
+	random := strings.Repeat("8080", 8)
+	v := Event{1798180801234, random, "部署 · " + random[:16] + " · 更新 · " + random, "已核实"}
+	if s := auditText([]Event{v}); strings.Contains(s, "8080") || !strings.Contains(s, "更新") {
+		t.Fatal("random digits", s)
+	}
+	for _, leak := range []string{"listen 8080;", "8080", "port8080", sitePath} {
+		for _, e := range []Event{{Target: leak}, {Action: leak}, {Result: leak}} {
+			if s := auditText([]Event{v, e}); !strings.Contains(s, leak) {
+				t.Fatal("hidden leak", leak, s)
+			}
+		}
+	}
 }
 
 func TestToolTicket(t *testing.T) {
@@ -213,9 +242,8 @@ func TestToolTicket(t *testing.T) {
 					if len(rows) != 1 || rows[0].State != state || rows[0].Op != fileLabel(op) {
 						t.Fatal(rows)
 					}
-					history, _ := json.Marshal(b.data.Events)
-					if strings.Contains(string(history), "demo") || strings.Contains(string(history), "8080") {
-						t.Fatal("sensitive audit")
+					if history := auditText(b.data.Events); strings.Contains(history, "demo") || strings.Contains(history, "8080") {
+						t.Fatal("sensitive audit", history)
 					}
 					// A second change soon after is confirmed, and only an update is verified again.
 					ticket, e = propose()
