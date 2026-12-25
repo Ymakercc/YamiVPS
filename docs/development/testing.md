@@ -17,10 +17,15 @@
 
 ## 测试状态
 
+最近一次 Windows 测试在 2026-12-25 进行，环境为 Windows 11 x64，提交为 [`8309e81`](https://github.com/Ymakercc/YamiVPS/commit/8309e811da66cfb83801a86047d01e12837f124a)。
+
 | 内容 | 状态 |
 | --- | --- |
-| 0.9.0 首个测试构建（[`7513c8f`](https://github.com/Ymakercc/YamiVPS/commit/7513c8f2be1b41d2e6e3b2255082a9c537db4b07)） | 已在 Windows 11 x64 上构建，222 项自动测试通过，10 项因缺少测试环境跳过 |
-| 之后的改动，包括文件、Docker、Compose、Nginx、sudo 密码、历史告警和可携带备份 | 只在 Linux 上测试过。服务器脚本使用真实的 Nginx、Docker Compose 和 sudo。Windows 部分在 Wine 中运行，218 项通过，10 项跳过，11 项失败，这 11 项在改动前同样失败 |
-| Windows Hello、真实服务器和长时间运行 | 0.9.0 尚未验证 |
+| 下载、构建和启动 | 通过。启动检查只打开隐藏的锁定窗口 |
+| Go 自动测试 | 245 项通过，0 项失败，11 项因需要 Linux 测试环境、SSH Agent 或真实主机而跳过 |
+| 界面测试 | 3 套测试在 13 种窗口和缩放组合下全部通过，后台为模拟数据 |
+| 服务器脚本 | 在一次性的 Linux 环境中用真实的 Nginx、Docker Compose 和 sudo 测试通过 |
+| 完整构建流程 `pipeline.ps1 -Action preview` | 该提交在核对产物时失败，原因是核对脚本漏列了一个界面测试文件 |
+| 安装包 | 安装、升级、回退和卸载逻辑只用替代环境测试过，没有实际安装。签名尚未验证 |
+| Windows Hello、真实服务器和长时间运行 | 尚未验证 |
 | ARM64 服务器 | 尚未验证 |
-| 安装包 | 安装、升级、回退和卸载逻辑在 Wine 中测试过，安装窗口和签名尚未验证 |
