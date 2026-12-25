@@ -594,7 +594,7 @@ static class Tests {
     static void CheckEdition(Layout l){
         bool preview=Edition.Major==0;
         string other=preview?"YamiVPS":"YamiVPS-Preview",name=Path.GetFileName(l.Root);
-        Assert(name==(preview?"YamiVPS-Preview":"YamiVPS") && Path.GetFileName(l.Menu)==(preview?"YamiVPS 预览版.lnk":"YamiVPS.lnk"));
+        Assert(name==(preview?"YamiVPS-Preview":"YamiVPS") && Path.GetFileName(l.Menu)==(preview?"YamiVPS Preview.lnk":"YamiVPS.lnk"));
         Assert(Path.GetFileName(l.HelperFor("0")).StartsWith(name+"-Maintenance-",StringComparison.Ordinal));
         foreach(string suffix in new[]{".pending",".stage-","-Maintenance-"})Assert(!(other+suffix).StartsWith(name+suffix,StringComparison.Ordinal));
         Assert(Edition.Release.Contains(preview?"|preview|":"|stable|") && Edition.Lock!=(preview?"YamiVPS.M7":"YamiVPS.M90"));

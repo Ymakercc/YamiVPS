@@ -17,8 +17,8 @@ internal sealed class Layout {
         Data=Path.Combine(local,"YamiVPS",Edition.Workspace);
         App=Path.Combine(Root,"YamiVPS.exe");
         Remove=Path.Combine(Root,"Uninstall.exe");
-        Menu=Path.Combine(menu,Edition.Title+".lnk");
-        Desk=Path.Combine(desk,Edition.Title+".lnk");
+        Menu=Path.Combine(menu,Edition.Shortcut);
+        Desk=Path.Combine(desk,Edition.Shortcut);
         Receipt=Path.Combine(Root,"install.sha256");
         Helper=HelperFor(Package.Hash);
         LockFile=Path.Combine(local,product+".lock");
